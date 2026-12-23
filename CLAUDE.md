@@ -4,24 +4,29 @@ FastAPI service that generates math problems for the NumBlitz app. Read `CLAUDE.
 
 ## Merging to `main` is a production deploy
 
-A Raspberry Pi in a remote location runs this repo through `pictrl`. It checks `main` every 2 minutes. When `main` changes, it deletes its copy, clones again, reinstalls `requirements.txt` and starts `python launch.py`.
+A Raspberry Pi in a remote location runs this repo through [`pictrl`](https://github.com/ShanThatos/pictrl). It checks `main` every 2 minutes. When `main` changes, it deletes its copy, clones again, installs `requirements.txt` (left empty on purpose) and starts `python launch.py`. It also reboots every night at 2:00 Pi time, which does the same.
 
-- **There is no rollback.** If the install or start fails, the API stays down and retries every 2 minutes until `main` is fixed.
+- **Rollback:** `launch.py` installs `requirements-server.txt`, starts the new version and checks that it generates problems. If that works, it saves a copy in `~/.numblitz-server/last-good`. If not, it runs the saved copy until `main` changes or the Pi reboots.
+- **Not covered by the rollback:** a mistake in `launch.py` or `requirements.txt`, a failed clone, and wrong answers. The first deploy of the rollback also has no saved copy to return to.
+- `/api/version` shows the running commit. `rolled_back_from` is set when an update was rejected.
 - **Keep this repo public** until the Pi has its own GitHub access. It clones without signing in, so making the repo private stops the API at its next update.
 - Nobody can easily reach the Pi. Avoid heavy dependencies and anything that needs system packages.
-- The Pi's Python version is unknown. The code needs 3.12 or later.
+- The Pi's exact Python version is unknown. It is 3.12 or later, because `pictrl` needs that.
 
 ## Before merging
 
-1. Install `requirements.txt` in a clean environment and start the server.
-2. Generate problems for several models and check the answers.
-3. If dependencies change, confirm each one has a prebuilt package for Linux ARM64.
+1. Wait for the checks on the pull request. They install everything on ARM64 Linux, check generated answers, and deploy good and broken versions to test the rollback.
+2. If you change a function that tricks use, also generate problems for the tricks that use it. The tests cover only the tricks in `tests/tricks.py`.
+3. If dependencies change, edit `requirements-server.txt` and confirm each one has a prebuilt package for Linux ARM64.
+
+To run the tests: `pip install -r requirements-dev.txt`, then `python -m pytest`.
 
 ## After merging
 
-Within 10 minutes, check that these work. If either fails, revert the merge straight away.
+Within 10 minutes, check that these work. If any fails, revert the merge straight away.
 
 - https://numblitz00.shanthatos.dev/api/
+- https://numblitz00.shanthatos.dev/api/version shows the merged commit, with `rolled_back_from` empty
 - `https://numblitz00.shanthatos.dev/api/generate/model/<model name>?amount=3`
 
 ## Notes
@@ -30,4 +35,3 @@ Within 10 minutes, check that these work. If either fails, revert the merge stra
 - `/admin` edits tricks, has no login, and loads only when `ENVIRONMENT=dev`. Never turn it on in production.
 - The server uses the Supabase service key, which bypasses all access rules. It lives only on the Pi.
 - Branch `wip/pdf-tests` is an unfinished PDF test generator. Don't merge it as is: it adds Playwright, which needs a browser, and starts 10 workers on the Pi.
-- There are no automated tests or CI yet.

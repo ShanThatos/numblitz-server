@@ -33,7 +33,8 @@ QA_GLOBALS = {
 }
 
 class MathProblemGenerator:
-    MAX_TRIES = 50
+    # Some tricks reject over 90% of attempts, so a low limit makes requests fail at random.
+    MAX_TRIES = 1000
 
     def __init__(self, model: MathProblemModel, seed=None):
         self.model = model
@@ -158,9 +159,9 @@ class MathProblemGenerator:
 
     def _step_current_seed(self):
         if isinstance(self.__current_seed, int):
-            self.__current_seed = (
-                self.__current_seed**2 * 3041 + self.__current_seed * 1009
-            ) % 1000000007
+            # 0 would step to itself forever.
+            seed = self.__current_seed or 1
+            self.__current_seed = (seed**2 * 3041 + seed * 1009) % 1000000007
 
     def _finalize_choices(self):
         if self.problem.choices is None:
@@ -221,7 +222,7 @@ class MathProblemGenerator:
             failures = 0
             
             problems.append(problem)
-            if len(problems) % (amount // 3) == 0:
+            if len(problems) % max(1, amount // 3) == 0:
                 print(f"Generated {len(problems)} out of {amount} problems")
         
         return problems
