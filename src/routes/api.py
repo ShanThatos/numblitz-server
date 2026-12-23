@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
@@ -15,10 +16,15 @@ def index():
 
 @router.get("/version")
 def version():
-    """Which commit is running. launch.py sets these when it starts the server."""
+    """Which commit is running, and which is saved to roll back to. launch.py sets these when it starts the server."""
+    try:
+        saved = Path(os.environ["NUMBLITZ_SAVED_COMMIT_FILE"]).read_text().strip()
+    except (KeyError, OSError):
+        saved = None
     return {
         "commit": os.environ.get("NUMBLITZ_COMMIT") or None,
         "rolled_back_from": os.environ.get("NUMBLITZ_ROLLED_BACK_FROM") or None,
+        "saved": saved,
     }
 
 @router.get("/generate/model/{model_name}")

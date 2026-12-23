@@ -8,7 +8,7 @@ A Raspberry Pi in a remote location runs this repo through [`pictrl`](https://gi
 
 - **Rollback:** `launch.py` installs `requirements-server.txt`, starts the new version and checks that it generates problems. If that works, it saves a copy in `~/.numblitz-server/last-good`. If not, it runs the saved copy until `main` changes or the Pi reboots.
 - **Not covered by the rollback:** a mistake in `launch.py` or `requirements.txt`, a failed clone, and wrong answers. The first deploy of the rollback also has no saved copy to return to.
-- `/api/version` shows the running commit. `rolled_back_from` is set when an update was rejected.
+- `/api/version` shows the running commit. `rolled_back_from` is set when an update was rejected. `saved` is the version a bad update would roll back to.
 - **Keep this repo public** until the Pi has its own GitHub access. It clones without signing in, so making the repo private stops the API at its next update.
 - Nobody can easily reach the Pi. Avoid heavy dependencies and anything that needs system packages.
 - The Pi must be running Python 3.12: `pictrl` needs 3.12 or later, and the pinned `httptools` does not build on 3.13.
@@ -26,7 +26,7 @@ To run the tests: `pip install -r requirements-dev.txt`, then `python -m pytest`
 Within 10 minutes, check that these work. If any fails, revert the merge straight away.
 
 - https://numblitz00.shanthatos.dev/api/
-- https://numblitz00.shanthatos.dev/api/version shows the merged commit, with `rolled_back_from` empty
+- https://numblitz00.shanthatos.dev/api/version shows the merged commit, with `rolled_back_from` empty and `saved` equal to `commit`
 - `https://numblitz00.shanthatos.dev/api/generate/model/<model name>?amount=3`
 
 ## Notes
