@@ -88,15 +88,15 @@ def check_series(p):
 
 CHECKS = {
     "multiplying_by_11": check_product,
-    "adding_subtracting_fractions_add_fraction": check_fraction_sum,
-    "foil_multiplying_mixed_numbers_easy": check_product,
-    "fractions_decimals_percents__d2f": check_decimal,
-    "converting_between_bases_from_base_10": check_base,
-    "comparing_fractions": check_compare,
-    "prime_numbers_mc": check_prime,
-    "least_common_multiple": check_lcm,
-    "roman_numerals_r2a": check_roman,
-    "sum_arithmetic_sequence": check_series,
+    "test_add_fractions": check_fraction_sum,
+    "test_multiply_mixed": check_product,
+    "test_repeating_decimal": check_decimal,
+    "test_to_base": check_base,
+    "test_compare": check_compare,
+    "test_find_prime": check_prime,
+    "test_lcm": check_lcm,
+    "test_roman": check_roman,
+    "test_series": check_series,
 }
 
 

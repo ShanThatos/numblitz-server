@@ -13,7 +13,7 @@ def test_generate(client):
 
 def test_group_draws_from_its_members(client):
     problems = client.get("/api/generate/model/group_of_two?amount=30&seed=5").json()["problems"]
-    assert {p["name"] for p in problems} == {"multiplying_by_11", "least_common_multiple"}
+    assert {p["name"] for p in problems} == {"multiplying_by_11", "test_lcm"}
 
 
 def test_unknown_model_is_404(client):
