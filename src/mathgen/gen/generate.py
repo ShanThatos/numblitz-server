@@ -7,19 +7,15 @@ from typing import Dict, Iterable, List, Optional
 from mathgen.math.precise_num import PN
 
 from ..math.evaluate import evaluate_expression
-from .mathproblem import (
-    MathProblem,
-    MathProblemFormat,
-    MathProblemModel,
-    split_prefix,
-)
+from .mathproblem import MathProblem, MathProblemFormat, MathProblemModel, split_prefix
 
 ANSWER_FORMATS: Dict[MathProblemFormat, re.Pattern] = {
     "number": re.compile(r"^\$-?\d+\$$"),
     "decimal": re.compile(r"^\$-?\d*\.\d+\$$"),
     "fraction": re.compile(r"^\$-?\\frac{\d+}{\d+}\$$"),
-    "mixed": re.compile(r"^\$-?\d+\\frac{\d+}{\d+}\$$")
+    "mixed": re.compile(r"^\$-?\d+\\frac{\d+}{\d+}\$$"),
 }
+
 
 def recognize_answer_format(answer: str) -> MathProblemFormat:
     for format, regex in ANSWER_FORMATS.items():
@@ -27,10 +23,12 @@ def recognize_answer_format(answer: str) -> MathProblemFormat:
             return format
     raise ValueError(f"Didn't find matching answer format for: {repr(answer)}")
 
+
 QA_GLOBALS = {
     "text": lambda x: rf"\text{{{x}}}",
     "blank": r"$\underline{\qquad}$",
 }
+
 
 class MathProblemGenerator:
     MAX_TRIES = 50
@@ -45,7 +43,12 @@ class MathProblemGenerator:
         for _ in range(self.MAX_TRIES):
             self.vars = {}
             self.questions = set()
-            self.problem = MathProblem(name=self.model.name, format=self.model.format, units=self.model.units, rtl=self.model.rtl)
+            self.problem = MathProblem(
+                name=self.model.name,
+                format=self.model.format,
+                units=self.model.units,
+                rtl=self.model.rtl,
+            )
             for line in self.model.code.splitlines():
                 line = line.strip()
                 if not line:
@@ -53,12 +56,14 @@ class MathProblemGenerator:
                 prefix_line = split_prefix(line)
                 assert prefix_line is not None
                 prefix, line = prefix_line
-                if getattr(self, f"_gen_{prefix}")(line) == False:
+                if getattr(self, f"_gen_{prefix}")(line) is False:
                     break
                 self._step_current_seed()
             else:
                 if self.questions:
-                    self.problem.question = random.Random(self.__current_seed).choice(list(self.questions))
+                    self.problem.question = random.Random(self.__current_seed).choice(
+                        list(self.questions)
+                    )
                 self._step_current_seed()
                 if self.problem.format == "multiplechoice":
                     self._finalize_choices()
@@ -77,24 +82,40 @@ class MathProblemGenerator:
         )
 
     def _gen_condition(self, line: str):
-        return evaluate_expression(
-            line.strip(), vars=self.vars, seed=self.__current_seed
+        return bool(
+            evaluate_expression(line.strip(), vars=self.vars, seed=self.__current_seed)
         )
 
     def _gen_question(self, line: str):
         if "'" in line:
             raise ValueError("Single quotes are not allowed in questions")
-        self.questions.add(evaluate_expression(f"f{repr("$" + line.strip() + "$")}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed))
-    
+        self.questions.add(
+            evaluate_expression(
+                f"f{repr("$" + line.strip() + "$")}",
+                {**QA_GLOBALS, **self.vars},
+                seed=self.__current_seed,
+            )
+        )
+
     def _gen_textquestion(self, line: str):
         if "'" in line:
             raise ValueError("Single quotes are not allowed in questions")
-        self.questions.add(evaluate_expression(f"f{repr(line.strip())}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed))
+        self.questions.add(
+            evaluate_expression(
+                f"f{repr(line.strip())}",
+                {**QA_GLOBALS, **self.vars},
+                seed=self.__current_seed,
+            )
+        )
 
     def _gen_answer(self, line: str):
         if "'" in line:
             raise ValueError("Single quotes are not allowed in answers")
-        self.problem.answer = evaluate_expression(f"f{repr("$" + line.strip() + "$")}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed)
+        self.problem.answer = evaluate_expression(
+            f"f{repr("$" + line.strip() + "$")}",
+            {**QA_GLOBALS, **self.vars},
+            seed=self.__current_seed,
+        )
         if self.problem.format == "auto":
             self.problem.format = recognize_answer_format(self.problem.answer)
 
@@ -103,7 +124,7 @@ class MathProblemGenerator:
             raise ValueError("Single quotes are not allowed in choices")
         if self.problem.format != "multiplechoice":
             raise ValueError("Choices are only allowed for multiple choice questions")
-        
+
         if self.problem.choices is None:
             self.problem.choices = []
         results = evaluate_expression(
@@ -113,7 +134,7 @@ class MathProblemGenerator:
             results = [results]
         results = [f"${x}$" for x in results]
         self.problem.choices.extend(results)
-    
+
     def _gen_numchoices(self, line: str):
         if self.problem.format != "multiplechoice":
             raise ValueError("Numchoices is only allowed for multiple choice questions")
@@ -143,7 +164,7 @@ class MathProblemGenerator:
         )
         if not isinstance(self.problem.key, list):
             raise ValueError("Key must be a list")
-        if len(self.problem.key) < 2: 
+        if len(self.problem.key) < 2:
             raise ValueError("Key must have at least 2 elements")
         if not isinstance(self.problem.key[0], str):
             raise ValueError("Key index 0 must be a string")
@@ -151,7 +172,11 @@ class MathProblemGenerator:
     def _gen_units(self, line: str):
         if "'" in line:
             raise ValueError("Single quotes are not allowed in units")
-        self.problem.units = evaluate_expression(f"f{repr(line.strip())}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed)
+        self.problem.units = evaluate_expression(
+            f"f{repr(line.strip())}",
+            {**QA_GLOBALS, **self.vars},
+            seed=self.__current_seed,
+        )
 
     def _gen_group(self, line: str):
         raise Exception("Group directive not handled by mathgen core")
@@ -170,61 +195,74 @@ class MathProblemGenerator:
         numchoices = (self.problem.numchoices or 5) - 1
         if len(unique_choices) < numchoices:
             raise ValueError("Not enough unique choices")
-        
-        final_choices = random.Random(self.__current_seed).sample(unique_choices, numchoices)
+
+        final_choices = random.Random(self.__current_seed).sample(
+            unique_choices, numchoices
+        )
         self._step_current_seed()
-        
+
         answer_index = random.Random(self.__current_seed).randrange(numchoices + 1)
         self._step_current_seed()
 
         final_choices.insert(answer_index, self.problem.answer)
 
         if self.problem.order:
-            if missing_choice := next((x for x in final_choices if x not in self.problem.order), None):
+            if missing_choice := next(
+                (x for x in final_choices if x not in self.problem.order), None
+            ):
                 raise ValueError(f"Choice {missing_choice} missing from choice order")
             final_choices = [x for x in self.problem.order if x in final_choices]
             answer_index = final_choices.index(self.problem.answer)
 
         self.problem.choices = final_choices
         self.problem.answer = chr(ord("A") + answer_index)
-    
+
     @staticmethod
-    def generate_multiple(models: List[MathProblemModel], amount: int, seed: Optional[int] = None):
+    def generate_multiple(
+        models: List[MathProblemModel], amount: int, seed: Optional[int] = None
+    ):
         if seed is None:
             seed = time.time_ns() % 2**32
-        
+
         rng = random.Random(seed)
-        generators = {model.name: MathProblemGenerator(model, seed + i) for i, model in enumerate(models)}
-        names = [model.name for model in models]
 
         problems: List[MathProblem] = []
         failures = 0
         while len(problems) < amount:
             if failures == 0 or failures > 10:
-                name = rng.choice(names)
-            problem = generators[name].generate()
-            
+                model = rng.choice(models)
+            problem = MathProblemGenerator(model, seed).generate()
+            seed += 1
+
             if failures == 60:
-                raise RuntimeError(f"Reached failure threshold for model list generation {names}")
-            
+                names = ", ".join([model.name for model in models])
+                raise RuntimeError(
+                    f"Reached failure threshold for model list generation {names}"
+                )
+
             problems_to_check = problems
             if failures >= 20:
                 if failures >= 50 or len(problems) < 10:
                     problems_to_check = problems[-2:]
                 else:
                     cutoff = (len(problems) - 5) // 5 * 5
-                    problems_to_check = (p for i, p in enumerate(problems) if i >= cutoff)
-            
-            if any(problem.key == p.key for p in problems_to_check if problem.key and p.key):
+                    problems_to_check = (
+                        p for i, p in enumerate(problems) if i >= cutoff
+                    )
+
+            if any(
+                problem.key == p.key for p in problems_to_check if problem.key and p.key
+            ):
                 failures += 1
                 continue
             failures = 0
-            
+
             problems.append(problem)
             if len(problems) % (amount // 3) == 0:
                 print(f"Generated {len(problems)} out of {amount} problems")
-        
+
         return problems
+
 
 # poetry run python -m src.mathgen.gen.generate
 if __name__ == "__main__":

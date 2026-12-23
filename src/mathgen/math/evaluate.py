@@ -30,7 +30,7 @@ class rewrite_constants(ast.NodeTransformer):
         return node
 
 
-# poetry run python -m src.mathgen.math.evaluate
+# python -m src.mathgen.math.evaluate
 if __name__ == "__main__":
     expressions = [
         "23",
@@ -39,6 +39,7 @@ if __name__ == "__main__":
         "3 + 5 * 8",
         "range(5)",
         "[x for x in range(5) if x % 2]",
+        "((n + 1) // 2)**2"
     ]
     for expr in expressions:
-        print(expr, "=", evaluate_expression(expr))
+        print(expr, "=", evaluate_expression(expr, vars={"n": PN(11)}))

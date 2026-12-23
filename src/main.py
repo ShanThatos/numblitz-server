@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+import uvicorn
 
 from config import ENVIRONMENT
 from routes.api import router as api_router
@@ -23,3 +24,7 @@ if ENVIRONMENT == "dev":
     @app.get("/")
     def index():
         return RedirectResponse("/admin")
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000, reload=False)

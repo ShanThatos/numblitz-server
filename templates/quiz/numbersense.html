@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+
+    <link rel="stylesheet" href="/static/reset.css">
+
+    <link rel="stylesheet" href="/static/katex/katex.min.css" integrity="sha384-n8MVd4RsNIU0tAv4ct0nTaAbDJwPJzDEaqSD1odI+WdtXRGWt2kTvGFasHpSy3SV" crossorigin="anonymous">
+    <script defer src="/static/katex/katex.min.js" integrity="sha384-XjKyOOlGwcjNTAIQHIpgOno0Hl1YQqzUOEleOLALmuqehneUG+vnGctmUb0ZY0l8" crossorigin="anonymous"></script>
+    <script defer src="/static/katex/auto-render.min.js" integrity="sha384-+VBxd3r6XgURycqtZ117nYw44OOcIax56Z4dCRWbxyPt0Koah1uHoK0o4+/RRE05" crossorigin="anonymous"></script>
+    <script>
+        document.addEventListener("DOMContentLoaded", function() {
+            renderMathInElement(document.body, {
+                delimiters: [
+                    {left: '$$', right: '$$', display: true},
+                    {left: '$', right: '$', display: false},
+                    {left: '\\(', right: '\\)', display: false},
+                    {left: '\\[', right: '\\]', display: true}
+                ],
+                throwOnError : false
+            });
+        });
+    </script>
+</head>
+<body>
+    {% macro render_question_column(questions, start, end) %}
+        <div class="page-column">
+            {% for question in questions[start:end] %}
+                {{ render_question(question, start + loop.index) }}
+            {% endfor %}
+        </div>
+    {% endmacro %}
+    {% macro render_question(question, i) %}
+        <div class="question-container">
+            <div class="question-number">
+                <span>{{ "*" if i % 10 == 0 else "" }}{{ i }})</span>
+            </div> 
+            <div class="question-content">
+                <span>{{ question.question }}</span>
+            </div>
+            <div class="question-line"></div>
+            {% if question.units %}
+                <div class="question-units">
+                    <span>{{ question.units }}</span>
+                </div>
+            {% endif %}
+        </div>
+    {% endmacro %}
+
+    <div class="page page-1">
+        <div class="page-header">
+            {{ title }}
+        </div>
+        <div class="page-content">
+            {{ render_question_column(questions, 0, 20) }}
+            {{ render_question_column(questions, 20, 40) }}
+        </div>
+        <div class="page-number">Page 1</div>
+    </div>
+    <div class="page page-2">
+        <div class="page-content">
+            {{ render_question_column(questions, 40, 60) }}
+            {{ render_question_column(questions, 60, 80) }}
+        </div>
+        <div class="page-number">Page 2</div>
+    </div>
+    <button class="pdf-button" onclick="window.location.search = ''">
+        PDF
+    </button>
+    <style>
+        body {
+            font-size: 15px;
+        }
+        .page {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            break-after: page;
+            padding: 50px 45px 80px 45px;
+            display: flex;
+            flex-direction: column;
+            justify-content: stretch;
+            align-items: stretch;
+        }
+        .page-1 {
+            padding-top: 30px
+        }
+        .page-header {
+            text-align: center;
+            font-size: 18px;
+            padding-bottom: 30px;
+            font-weight: bold;
+        }
+        .page-number {
+            position: absolute;
+            bottom: 30px;
+            right: 45px;
+        }
+        .page-content {
+            flex: 1;
+            display: flex;
+            flex-direction: row;
+            justify-content: stretch;
+            align-items: stretch;
+            gap: 20px;
+        }
+        .page-column {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-evenly;
+            align-items: stretch;
+            gap: 30px;
+        }
+        .question-container {
+            display: flex;
+            flex-direction: row;
+            justify-content: stretch;
+            align-items: stretch;
+            font-family: KaTeX_Main, "Times New Roman", serif;
+            line-height: 1;
+        }
+        .question-container .katex {
+            font-size: 1em;
+            line-height: 1;
+        }
+        .question-number {
+            padding-right: 5px;
+        }
+        .question-content {
+            padding-right: 5px;
+        }
+        .question-line {
+            flex: 1;
+            border-bottom: 1px solid black;
+        }
+
+        .pdf-button {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            cursor: pointer;
+        }
+
+        @media print {
+            .pdf-button {
+                display: none;
+            }
+        }
+    </style>
+</body>
+</html>
