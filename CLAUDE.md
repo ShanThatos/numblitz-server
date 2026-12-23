@@ -11,7 +11,7 @@ A Raspberry Pi in a remote location runs this repo through [`pictrl`](https://gi
 - `/api/version` shows the running commit. `rolled_back_from` is set when an update was rejected.
 - **Keep this repo public** until the Pi has its own GitHub access. It clones without signing in, so making the repo private stops the API at its next update.
 - Nobody can easily reach the Pi. Avoid heavy dependencies and anything that needs system packages.
-- The Pi's exact Python version is unknown. It is 3.12 or later, because `pictrl` needs that.
+- The Pi must be running Python 3.12: `pictrl` needs 3.12 or later, and the pinned `httptools` does not build on 3.13.
 
 ## Before merging
 
