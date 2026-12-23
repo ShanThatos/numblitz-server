@@ -86,7 +86,8 @@ def start(folder, python, commit, rolled_back_from=""):
     global server
     stop()
     log(f"Starting {commit[:7]} from {folder}")
-    env = os.environ | {"NUMBLITZ_COMMIT": commit, "NUMBLITZ_ROLLED_BACK_FROM": rolled_back_from}
+    env = os.environ | {"NUMBLITZ_COMMIT": commit, "NUMBLITZ_ROLLED_BACK_FROM": rolled_back_from,
+                        "NUMBLITZ_SAVED_COMMIT_FILE": str(GOOD_DIR / "COMMIT")}
     command = [str(python), "-m", "uvicorn", "main:app", "--app-dir", "src", "--host", "0.0.0.0", "--port", str(PORT)]
     try:
         server = subprocess.Popen(command, cwd=folder, env=env)

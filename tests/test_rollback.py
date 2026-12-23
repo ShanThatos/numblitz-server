@@ -81,6 +81,8 @@ class Pi:
 
     def wait_for(self, commit, rolled_back_from=None, saved=None):
         expected = {"commit": commit, "rolled_back_from": rolled_back_from}
+        if saved:
+            expected["saved"] = saved
         got = None
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -89,7 +91,7 @@ class Pi:
                     got = json.load(r)
             except OSError:
                 got = None
-            if got == expected and (saved is None or self.saved() == saved):
+            if got and expected.items() <= got.items():
                 return
             time.sleep(0.2)
         pytest.fail(f"wanted {expected}, got {got}, saved {self.saved()}\n{self.log.read_text()}")

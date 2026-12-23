@@ -20,9 +20,11 @@ def test_unknown_model_is_404(client):
     assert client.get("/api/generate/model/nope").status_code == 404
 
 
-def test_version(client, monkeypatch):
+def test_version(client, monkeypatch, tmp_path):
     monkeypatch.setenv("NUMBLITZ_COMMIT", "abc")
-    assert client.get("/api/version").json() == {"commit": "abc", "rolled_back_from": None}
+    (tmp_path / "COMMIT").write_text("abd")
+    monkeypatch.setenv("NUMBLITZ_SAVED_COMMIT_FILE", str(tmp_path / "COMMIT"))
+    assert client.get("/api/version").json() == {"commit": "abc", "rolled_back_from": None, "saved": "abd"}
 
 
 def test_admin_is_off_in_production(client):
