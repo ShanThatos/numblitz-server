@@ -1,6 +1,6 @@
 # NumBlitz server
 
-FastAPI service that generates math problems for the NumBlitz app. Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, and the rules. They apply here too.
+FastAPI service that generates math problems for the NumBlitz app. **It is now only the backup.** The app normally uses the private Supabase Edge Function `problems`, and comes here if that stops answering. Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, and the rules. They apply here too.
 
 ## Merging to `main` is a production deploy
 
@@ -9,14 +9,14 @@ A Raspberry Pi in a remote location runs this repo through [`pictrl`](https://gi
 - **Rollback:** `launch.py` installs `requirements-server.txt`, starts the new version and checks that it generates problems. If that works, it saves a copy in `~/.numblitz-server/last-good`. If not, it runs the saved copy until `main` changes or the Pi reboots.
 - **Not covered by the rollback:** a mistake in `launch.py` or `requirements.txt`, a failed clone, and wrong answers. The first deploy of the rollback also has no saved copy to return to.
 - `/api/version` shows the running commit. `rolled_back_from` is set when an update was rejected. `saved` is the version a bad update would roll back to.
-- **Keep this repo public** until the Pi has its own GitHub access. It clones without signing in, so making the repo private stops the API at its next update.
+- **Keep this repo public.** The owner links to it, and the Pi clones without signing in, so making the repo private stops the API at its next update.
 - Nobody can easily reach the Pi. Avoid heavy dependencies and anything that needs system packages.
 - The Pi must be running Python 3.12: `pictrl` needs 3.12 or later, and the pinned `httptools` does not build on 3.13.
 
 ## Before merging
 
 1. Wait for the checks on the pull request. They install everything on ARM64 Linux, check generated answers, and deploy good and broken versions to test the rollback.
-2. If you change a function that tricks use, also generate problems for the tricks that use it. The tests cover only the tricks in `tests/tricks.py`.
+2. If you change a function that tricks use, also generate problems for the tricks that use it. The tests cover only the made-up tricks in `tests/tricks.py`.
 3. If dependencies change, edit `requirements-server.txt` and confirm each one has a prebuilt package for Linux ARM64.
 
 To run the tests: `pip install -r requirements-dev.txt`, then `python -m pytest`.
@@ -31,6 +31,7 @@ Within 10 minutes, check that these work. If any fails, revert the merge straigh
 
 ## Notes
 
+- This repo is public. Tests use made-up tricks: never add code from the `mathgen_models` table or the `problems` function.
 - `src/mathgen/` evaluates the problem code stored in the `mathgen_models` table.
 - `/admin` edits tricks, has no login, and loads only when `ENVIRONMENT=dev`. Never turn it on in production.
 - The server uses the Supabase service key, which bypasses all access rules. It lives only on the Pi.
