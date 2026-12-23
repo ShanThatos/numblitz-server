@@ -1,0 +1,115 @@
+"""Works each answer out again from the question text, without the server's own math code."""
+
+import math
+import re
+from fractions import Fraction
+
+import pytest
+from mathgen.gen.generate import MathProblemGenerator
+from mathgen.gen.mathproblem import MathProblemModel
+from tricks import TRICKS
+
+ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+
+
+def number(latex):
+    """Read a whole number, fraction or mixed number."""
+    match = re.fullmatch(r"(\d+)?(?:\\frac\{(\d+)\}\{(\d+)\})?", latex.strip().strip("$"))
+    assert match and match[0], f"unreadable number {latex!r}"
+    whole, num, den = match.groups()
+    return Fraction(int(whole or 0)) + (Fraction(int(num), int(den)) if num else 0)
+
+
+def numbers(text):
+    return [int(x) for x in re.findall(r"\d+", text)]
+
+
+def repeating_decimal(latex):
+    match = re.fullmatch(r"\$(\d*)\.(\d*)(?:\\overline\{(\d+)\})?\$", latex)
+    assert match, f"unreadable decimal {latex!r}"
+    whole, fixed, repeat = match.groups()
+    value = Fraction(int(whole or 0)) + Fraction(int(fixed or 0), 10 ** len(fixed))
+    if repeat:
+        value += Fraction(int(repeat), (10 ** len(repeat) - 1) * 10 ** len(fixed))
+    return value
+
+
+def roman(text):
+    values = [ROMAN[c] for c in text]
+    return sum(-v if v < max(values[i:]) else v for i, v in enumerate(values))
+
+
+def chosen(p):
+    return p.choices[ord(p.answer) - ord("A")]
+
+
+def check_product(p):
+    a, b = p.question.strip("$").split(r"\times")
+    assert number(p.answer) == number(a) * number(b)
+
+
+def check_fraction_sum(p):
+    a, b = p.question.strip("$").split("+")
+    assert number(p.answer) == number(a) + number(b)
+
+
+def check_decimal(p):
+    assert number(p.answer) == repeating_decimal(p.question)
+
+
+def check_base(p):
+    assert int(p.answer.strip("$"), numbers(p.units)[0]) == numbers(p.question)[0]
+
+
+def check_compare(p):
+    a, b = (number(x) for x in re.findall(r"\$(.+?)\$", p.question))
+    assert number(chosen(p)) == (max if "larger" in p.question else min)(a, b)
+    assert len(p.choices) == 2
+
+
+def check_prime(p):
+    primes = [c for c in p.choices if number(c) > 1 and all(number(c) % i for i in range(2, int(number(c))))]
+    assert primes == [chosen(p)]
+    assert len(set(p.choices)) == 5
+
+
+def check_lcm(p):
+    assert number(p.answer) == math.lcm(*numbers(p.question))
+
+
+def check_roman(p):
+    assert number(p.answer) == roman(re.search(r"What is (\w+) as", p.question)[1])
+
+
+def check_series(p):
+    first, second, last = numbers(p.question)
+    assert number(p.answer) == sum(range(first, last + 1, second - first))
+
+
+CHECKS = {
+    "multiplying_by_11": check_product,
+    "adding_subtracting_fractions_add_fraction": check_fraction_sum,
+    "foil_multiplying_mixed_numbers_easy": check_product,
+    "fractions_decimals_percents__d2f": check_decimal,
+    "converting_between_bases_from_base_10": check_base,
+    "comparing_fractions": check_compare,
+    "prime_numbers_mc": check_prime,
+    "least_common_multiple": check_lcm,
+    "roman_numerals_r2a": check_roman,
+    "sum_arithmetic_sequence": check_series,
+}
+
+
+def test_every_trick_has_a_check():
+    assert set(CHECKS) == {name for name, t in TRICKS.items() if not t["code"].startswith("@group")}
+
+
+@pytest.mark.parametrize("name", CHECKS)
+def test_answers_are_correct(name):
+    model = MathProblemModel(**TRICKS[name])
+    for seed in range(300):
+        problem = MathProblemGenerator(model, seed).generate()
+        try:
+            CHECKS[name](problem)
+        except AssertionError as e:
+            raise AssertionError(f"seed {seed}: {problem!r}") from e
