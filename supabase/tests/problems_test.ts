@@ -1,0 +1,115 @@
+// Run with: deno test --allow-run --allow-env supabase/tests
+// Needs the packages in requirements-dev.txt. Set PYTHON if `python` is not the one that has them.
+
+import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
+import {
+  Generator,
+  generateQuiz,
+  groupOf,
+  type Problem,
+  type Trick,
+} from "../functions/problems/generator.ts";
+import { compileExpression, GLOBALS, newVars, show } from "../functions/problems/language.ts";
+import { Num } from "../functions/problems/number.ts";
+import { secureRandomInt } from "../functions/problems/random.ts";
+
+const trick = (code: string, format = "auto"): Trick => ({
+  name: "test",
+  code,
+  format,
+  units: "",
+  rtl: false,
+});
+
+/** The same stream as in reference.py. */
+const stream = (seed: number) => {
+  let state = BigInt(seed);
+  return (n: number) => {
+    state = (state * 1103515245n + 12345n) % 2n ** 31n;
+    return Number(state >> 8n) % n;
+  };
+};
+
+Deno.test("makes the same problems as the Python engine", async (t) => {
+  const { stdout, stderr, success } = await new Deno.Command(
+    Deno.env.get("PYTHON") ?? "python",
+    { args: [new URL("reference.py", import.meta.url).pathname] },
+  ).output();
+  ok(success, new TextDecoder().decode(stderr));
+  const expected: Record<
+    string,
+    { tricks: Trick[]; problems: Problem[]; quizzes: Problem[][] }
+  > = JSON.parse(new TextDecoder().decode(stdout));
+
+  ok(Object.keys(expected).length > 5);
+  for (const [name, { tricks, problems, quizzes }] of Object.entries(expected)) {
+    await t.step(name, () => {
+      problems.forEach((problem, i) =>
+        same(new Generator(tricks[0], stream(i + 1)).generate().problem, problem));
+      quizzes.forEach((quiz, i) => same(generateQuiz(tricks, 20, stream(i + 1)), quiz));
+    });
+  }
+});
+
+Deno.test("works out expressions", () => {
+  const cases: [string, string][] = [
+    ["1 / 3 + 1 / 6", "\\frac{1}{2}"],
+    ["-2 ** 2", "-4"],
+    ["-7 // 2", "-4"],
+    ["-7 % 3", "2"],
+    ["1 < 2 < 3 and not 3 < 2", "True"],
+    ["sum(x * y for x in range(3) for y in range(4) if x != y)", "13"],
+    ["[1, *range(5, 8)][-1]", "7"],
+    ["{2: (5, 6)}[2][1]", "6"],
+    ["lcm(4, 6) if 3 in (1, 3) else gcd(4, 6)", "12"],
+    ["convert_base(convert_base(10, 2), 2, 10)", "10"],
+    ["a2r(1994)", "MCMXCIV"],
+    ['f"{7 / 4:fraction}"', "\\frac{7}{4}"],
+  ];
+  for (const [source, expected] of cases) {
+    const value = compileExpression(source)({ vars: newVars(GLOBALS), random: secureRandomInt });
+    same(show(value), expected, source);
+  }
+});
+
+Deno.test("shows numbers in each format", () => {
+  const cases: [Num, string, string][] = [
+    [new Num(-7, 4), "", "-1\\frac{3}{4}"],
+    [new Num(1, 8), "decimal", ".125"],
+    [new Num(2, 3), "decimal:2", ".67"],
+    [new Num(1, 6), "decimal:r", ".1\\overline{6}"],
+    [new Num(100, 7), "decimal:r", "14.\\overline{285714}"],
+    // The digit 2 repeats, but the decimal does not.
+    [new Num(9, 40), "decimal:r", ".225"],
+  ];
+  for (const [number, spec, expected] of cases) same(number.format(spec), expected);
+});
+
+Deno.test("cannot reach anything outside the trick language", () => {
+  for (const source of ["constructor", "Deno", "__proto__", "toString", "eval(1)", "(1).constructor"]) {
+    throws(() => compileExpression(source)({ vars: newVars(GLOBALS), random: secureRandomInt }), source);
+  }
+  throws(() => new Generator(trick("@constructor 1")));
+});
+
+Deno.test("does not repeat problems in a quiz", () => {
+  const code = '@var x = rand(20)\n@question {x}\n@answer {x}\n@key ["x", x]';
+  const quiz = generateQuiz([trick(code)], 15);
+  same(new Set(quiz.map((p) => p.question)).size, 15);
+});
+
+Deno.test("skips an unlucky attempt instead of failing the quiz", () => {
+  let skipped = 0;
+  const code = "@var x = rand(3)\n@question {x}\n@answer {6 / x}";
+  same(generateQuiz([trick(code)], 50, undefined, () => skipped++).length, 50);
+  ok(skipped > 0);
+});
+
+Deno.test("gives up on a trick that can never work", () => {
+  throws(() => generateQuiz([trick("@condition 1 == 2\n@question 1\n@answer 1")], 1));
+});
+
+Deno.test("reads groups", () => {
+  same(groupOf("@group\none\ntwo"), ["one", "two"]);
+  same(groupOf("@question 1"), null);
+});
