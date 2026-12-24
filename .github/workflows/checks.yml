@@ -42,5 +42,5 @@ jobs:
         with:
           deno-version: v2.x
       - run: python -m pip install -r requirements-dev.txt
-      - run: deno check supabase/functions/problems/index.ts supabase/tests/problems_test.ts
+      - run: deno check supabase/functions/problems/index.ts supabase/tests/*.ts
       - run: deno test --allow-run --allow-env supabase/tests

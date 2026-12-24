@@ -10,6 +10,7 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 ## The Edge Function
 
 - **Merging does not deploy it.** After merging, deploy with the Supabase connector: function `problems`, entrypoint `index.ts`, `verify_jwt` off because installed apps send no key. Then take a quiz on the live site.
+- `/search` finds the tricks that work on a typed problem. `question.ts` reads the text and `search.ts` applies each trick's rules. The rules are private: they are in the table `trick_search`, never in this repo.
 - Always change it here first, so that this repo matches what is live.
 - Both engines must understand the same tricks. `supabase/tests` checks that they make the same problems.
 - To run its tests: `deno test --allow-run --allow-env supabase/tests`, with the packages from `requirements-dev.txt` installed.

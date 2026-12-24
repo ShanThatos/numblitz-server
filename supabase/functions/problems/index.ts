@@ -2,8 +2,10 @@
 //
 //   GET /problems                                      is it up?
 //   GET /problems/generate/model/<trick>?amount=20     a quiz
+//   GET /problems/search?text=32x25                    the tricks that work on a problem
 
 import { generateQuiz, groupOf, type Trick } from "./generator.ts";
+import { search, type SearchableTrick, type SearchRule } from "./search.ts";
 
 const MAX_AMOUNT = 50;
 const CACHE_MS = 60_000;
@@ -17,29 +19,38 @@ const HEADERS = {
 const reply = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: HEADERS });
 
-type Tricks = Map<string, Trick & { hidden: boolean }>;
-let cached: { tricks: Tricks; at: number } | null = null;
-
-const loadTricks = async (): Promise<Tricks> => {
-  if (cached && Date.now() - cached.at < CACHE_MS) return cached.tricks;
-  try {
-    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    const response = await fetch(
-      `${Deno.env.get("SUPABASE_URL")}/rest/v1/mathgen_models?select=name,code,format,units,rtl,hidden`,
-      {
+/** Reads a table, and keeps what it read for a minute, or longer when the database is down. */
+const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result) => {
+  let cached: { result: Result; at: number } | null = null;
+  return async (): Promise<Result> => {
+    if (cached && Date.now() - cached.at < CACHE_MS) return cached.result;
+    try {
+      const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+      const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${query}`, {
         headers: { apikey: key, Authorization: `Bearer ${key}` },
         signal: AbortSignal.timeout(8000),
-      },
-    );
-    if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
-    const rows = (await response.json()) as (Trick & { hidden: boolean })[];
-    cached = { tricks: new Map(rows.map((x) => [x.name, x])), at: Date.now() };
-  } catch (error) {
-    if (!cached) throw error;
-    console.error("using older tricks", error);
-  }
-  return cached.tricks;
+      });
+      if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
+      cached = { result: convert((await response.json()) as Row[]), at: Date.now() };
+    } catch (error) {
+      if (!cached) throw error;
+      console.error("using older tricks", error);
+    }
+    return cached.result;
+  };
 };
+
+type Tricks = Map<string, Trick & { hidden: boolean }>;
+const loadTricks = cachedRows(
+  "mathgen_models?select=name,code,format,units,rtl,hidden",
+  (rows: (Trick & { hidden: boolean })[]): Tricks => new Map(rows.map((x) => [x.name, x])),
+);
+
+const loadSearchRules = cachedRows(
+  "trick_search?select=rules,trick:mathgen_models!inner(name)&trick.hidden=is.false&order=model_id",
+  (rows: { rules: SearchRule[]; trick: { name: string } }[]): SearchableTrick[] =>
+    rows.map(({ rules, trick }) => ({ name: trick.name, rules })),
+);
 
 /** A group is a trick made of other tricks, which may themselves be groups. */
 const expand = (tricks: Tricks, name: string, seen = new Set<string>()): Trick[] => {
@@ -57,6 +68,17 @@ Deno.serve(async (request) => {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/(functions\/v1\/)?problems/, "").replace(/\/$/, "");
   if (!path) return reply({ status: "ok" });
+
+  if (path === "/search") {
+    try {
+      const text = url.searchParams.get("text") ?? "";
+      return reply(search(text, await loadSearchRules(), (name, error) =>
+        console.error(`${name}: a search rule failed`, error)));
+    } catch (error) {
+      console.error("search", error);
+      return reply({ detail: "Internal Server Error" }, 500);
+    }
+  }
 
   const name = /^\/generate\/model\/(\w+)$/.exec(path)?.[1];
   if (!name) return reply({ detail: "Not Found" }, 404);
