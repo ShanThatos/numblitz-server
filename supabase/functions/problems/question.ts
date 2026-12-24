@@ -38,6 +38,8 @@ const WORDS: [RegExp, string][] = [
   [/\\div/g, "÷"],
   [/\\[lc]?dots/g, "…"],
   [/\\%/g, "%"],
+  // 3^{x+2}
+  [/\^\s*\{\s*([a-z])\s*([-+])\s*(\d+)\s*\}/g, "^($1$2$3)"],
   [/[$\\{}]/g, ""],
   // Symbols
   [/[×✕✖·•∙]/g, "*"],
@@ -148,9 +150,161 @@ const SIDES: Record<string, number> = {
 const inBase = (digits: string, base: number) =>
   base >= 2 && base <= 10 && [...digits].every((digit) => Number(digit) < base);
 
+// ---------- Units ----------
+
+/** Names for a unit, and how many of the smallest one in its list it holds. */
+const MEASURES: [string, number][][] = [
+  [["inch|inches|in", 1], ["foot|feet|ft", 12], ["yard|yards|yd|yds", 36], ["mile|miles|mi", 63360]],
+  [["ounce|ounces|oz", 1], ["pound|pounds|lb|lbs", 16], ["ton|tons", 32000]],
+  [
+    ["fluid ounce|fluid ounces|fl oz", 1], ["cup|cups", 8], ["pint|pints|pt", 16],
+    ["quart|quarts|qt", 32], ["gallon|gallons|gal", 128],
+  ],
+  [
+    ["second|seconds|sec|secs", 1], ["minute|minutes|min|mins", 60], ["hour|hours|hr|hrs", 3600],
+    ["day|days", 86400], ["week|weeks", 604800],
+  ],
+  [
+    ["millimeter|millimeters|mm", 1], ["centimeter|centimeters|cm", 10],
+    ["meter|meters|m", 1000], ["kilometer|kilometers|km", 1000000],
+  ],
+  [["milligram|milligrams|mg", 1], ["gram|grams|g", 1000], ["kilogram|kilograms|kg", 1000000]],
+  [["milliliter|milliliters|ml", 1], ["liter|liters|l", 1000]],
+];
+const POWERS: Record<string, number> = { square: 2, sq: 2, cubic: 3, cu: 3, "^2": 2, "^3": 3 };
+/** Only lengths can be squared or cubed. */
+const LENGTHS = [MEASURES[0], MEASURES[4]];
+
+const names = (lists: [string, number][][]) =>
+  lists.flat().flatMap(([all]) => all.split("|")).sort((a, b) => b.length - a.length).join("|");
+const UNIT = `(?:(?:square|sq|cubic|cu)\\.? (?:${names(LENGTHS)})\\b|(?:${names(LENGTHS)})\\^[23]|(?:${names(MEASURES)})\\b)`;
+
+interface Unit {
+  /** Units with the same kind can be changed into each other. */
+  kind: string;
+  size: Num;
+}
+const readUnit = (text: string): Unit | null => {
+  const m = /^(?:(square|sq|cubic|cu)\.? )?([a-z ]+)(\^[23])?$/.exec(text);
+  if (!m) return null;
+  const power = POWERS[m[1] ?? m[3]] ?? 1;
+  for (const [i, list] of MEASURES.entries())
+    for (const [all, size] of list)
+      if (all.split("|").includes(m[2]))
+        return { kind: `${i}^${power}`, size: whole(size).pow(whole(power)) };
+  return null;
+};
+
+const MPH = "(?:mph|miles (?:per|an|a) hour)";
+const FPS = "(?:fps|ft/s|ft/sec|feet (?:per|a) second)";
+
+/** `to_smaller(5, 12)` is 5 feet in inches, and `to_bigger(60, 12)` is 60 inches in feet. */
+const changeUnit = (
+  amount: string, from: string, to: string, more?: string, moreUnit?: string,
+): Reading | null => {
+  const number = readNumber(amount);
+  const [a, b] = [readUnit(from), readUnit(to)];
+  if (!number || !a || !b || a.kind !== b.kind || a.size.cmp(b.size) === 0) return null;
+  const times = a.size.div(b.size);
+  const shown = `${number.shown} ${from}${more ? ` ${more} ${moreUnit}` : ""} in ${to}`;
+  if (more && moreUnit) {
+    const c = readUnit(moreUnit);
+    if (c?.kind !== a.kind || c.size.cmp(b.size) !== 0 || !times.isInteger) return null;
+    return { question: ask("two_units", number.value, times, whole(more)), shown };
+  }
+  if (times.isInteger) return { question: ask("to_smaller", number.value, times), shown };
+  const parts = b.size.div(a.size);
+  return { question: ask(parts.isInteger ? "to_bigger" : "change_unit", number.value, parts), shown };
+};
+
+// ---------- Shapes ----------
+
+const SHAPES: Record<string, string> = {
+  square: "square", rectangle: "rectangle", triangle: "triangle", trapezoid: "trapezoid",
+  rhombus: "rhombus", circle: "circle", cube: "cube", box: "box", "rectangular prism": "box",
+  "rectangular box": "box",
+};
+const MEASURED: Record<string, string> = {
+  "surface area": "surface", area: "area", perimeter: "perimeter", circumference: "circumference",
+  volume: "volume", radius: "radius", diameter: "diameter", base: "base", height: "height",
+  diagonal: "diagonal", side: "side", edge: "side", length: "side", width: "side",
+};
+const MEASURED_NAMES = Object.keys(MEASURED).join("|");
+const GIVEN = new RegExp(`\\b(${MEASURED_NAMES})s?\\b|(${NUMBER})`, "g");
+
+/** The kind names what is given: `triangle_area_base_height(8, 5)`, `rectangle_perimeter_area_side(96, 12)`. */
+const readShape = (wanted: string, shape: string, rest: string): Reading | null => {
+  const given: { name: string; number: Written }[] = [];
+  let name = "side";
+  // "... is kπ sq ft. What is k?" gives nothing more about the shape.
+  for (const m of rest.replace(/\b(?:is|=) ?[a-z] ?π.*$/, "").matchAll(GIVEN)) {
+    if (m[1]) name = MEASURED[m[1]];
+    else {
+      const number = readNumber(m[2]);
+      if (!number) return null;
+      given.push({ name, number });
+    }
+  }
+  if (!given.length || given.length > 3) return null;
+  const order = Object.values(MEASURED);
+  given.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  const kind = [SHAPES[shape], MEASURED[wanted], ...given.map((x) => x.name)].join("_");
+  const words = given.map((x) => `${x.name === "surface" ? "surface area" : x.name} ${x.number.shown}`);
+  return {
+    question: ask(kind, ...given.map((x) => x.number.value)),
+    shown: `${wanted} of a ${shape} with ${words.join(", ")}`,
+  };
+};
+
 type Reader = [RegExp, (m: RegExpExecArray, typed: string) => Reading | null];
 
 const READERS: Reader[] = [
+  // Divisors
+  [/^(?:how many|number of) (?:positive )?(?:whole )?(?:numbers|integers) (?:that are )?(?:less than|below|under) (\d+) (?:that )?(?:are )?(?:relatively prime|coprime) to (?:\1|it)$/, (m) =>
+    relativelyPrime(m[1])],
+  [/^(?:numbers )?(?:relatively prime|coprime) to (\d+)$/, (m) => relativelyPrime(m[1])],
+  [/^how many (?:positive )?(?:divisors|factors) (?:does |do |are (?:there )?(?:in|of) |of |in )?(\d+)(?: have| has)?$/, (m) => divisors(m[1])],
+  [/^(?:number of )?(?:positive )?(?:divisors|factors) of (\d+)$/, (m) => divisors(m[1])],
+  [/^(?:sum of|add)(?: all)?(?: the)? (?:positive )?(?:divisors|factors) of (\d+)$/, (m) => ({
+    question: ask("divisor_sum", whole(m[1])),
+    shown: `sum of the divisors of ${m[1]}`,
+  })],
+  // Powers
+  [/^(?:units?|ones|last) digit (?:of|in|for) (\d+) ?\^ ?(\d+)$/, (m) => ({
+    question: ask("last_digit", whole(m[1]), whole(m[2])),
+    shown: `last digit of ${m[1]}^${m[2]}`,
+  })],
+  [/^(?:if )?(\d+)\^([a-z]) ?= ?(\d+),? ?(?:then |what is |find |and )*(\d+)\^(?:\2|\(\2 ?([-+]) ?(\d+)\))$/, (m) => {
+    const [, base, letter, value, asked, sign, by] = m;
+    const shown = `${base}^${letter} = ${value}, so ${asked}^${letter}`;
+    if (!sign) return { question: ask("letter_power", ...[base, value, asked].map(whole)), shown };
+    if (base !== asked) return null;
+    return {
+      question: ask(sign === "+" ? "letter_plus" : "letter_minus", ...[base, value, by].map(whole)),
+      shown: `${base}^${letter} = ${value}, with ${by} ${sign === "+" ? "more" : "less"} in the power`,
+    };
+  }],
+  [/^(?:if )?([^a-z=]+?) ?= ?(\d+) ?\^ ?([a-z])(?:[ ,?].*)?$/, (m) => {
+    const left = readArithmetic(m[1]);
+    return left && !(left.part instanceof Num)
+      ? { question: ask("as_power", left.part, whole(m[2])), shown: `${left.shown} = ${m[2]}^${m[3]}` }
+      : null;
+  }],
+  // Units
+  [/^(\d+) ?° ?(c|f)(?: (?:to|in|into|as))? ?(?:°|degrees)? ?(c|f)?$/, (m) => temperature(m[1], m[2], m[3])],
+  [/^(\d+) (?:degrees )?(c|f)(?:elsius|ahrenheit)? (?:to|in|into|as) (?:degrees )?(c|f)(?:elsius|ahrenheit)?$/, (m) =>
+    temperature(m[1], m[2], m[3])],
+  [new RegExp(`^(${NUMBER}) ?${MPH} (?:to|in|into|as|=|is how many) ${FPS}$`), (m) => speed(m[1], true)],
+  [new RegExp(`^(${NUMBER}) ?${FPS} (?:to|in|into|as|=|is how many) ${MPH}$`), (m) => speed(m[1], false)],
+  [new RegExp(`^how many ${FPS} (?:is|are in|in) (${NUMBER}) ?${MPH}$`), (m) => speed(m[1], true)],
+  [new RegExp(`^how many ${MPH} (?:is|are in|in) (${NUMBER}) ?${FPS}$`), (m) => speed(m[1], false)],
+  [new RegExp(`^how many (${UNIT}) (?:are |is )?(?:there )?(?:in|=) (${NUMBER}) ?(${UNIT})(?:,? (?:and )?(\\d+) ?(${UNIT}))?$`), (m) =>
+    changeUnit(m[2], m[3], m[1], m[4], m[5])],
+  [new RegExp(`^(?:convert |change )?(${NUMBER}) ?(${UNIT})(?:,? (?:and )?(\\d+) ?(${UNIT}))? ?(?:to|in|into|as|=|is|equals)(?: how many)?(?: \\?)? (${UNIT})$`), (m) =>
+    changeUnit(m[1], m[2], m[5], m[3], m[4])],
+  // Shapes
+  [new RegExp(`^(${MEASURED_NAMES}) (?:of|for) (?:a |an |the )?(${Object.keys(SHAPES).join("|")})\\b(.*)$`), (m) =>
+    readShape(m[1], m[2], m[3])],
   [/\bprimes?\b/, (_, typed) => {
     const numbers = listOf(typed);
     if (!numbers.length && !/\b(which|how many)\b/i.test(typed)) return null;
@@ -244,6 +398,8 @@ const READERS: Reader[] = [
     const number = readNumber(m[1]);
     if (!number || (/^\d+$/.test(m[1]) && !m[2])) return null;
     if (/^\d+ \d+$/.test(typed.trim())) return null;
+    if (m[1].includes("~") && !m[2])
+      return { question: ask("repeating", number.value), shown: number.shown };
     return {
       question: ask("value", m[2] ? number.value.div(whole(100)) : number.value),
       shown: number.shown + (m[2] ?? ""),
@@ -251,6 +407,29 @@ const READERS: Reader[] = [
   }],
 ];
 
+const divisors = (n: string): Reading => ({
+  question: ask("divisor_count", whole(n)),
+  shown: `how many divisors ${n} has`,
+});
+const relativelyPrime = (n: string): Reading => ({
+  question: ask("relatively_prime", whole(n)),
+  shown: `numbers less than ${n} that are relatively prime to it`,
+});
+const temperature = (degrees: string, from: string, to?: string): Reading | null =>
+  from === to
+    ? null
+    : {
+        question: ask(from === "c" ? "from_celsius" : "from_fahrenheit", whole(degrees)),
+        shown: `${degrees}°${from.toUpperCase()} in °${from === "c" ? "F" : "C"}`,
+      };
+const speed = (amount: string, fromMiles: boolean): Reading | null => {
+  const number = readNumber(amount);
+  const [a, b] = fromMiles ? ["mph", "feet per second"] : ["feet per second", "mph"];
+  return number && {
+    question: ask(fromMiles ? "from_mph" : "to_mph", number.value),
+    shown: `${number.shown} ${a} in ${b}`,
+  };
+};
 const divides = (n: string, by: string): Reading => ({
   question: ask("divides", whole(n), whole(by)),
   shown: `is ${n} divisible by ${by}?`,
@@ -340,7 +519,7 @@ const readArithmetic = (text: string): Shown | null => {
     if (typeof exponent !== "object" || !exponent.value.isInteger) return null;
     return {
       part: ask("power", base.part, exponent.value),
-      shown: `${base.level < 3 || base.shown.includes("{") ? `(${base.shown})` : base.shown}^${exponent.shown}`,
+      shown: `${base.level < 3 || /[{^]/.test(base.shown) ? `(${base.shown})` : base.shown}^${exponent.shown}`,
       level: 3,
     };
   };
