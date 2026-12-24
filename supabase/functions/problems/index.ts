@@ -5,6 +5,7 @@
 //   GET /problems/search?text=32x25                    the tricks that work on a problem
 
 import { generateQuiz, groupOf, type Trick } from "./generator.ts";
+import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
 
 const MAX_AMOUNT = 50;
@@ -26,12 +27,16 @@ const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result
     if (cached && Date.now() - cached.at < CACHE_MS) return cached.result;
     try {
       const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-      const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${query}`, {
-        headers: { apikey: key, Authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
-      cached = { result: convert((await response.json()) as Row[]), at: Date.now() };
+      const read = async () => {
+        const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${query}`, {
+          headers: { apikey: key, Authorization: `Bearer ${key}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
+        return (await response.json()) as Row[];
+      };
+      // With older tricks at hand, use those rather than keep people waiting.
+      cached = { result: convert(await (cached ? read() : retry(read))), at: Date.now() };
     } catch (error) {
       if (!cached) throw error;
       console.error("using older tricks", error);

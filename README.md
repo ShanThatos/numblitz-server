@@ -6,7 +6,7 @@ The problem engines behind [NumBlitz](https://numblitz.shanthatos.dev), a mental
 
 *The trick editor, showing a made-up trick from this repo's tests. Problems below the code update as you type.*
 
-> NumBlitz normally generates problems with the TypeScript engine in [`supabase/functions/problems`](supabase/functions/problems). The original Python server is the live backup, running on a Raspberry Pi. NumBlitz's own tricks are stored in its database, not here.
+> NumBlitz normally generates problems with the TypeScript engine in [`supabase/functions/problems`](supabase/functions/problems). The original Python server ran on a Raspberry Pi until December 2026, and is now the reference that the tests compare it with. NumBlitz's own tricks are stored in its database, not here.
 
 ## The trick language
 
@@ -72,7 +72,7 @@ There are two versions of the engine, and the tests check that both make the sam
 
 ## Deploying to a Raspberry Pi
 
-[PiCtrl](https://github.com/ShanThatos/pictrl) watches this repo and redeploys whenever `main` changes. The Pi is hard to reach in person, so [`launch.py`](launch.py) protects it from bad updates:
+The Python server was built to run on a Pi in a remote location. [PiCtrl](https://github.com/ShanThatos/pictrl) watches this repo and redeploys whenever `main` changes. The Pi is hard to reach in person, so [`launch.py`](launch.py) protects it from bad updates:
 
 1. It installs and starts the new version, then checks that it can generate problems.
 2. If that works, it saves a copy.
