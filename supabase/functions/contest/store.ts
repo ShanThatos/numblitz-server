@@ -52,11 +52,35 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     contest: (id) => readOne<Contest>(`contests?id=eq.${id}`),
     contests: () => read<Contest>("contests?order=opens_at.desc&limit=50"),
-    studentsOf: (user) => read<Student>(`students?parent_id=eq.${user}&order=created_at`),
-    entriesOf: (students) =>
+    studentOf: (user) => readOne<Student>(`students?account_id=eq.${user}`),
+    studentWith: (token) => readOne<Student>(`students?token=eq.${token}`),
+    async signUp(student) {
+      const changed = await send(
+        `students?account_id=eq.${student.account_id}&agreed_at=is.null`,
+        // A new token, so that an email to a mistyped address stops working.
+        {
+          method: "PATCH",
+          body: { ...student, token: crypto.randomUUID(), asked_at: null },
+          prefer: "return=representation",
+        },
+      );
+      const [old] = (await changed.json()) as Student[];
+      if (old) return old;
+      const added = await send("students?on_conflict=account_id", {
+        method: "POST",
+        body: student,
+        prefer: "return=representation,resolution=ignore-duplicates",
+      });
+      return ((await added.json()) as Student[]).at(0) ?? null;
+    },
+    asked: (student, asks, asked_at) => change(`students?id=eq.${student}`, { asks, asked_at }),
+    agree: (student, agreed_at, confirm_mail) =>
+      change(`students?id=eq.${student}&agreed_at=is.null`, { agreed_at, confirm_mail }),
+    forget: (student) =>
+      retry(async () => void (await send(`students?id=eq.${student}`, { method: "DELETE" }))),
+    entriesOf: (student) =>
       read<EntrySummary>(
-        "contest_entries?select=id,contest_id,student_id,finished_at,score" +
-          `&student_id=in.(${students.join()})`,
+        `contest_entries?select=id,contest_id,student_id,finished_at,score&student_id=eq.${student}`,
       ),
     student: (id) => readOne<Student>(`students?id=eq.${id}`),
     entry: (id) => readOne<Entry>(`contest_entries?id=eq.${id}`),
@@ -91,7 +115,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       read<Entry>(`contest_entries?contest_id=eq.${contest}&finished_at=is.null`),
     ranked: (contest) =>
       read<RankedEntry>(
-        "contest_entries?select=student_id,score,missed,student:students(parent_id,nickname,grade)" +
+        "contest_entries?select=score,missed,student:students(account_id,name,grade)" +
           `&contest_id=eq.${contest}&finished_at=not.is.null`,
       ),
   };
