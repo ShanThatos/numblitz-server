@@ -193,9 +193,11 @@ const readEmail = (value: unknown) =>
     ? value.trim().toLowerCase()
     : null;
 
+const encodeBase64 = (bytes: ArrayBuffer) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const hashOf = async (id: string, code: string) => {
   const bytes = new TextEncoder().encode(`${id} ${code}`);
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
+  return encodeBase64(await crypto.subtle.digest("SHA-256", bytes));
 };
 
 /** Without a way to send mail, nobody can sign up. */
