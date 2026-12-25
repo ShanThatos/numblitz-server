@@ -32,6 +32,8 @@ export interface Problem {
   format: string;
   units: string;
   rtl: boolean;
+  /** The question doesn't say how to write the answer, so 2.5, 5/2 and 2 1/2 are all right. */
+  any_form: boolean;
 }
 
 interface Draft extends Problem {
@@ -63,6 +65,13 @@ const recognizeFormat = (answer: string) => {
   if (!match) throw new Error(`no answer format fits ${answer}`);
   return match[0];
 };
+
+const FORMATS = [...ANSWER_FORMATS.map(([format]) => format), "money"];
+const FREE_FORMATS = ["auto", "decimal", "fraction", "mixed"];
+
+/** Units in brackets, such as "(fraction)", say how to write the answer. */
+const takesAnyForm = (trickFormat: string, { format, units }: Draft) =>
+  FREE_FORMATS.includes(trickFormat) && format !== "money" && !units.startsWith("(");
 
 const asChoices = (v: Value) =>
   [...(isList(v) ? iterate(v) : [v])].map((x) => `$${show(x)}$`);
@@ -136,6 +145,13 @@ const DIRECTIVES: Record<string, (text: string) => Step> = {
       if (!Array.isArray(value) || value.length < 2 || typeof value[0] !== "string")
         throw new Error("@key must be a list that starts with a name");
       draft.key = value;
+    };
+  },
+  format: (text) => {
+    const format = compileTemplate(text);
+    return (scope, draft) => {
+      draft.format = format(scope);
+      if (!FORMATS.includes(draft.format)) throw new Error(`no format "${draft.format}"`);
     };
   },
   units: (text) => {
@@ -227,6 +243,7 @@ export class Generator {
       format,
       units,
       rtl,
+      any_form: false,
       questions: new Set(),
       numChoices: 5,
       order: null,
@@ -238,8 +255,9 @@ export class Generator {
     if (questions.length) draft.question = questions[random(questions.length)];
     if (draft.format === "multiplechoice") placeChoices(draft, random);
     const { question, choices, answer } = draft;
+    const any_form = takesAnyForm(format, draft);
     return {
-      problem: { name, question, choices, answer, format: draft.format, units: draft.units, rtl },
+      problem: { name, question, choices, answer, format: draft.format, units: draft.units, rtl, any_form },
       key: draft.key,
     };
   }

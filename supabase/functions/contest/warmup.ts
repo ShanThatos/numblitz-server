@@ -64,5 +64,6 @@ export const makeWarmups = (level: Level, random: RandomInt): [number, Question]
       units: "",
       // Sums are easier from the right.
       rtl: /[+-]|times/.test(question),
+      any_form: false,
     }];
   });

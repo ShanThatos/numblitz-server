@@ -18,39 +18,52 @@ export interface Grade {
   marks: Mark[];
 }
 
-/** "007" and "7.0" become "7", ".50" becomes "0.5". Null if there is no digit. */
-const normalizeNumber = (text: string) => {
-  if (!/\d/.test(text)) return null;
-  const [whole, decimals = ""] = text.split(".");
-  const wholeDigits = whole.replace(/^0+/, "") || "0";
-  const decimalDigits = decimals.replace(/0+$/, "");
-  return decimalDigits ? `${wholeDigits}.${decimalDigits}` : wholeDigits;
-};
+const NUMBER = /^(0|[1-9]\d*)$/;
+const DECIMAL = /^([1-9]\d*)?\.\d*[1-9]$/;
+const FRACTION = /^([1-9]\d*)?\\frac\{([1-9]\d*)\}\{([1-9]\d*)\}$/;
 
-const normalizeAnswer = (answer: string) => {
-  const match = /^\$(-?)(\d*\.?\d*)(?:\\frac\{(\d+)\}\{(\d+)\})?\$$/.exec(answer);
-  if (!match) return answer;
-  const [, sign, wholeText, top, bottom] = match as (string | undefined)[];
-  const whole = wholeText ? normalizeNumber(wholeText) : "";
-  if (whole === null) return answer;
-  if (top === undefined || bottom === undefined) {
-    if (!whole) return answer;
-    return whole === "0" ? whole : `${sign ?? ""}${whole}`;
+const commonDivisor = (a: bigint, b: bigint): bigint => b ? commonDivisor(b, a % b) : a;
+
+/**
+ * The top and bottom of a number that is written as contests ask: fractions in lowest terms, and
+ * no zero that could be left out. Null for any other text, such as 0.5, .50, 2/4 or 1 3/2.
+ */
+const readNumber = (text: string): [bigint, bigint] | null => {
+  const [, minus, digits] = /^\$(-?)(.+)\$$/.exec(text) ?? [];
+  if (!digits) return null;
+  const sign = BigInt(minus ? -1 : 1);
+  if (NUMBER.test(digits)) return [sign * BigInt(digits), BigInt(1)];
+  if (DECIMAL.test(digits)) {
+    const places = digits.length - 1 - digits.indexOf(".");
+    return [sign * BigInt(digits.replace(".", "")), BigInt("1" + "0".repeat(places))];
   }
-  return `${sign ?? ""}${whole} ${normalizeNumber(top) ?? ""}/${normalizeNumber(bottom) ?? ""}`;
+  const fraction = FRACTION.exec(digits);
+  if (!fraction) return null;
+  const [whole, top, bottom] = [fraction[1] ?? 0, fraction[2], fraction[3]].map(BigInt);
+  const isReduced = bottom > BigInt(1) && commonDivisor(top, bottom) === BigInt(1);
+  if (!isReduced || whole && top > bottom) return null;
+  return [sign * (whole * bottom + top), bottom];
 };
 
 /** The same rules as lib/answers.ts in numblitz-app, which grades quizzes. Change both together. */
-export const isCorrectAnswer = (given: string, expected: string) =>
-  normalizeAnswer(given) === normalizeAnswer(expected);
+export const isCorrectAnswer = (
+  given: string,
+  { answer, any_form }: Pick<Question, "answer" | "any_form">,
+) => {
+  if (given === answer) return true;
+  if (!any_form) return false;
+  const [mine, right] = [readNumber(given), readNumber(answer)];
+  return !!mine && !!right && mine[0] * right[1] === right[0] * mine[1];
+};
 
 /** An empty answer box still sends its LaTeX, but without any digit. */
 const isAnswered = (given: string | undefined): given is string =>
   given !== undefined && /[\dA-G]/.test(given);
 
-const isRight = (given: string, { answer, exact }: Question) => {
-  if (exact === undefined) return isCorrectAnswer(given, answer);
-  const whole = /^\$(-?\d+)\$$/.exec(given);
+const isRight = (given: string, question: Question) => {
+  const { exact } = question;
+  if (exact === undefined) return isCorrectAnswer(given, question);
+  const whole = /^\$([1-9]\d*)\$$/.exec(given);
   return !!whole && isGoodEstimate(Number(whole[1]), exact);
 };
 

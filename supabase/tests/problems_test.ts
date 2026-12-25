@@ -51,6 +51,20 @@ Deno.test("makes the same problems as the Python engine", async (t) => {
   }
 });
 
+Deno.test("says when a question leaves the form of its answer open", () => {
+  const make = (format: string, units: string, answer = "1\\frac{1}{2}") =>
+    new Generator({ ...trick(`@question ?\n@answer ${answer.replace(/[{}]/g, "$&$&")}`, format), units })
+      .generate().problem.any_form;
+  same(make("auto", ""), true);
+  same(make("auto", "%"), true);
+  same(make("auto", "", "3"), true);
+  same(make("mixed", "feet"), true);
+  same(make("mixed", "(mixed number)"), false);
+  same(make("number", "", "3"), false);
+  same(make("money", "", "3.00"), false);
+  throws(() => new Generator(trick("@question ?\n@answer 3\n@format cents")).generate());
+});
+
 Deno.test("works out expressions", () => {
   const cases: [string, string][] = [
     ["1 / 3 + 1 / 6", "\\frac{1}{2}"],

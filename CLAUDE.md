@@ -15,6 +15,18 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 - Both engines must understand the same tricks. `supabase/tests` checks that they make the same problems.
 - To run its tests: `deno test --allow-run --allow-env supabase/tests`, with the packages from `requirements-dev.txt` installed.
 
+## How answers are written
+
+These are the rules of UIL and TMSCA number sense, checked against 13 tests and their keys (December 2026). [UIL's instructions](https://www.uiltexas.org/files/academics/aplus/instructions-number-sense.pdf) have them in full.
+
+- No zero that could be left out: .5, not 0.5 or .50, and 16, not 16.0.
+- Fractions in lowest terms. Improper fractions are fine.
+- If the question doesn't name a form, 2.5, 5/2 and 2 1/2 are all right (`any_form`). A repeating decimal never is.
+- If it names one, with units in brackets such as `(fraction)`, `(decimal)` or `(mixed number)`, only that form is right.
+- Money always has two decimal places: 8.00 and .16. Such a trick has `@format money`, and the app shows the $.
+- Units, % and ° stand beside the answer box, so nobody types them. Set `@units` whenever an answer has a unit.
+- A trick whose answers are always whole numbers has the format `number`, not `auto`, or its questions count as `any_form`.
+
 ## Competitions
 
 `supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are still hidden. Sign-ups open only while a contest is shown to the account, and only with the function secret `RESEND_API_KEY`.
@@ -25,7 +37,7 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 - Until `results_at` a student gets only their own score. The questions, their answers, the solutions and the ranks come out then. That holds for hidden contests too.
 - `build.ts` has the rules for a good test: easy to hard, no question twice, and the same or similar tricks well apart. It also keeps a test different from the last four of its level: no trick at the same question number, and no question again. The private table `trick_versions` splits each trick into versions, such as easy and hard, and says which questions of an elementary or middle school test each one suits.
 - The places follow the newest TMSCA tests, which change every season. Compare them each season. A new trick needs rows there before a contest can ask it.
-- `grade.ts` must accept the same answers as `lib/answers.ts` in `numblitz-app`.
+- `grade.ts` must accept the same answers as `lib/answers.ts` in `numblitz-app`. See "How answers are written".
 - An account has one student. Students can be under 13, so US law (COPPA) decides much of this: a parent must say yes by email (`mail.ts`) before anything is saved about a child. The email has a code, and entering it on the sign-up page is the yes. It also signs in, with an account made at that moment. A second email a day later, which the law asks for, has the link that deletes everything.
 - A code and the name with it are deleted after a day, whenever the function is asked for the list. The daily healthcheck asks for it, so keep it running.
 - Nobody can pay yet: charging waits until the owner is confident in the system. Until then, access is free through a row in `access_codes` (students, end date) or `free_until` on one student. Its migration explains how to extend or stop access. Codes must be random, and never in git.

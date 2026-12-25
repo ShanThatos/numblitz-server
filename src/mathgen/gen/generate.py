@@ -21,6 +21,13 @@ ANSWER_FORMATS: Dict[MathProblemFormat, re.Pattern] = {
     "mixed": re.compile(r"^\$-?\d+\\frac{\d+}{\d+}\$$")
 }
 
+FORMATS = (*ANSWER_FORMATS, "money")
+FREE_FORMATS = ("auto", "decimal", "fraction", "mixed")
+
+def takes_any_form(trick_format: MathProblemFormat, problem: MathProblem) -> bool:
+    # Units in brackets, such as "(fraction)", say how to write the answer.
+    return trick_format in FREE_FORMATS and problem.format != "money" and not problem.units.startswith("(")
+
 def recognize_answer_format(answer: str) -> MathProblemFormat:
     for format, regex in ANSWER_FORMATS.items():
         if regex.match(answer):
@@ -63,6 +70,7 @@ class MathProblemGenerator:
                 self._step_current_seed()
                 if self.problem.format == "multiplechoice":
                     self._finalize_choices()
+                self.problem.any_form = takes_any_form(self.model.format, self.problem)
                 return self.problem
         raise RuntimeError(f"Failed to generate a valid problem for {self.model.name}")
 
@@ -148,6 +156,11 @@ class MathProblemGenerator:
             raise ValueError("Key must have at least 2 elements")
         if not isinstance(self.problem.key[0], str):
             raise ValueError("Key index 0 must be a string")
+
+    def _gen_format(self, line: str):
+        self.problem.format = evaluate_expression(f"f{repr(line.strip())}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed)
+        if self.problem.format not in FORMATS:
+            raise ValueError(f"No format {repr(self.problem.format)}")
 
     def _gen_units(self, line: str):
         if "'" in line:
