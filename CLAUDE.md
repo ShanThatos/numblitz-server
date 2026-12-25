@@ -38,10 +38,10 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 
 ## Competitions
 
-`supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are still hidden. Sign-ups open only while a contest is shown to the account, and only with the function secret `RESEND_API_KEY`.
+`supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are open to everyone, every Saturday from January 2, 2027. Sign-ups open only while a contest is shown to the account, and only with the function secret `RESEND_API_KEY`.
 
 - Its tables are `contests`, `tournament_students`, `tournament_entries`, `tournament_codes` and `access_codes`, from the migrations in `numblitz-app`. Only this function can read the last four, because they hold children's names and the answers.
-- Everyone in a contest gets the same questions. The function makes them once, for any contest without `questions`, whenever the list is opened. To set up a contest, add a hidden row to `contests`, open the list, and read all 80 questions before showing it. To make others, set `questions` to null while nobody has started.
+- Everyone in a contest gets the same questions. The function makes them once, for any contest without `questions`, whenever the list is opened. The daily database job `add-competitions` adds the hidden rows of the coming Saturdays. Read all 80 questions of each before showing it, which is setting `hidden` to false: a Saturday that nobody has read doesn't open. For another contest, add a hidden row to `contests` and open the list. To make others, set `questions` to null while nobody has started.
 - A competition is one Saturday, 9 AM to 5 PM in Texas (`America/Chicago`). `closes_at` is the last start, 4:50 PM, so that every 10-minute test is over by 5. `results_at` is 5:00:10 PM, because the last answers may arrive up to 10 seconds late.
 - Until `results_at` a student gets only their own score. The questions, their answers, the solutions and the ranks come out then. That holds for hidden contests too.
 - A student may have a test open on two devices. The one with more answers wins, so that the slower one can't wipe any.
