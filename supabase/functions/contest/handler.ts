@@ -360,13 +360,27 @@ export const createHandler = (
     }
   };
 
+  /** Tests that were left open are graded once their time is over, so that the student sees a score. */
+  const testsOf = async (student: Student, contests: Contest[]) => {
+    const isLate = async ({ id, contest_id, finished_at }: EntrySummary) => {
+      const contest = !finished_at && contests.find((x) => x.id === contest_id);
+      const entry = contest && (await store.entry(id));
+      if (!entry || !isOver(entry, contest)) return false;
+      await finish(entry, entry.answers, deadlineOf(entry, contest));
+      return true;
+    };
+    const entries = await store.entriesOf(student.id);
+    const late = await Promise.all(entries.map(isLate));
+    return late.includes(true) ? await store.entriesOf(student.id) : entries;
+  };
+
   /** Works without signing in too, so that anyone can see what is coming. */
   const list = async (user: string | null) => {
     await forgetCodes().catch(console.error);
     await makeTests().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
-    const entries = student ? await store.entriesOf(student.id) : [];
+    const entries = student ? await testsOf(student, contests) : [];
     const free_until = student ? freeUntil(student) : null;
     return {
       member: !!free_until || (user !== null && (await store.isMember(user))),
