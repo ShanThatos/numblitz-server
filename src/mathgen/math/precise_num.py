@@ -2,6 +2,8 @@ from fractions import Fraction
 from functools import wraps
 from typing import Literal, Optional
 
+# A longer decimal than this would not fit in a problem.
+MAX_REPEATING_DIGITS = 100
 
 WRAPPED_FUNCS = {
     "add": None,
@@ -83,15 +85,11 @@ class PN:
 
     @property
     def is_repeating(self):
-        num, den = abs(self.num), self.den
-        num %= den
-        digits = set()
-        while num:
-            if num in digits:
-                return True
-            digits.add(num)
-            num = num * 10 % den
-        return False
+        den = self.den
+        for prime in (2, 5):
+            while den % prime == 0:
+                den //= prime
+        return den != 1
 
     def __index__(self):
         if not self.is_integer:
@@ -130,14 +128,13 @@ class PN:
             outputs.append(rf"{sign}{num // den or ""}\frac{{{num % den}}}{{{den}}}")
 
         if format == "decimal":
-            kwargs = {}
             options = options or ""
-            digits = "".join(ch for ch in options if ch.isdigit())
-            if digits:
-                kwargs["num_decimal"] = int(digits)
-            if "r" in options:
-                kwargs["repeating"] = True
-            outputs.append(self.as_decimal(**kwargs))
+            if options.isdecimal():
+                outputs.append(self.as_rounded_decimal(int(options)))
+            elif options in ("", "r"):
+                outputs.append(self.as_decimal(repeating=options == "r"))
+            else:
+                raise ValueError(f"invalid decimal format {options!r}")
 
         if not outputs:
             raise ValueError(f"invalid format {repr(format)} for {repr(self)}")
@@ -149,70 +146,36 @@ class PN:
 
         return ",".join(distinct_outputs)
 
-    def as_decimal(self, max_decimals: int = 10, repeating: bool = False):
-        if max_decimals < 0:
-            raise ValueError(f"max_decimals must be >= 0, got {max_decimals}")
+    def as_decimal(self, repeating: bool = False):
+        """Every digit. One that never ends needs `repeating`, which marks the digits that repeat."""
+        is_repeating = self.is_repeating
+        if is_repeating and not repeating:
+            raise ValueError(f"{self!r} never ends as a decimal, so use decimal:r or decimal:3")
 
-        if self.num == 0:
-            return "0"
+        whole, rest = divmod(abs(self.num), self.den)
+        # Long division. The digits repeat once a remainder comes back.
+        seen = {}
+        digits = ""
+        while rest and rest not in seen:
+            if is_repeating and len(digits) == MAX_REPEATING_DIGITS:
+                raise ValueError(f"{self!r} takes too many digits to repeat")
+            seen[rest] = len(digits)
+            digit, rest = divmod(rest * 10, self.den)
+            digits += str(digit)
+        if rest:
+            start = seen[rest]
+            digits = rf"{digits[:start]}\overline{{{digits[start:]}}}"
 
         sign = "-" if self.num < 0 else ""
-        num, den = abs(self.num), self.den
+        if not digits:
+            return f"{sign}{whole}"
+        return f"{sign}{whole or ''}.{digits}"
 
-        if max_decimals == 0:
-            result = num // den + (num % den * 2 >= den)
-            if result == 0:
-                return "0"
-            return sign + str(result)
-
-        digits = []
-        if num // den:
-            digits.extend(int(ch) for ch in str(num // den))
-            num %= den
-
-        decimal_index = len(digits)
-        for _ in range(max_decimals):
-            num *= 10
-            digit = num // den
-
-            try:
-                if repeating:
-                    index = digits.index(digit, decimal_index)
-                    digits.append("}")
-                    digits.insert(index, r"\overline{")
-                    digits.insert(decimal_index, ".")
-                    digits.insert(0, sign)
-                    return "".join(str(digit) for digit in digits)
-            except ValueError:
-                pass
-            digits.append(digit)
-            num %= den
-            if num == 0:
-                break
-
-        if num * 2 >= den:
-            carry = 1
-            i = len(digits) - 1
-            while carry:
-                if i < 0:
-                    digits.insert(0, 0)
-                    decimal_index += 1
-                    i = 0
-                digits[i] += carry
-                carry = digits[i] // 10
-                digits[i] %= 10
-                i -= 1
-
-        digits.insert(decimal_index, ".")
-        digits.insert(0, sign)
-        while digits[-1] == 0:
-            digits.pop()
-        if digits[-1] == ".":
-            digits.pop()
-        return "".join(str(digit) for digit in digits)
-
-    def as_repeating_decimal(self):
-        return self.as_decimal(9999, repeating=True)
+    def as_rounded_decimal(self, places: int):
+        """Halves round away from zero."""
+        scale = 10**places
+        size = (abs(self.num) * scale * 2 + self.den) // (self.den * 2)
+        return PN(-size if self.num < 0 else size, scale).as_decimal()
 
     def __str__(self):
         return self.as_latex()

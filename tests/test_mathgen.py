@@ -15,9 +15,26 @@ from tricks import TRICKS
     (PN(1, 8), "decimal", ".125"),
     (PN(1, 6), "decimal:r", r".1\overline{6}"),
     (PN(1, 7), "decimal:r", r".\overline{142857}"),
+    (PN(9, 40), "decimal:r", ".225"),
+    (PN(1, 17), "decimal:r", r".\overline{0588235294117647}"),
+    (PN(1, 2048), "decimal", ".00048828125"),
+    (PN(-30), "decimal", "-30"),
+    (PN(2, 3), "decimal:2", ".67"),
+    (PN(-1, 2048), "decimal:3", "0"),
 ])
 def test_number_formats(value, spec, expected):
     assert format(value, spec) == expected
+
+
+@pytest.mark.parametrize("value, spec", [
+    (PN(1, 3), "decimal"),
+    (PN(1, 103 * 107), "decimal:r"),
+    (PN(1, 8), "decimal:x"),
+    (PN(1, 8), "decimal:3r"),
+])
+def test_decimals_fail_instead_of_rounding(value, spec):
+    with pytest.raises(ValueError):
+        format(value, spec)
 
 
 @pytest.mark.parametrize("expression, expected", [

@@ -1,4 +1,8 @@
-// Exact numbers. Every number in a trick is a fraction of two whole numbers, so nothing is ever rounded.
+// Exact numbers. Every number in a trick is a fraction of two whole numbers, so nothing is ever rounded
+// unless a trick asks for it by naming how many decimal places to show.
+
+/** A longer decimal than this would not fit in a problem. Tricks should pick other numbers instead. */
+const MAX_REPEATING_DIGITS = 100;
 
 const absBig = (x: bigint) => (x < 0n ? -x : x);
 
@@ -95,15 +99,19 @@ export class Num {
     return Number(this.num);
   }
 
-  /** `spec` is what follows the colon in a trick: fraction, mixed, integer, all, decimal, decimal:r or decimal:3. */
+  /**
+   * `spec` is what follows the colon in a trick: fraction, mixed, integer, all, decimal, decimal:r or decimal:3.
+   * Only the last one rounds.
+   */
   format(spec = ""): string {
     const colon = spec.indexOf(":");
     const kind = colon < 0 ? spec : spec.slice(0, colon);
     const options = colon < 0 ? "" : spec.slice(colon + 1);
 
     if (kind === "decimal") {
-      const digits = options.replace(/\D/g, "");
-      return this.toDecimal(digits ? Number(digits) : 10, options.includes("r"));
+      if (/^\d+$/.test(options)) return this.toRoundedDecimal(Number(options));
+      if (options && options !== "r") throw new Error(`no decimal format "${options}"`);
+      return this.toDecimal(options === "r");
     }
 
     const style =
@@ -123,33 +131,34 @@ export class Num {
     return out.join(",");
   }
 
-  toDecimal(maxDecimals = 10, repeating = false): string {
-    if (this.num === 0n) return "0";
-    const sign = this.num < 0n ? "-" : "";
+  /** Every digit. One that never ends needs `repeating`, which draws a line over the digits that repeat. */
+  toDecimal(repeating = false): string {
+    const { isRepeating } = this;
+    if (isRepeating && !repeating)
+      throw new Error(`${this.num}/${this.den} never ends as a decimal, so use decimal:r or decimal:3`);
     const n = absBig(this.num);
     const d = this.den;
-    const whole = n / d;
 
-    if (repeating && this.isRepeating) {
-      const seen = new Map<bigint, number>();
-      let digits = "";
-      let rest = n % d;
-      while (!seen.has(rest) && digits.length <= maxDecimals) {
-        seen.set(rest, digits.length);
-        digits += rest * 10n / d;
-        rest = (rest * 10n) % d;
-      }
-      const start = seen.get(rest);
-      if (start !== undefined)
-        return `${sign}${whole || ""}.${digits.slice(0, start)}\\overline{${digits.slice(start)}}`;
+    // Long division. The digits repeat once a remainder comes back.
+    const seen = new Map<bigint, number>();
+    let digits = "";
+    let rest = n % d;
+    while (rest && !seen.has(rest)) {
+      if (isRepeating && digits.length === MAX_REPEATING_DIGITS)
+        throw new Error(`${this.num}/${this.den} takes too many digits to repeat`);
+      seen.set(rest, digits.length);
+      digits += rest * 10n / d;
+      rest = (rest * 10n) % d;
     }
+    const start = seen.get(rest);
+    if (start !== undefined) digits = `${digits.slice(0, start)}\\overline{${digits.slice(start)}}`;
+    return `${this.num < 0n ? "-" : ""}${n / d || (digits ? "" : "0")}${digits && "."}${digits}`;
+  }
 
-    const scale = 10n ** BigInt(maxDecimals);
-    const scaled = (n * scale * 2n + d) / (d * 2n);
-    if (scaled === 0n) return "0";
-    const fraction = maxDecimals
-      ? (scaled % scale).toString().padStart(maxDecimals, "0").replace(/0+$/, "")
-      : "";
-    return `${sign}${scaled / scale || (fraction ? "" : "0")}${fraction && "."}${fraction}`;
+  /** Halves round away from zero. */
+  toRoundedDecimal(places: number): string {
+    const scale = 10n ** BigInt(places);
+    const size = (absBig(this.num) * scale * 2n + this.den) / (this.den * 2n);
+    return new Num(this.num < 0n ? -size : size, scale).toDecimal();
   }
 }
