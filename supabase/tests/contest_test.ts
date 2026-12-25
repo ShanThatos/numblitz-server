@@ -15,12 +15,15 @@ import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts"
 import { gradeTest, isCorrectAnswer } from "../functions/contest/grade.ts";
 import {
   type AccessCode,
+  buildClear,
   type Code,
   type Contest,
   createHandler,
   type Entry,
   KEPT_PRACTICES,
+  MOST_PRINTS_A_DAY,
   type News,
+  type Print,
   type Store,
   type Student,
 } from "../functions/contest/handler.ts";
@@ -299,6 +302,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const mailbox = { today: 0, isFull: false, refuses: "" };
   /** The emails that are due, and when a parent stopped them. */
   const news: News[] = [];
+  const prints: Print[] = [];
   const stopped = new Map<string, string | null>([[id(90), null]]);
   const entries: Entry[] = [];
   const quizzes: Quiz[] = [];
@@ -435,6 +439,25 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
         : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, STEPS]))),
     trickNames: () =>
       Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
+    isTeacher: (user) => Promise.resolve(["ann", "bob"].includes(user)),
+    printsOf: (user) =>
+      Promise.resolve(
+        prints.filter((x) => x.account_id === user)
+          .map(({ id, level, created_at }) => ({ id, level, created_at })),
+      ),
+    print: (id) => find(prints, id),
+    recentPrints: (user, level, count) =>
+      Promise.resolve(
+        prints.filter((x) => x.account_id === user && x.level === level).slice(0, count)
+          .map(({ questions }) => questions),
+      ),
+    printedQuestions: (since) =>
+      Promise.resolve(prints.filter((x) => x.created_at > since).flatMap(({ questions }) => questions)),
+    addPrint: (print) => {
+      const row = { ...print, id: id(500 + prints.length), created_at: new Date(time).toISOString() };
+      prints.unshift(row);
+      return Promise.resolve(structuredClone(row));
+    },
   };
   const handle = createHandler(
     store,
@@ -468,6 +491,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     mails,
     mailbox,
     news,
+    prints,
     stopped,
     quizzes,
     wait: (milliseconds: number) => time += milliseconds,
@@ -1070,6 +1094,52 @@ Deno.test("keeps only the latest practice tests", async () => {
   same([await take(), entries.length], [429, KEPT_PRACTICES]);
   wait(DAY);
   same([await take(), entries.length, entries.includes(oldest)], [200, KEPT_PRACTICES, false]);
+});
+
+Deno.test("makes tests to print, for teachers only, and keeps them", async () => {
+  const { call, wait } = setUp();
+  const make = (user: string | null, level: string) => call(user, "/prints", { level });
+  same([(await make(null, "middle")).status, (await make("cat", "middle")).status], [401, 403]);
+  same((await call("cat", "/prints")).status, 403);
+  same((await make("ann", "high")).status, 422);
+
+  const { status, body: test } = await make("ann", "middle");
+  same([status, test.level, test.questions.length], [200, "middle", TEST_LENGTH]);
+  ok(test.questions.every(({ answer }: Question) => answer));
+  const { id, level, created_at } = test;
+  same((await call("ann", "/prints")).body.tests, [{ id, level, created_at }]);
+  // It stays the same test, and nobody else's.
+  same((await call("ann", `/prints?id=${id}`)).body, test);
+  same((await call("bob", `/prints?id=${id}`)).status, 404);
+  same((await call("ann", "/prints?id=1")).status, 422);
+
+  for (let i = 1; i < MOST_PRINTS_A_DAY; i++) same((await make("ann", "elementary")).status, 200);
+  same([(await make("ann", "middle")).status, (await make("bob", "middle")).status], [429, 200]);
+  wait(DAY);
+  same((await make("ann", "middle")).status, 200);
+});
+
+Deno.test("shares no question between a contest and a printed test", async () => {
+  const { call, start, wait } = setUp();
+  const questionsOf = (test: { questions: Question[] }) => test.questions.map(({ question }) => question);
+  const print = async () => questionsOf((await call("bob", "/prints", { level: "middle" })).body);
+  const before = await print();
+  const contest = new Set(questionsOf((await start("ann")).body));
+  ok(before.every((question) => !contest.has(question)));
+  ok((await print()).every((question) => !contest.has(question)));
+  // Its results are out, but students may still remember it.
+  wait(20 * DAY);
+  ok((await print()).every((question) => !contest.has(question)));
+});
+
+Deno.test("repeats what is better avoided rather than fail, but never what is secret", () => {
+  const code = (i: number) => `@var x = rand(1, 4)\n@question {x} + ${1000 * i}\n@answer {x + ${1000 * i}}`;
+  const versions = VERSIONS.map((x, i) => ({ ...x, makers: [maker("few", code(i))] }));
+  const all = versions.flatMap((_, i) =>
+    [1, 2, 3, 4].map((x) => ({ question: `$${x} + ${1000 * i}$`, choices: null }) as Question)
+  );
+  same(buildClear(versions, "middle", [], [], all).length, TEST_LENGTH);
+  throws(() => buildClear(versions, "middle", [], all, []), /too few problems/);
 });
 
 Deno.test("shows others a first name and an initial", () => {
