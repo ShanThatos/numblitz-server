@@ -18,6 +18,9 @@
 //                                        practice test has no results to wait for
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
+//   GET  /contest/prints                 for teachers: the tests they made to print
+//   GET  /contest/prints?id=             one of them, with its questions and answers
+//   POST /contest/prints     { level }   makes another
 //
 // The first four and those with `mail` need no sign-in: only the parent's emails have the code and
 // the tokens, and `mail` sends nothing that isn't due, however often it is asked.
@@ -71,6 +74,9 @@ const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6
  * is less than a day old. So this is also the most that a student can take in a day.
  */
 export const KEPT_PRACTICES = 10;
+export const MOST_PRINTS_A_DAY = 10;
+/** For this long, printed tests don't repeat a contest that is over, nor a new contest a printed test. */
+const PRINT_REST_MS = 30 * DAY_MS;
 
 export interface Contest {
   id: string;
@@ -175,6 +181,17 @@ export type EntrySummary = Pick<
 /** A test with what it takes to tell whether its results are out. */
 export type PastEntry = Entry & { contest: Contest | null };
 
+/** A test on paper. The questions are saved, so that the test and its key can be printed again. */
+export interface Print {
+  id: string;
+  account_id: string;
+  level: Level;
+  questions: Question[];
+  created_at: string;
+}
+
+export type PrintSummary = Pick<Print, "id" | "level" | "created_at">;
+
 export interface RankedEntry {
   score: number;
   missed: number;
@@ -243,7 +260,7 @@ export interface Store {
   /** The practice tests of a student, newest first. */
   practicesOf(student: string): Promise<Entry[]>;
   forgetPractices(ids: string[]): Promise<void>;
-  /** What the contests ask whose results aren't out at this time, hidden ones too. */
+  /** What the contests ask whose results come out after this time, hidden ones too. */
   secretQuestions(now: string): Promise<Question[]>;
   /**
    * Changes nothing once the entry is finished, or when more answers are saved already: then these
@@ -263,6 +280,16 @@ export interface Store {
   stepsCode(): Promise<Map<string, string>>;
   /** The names of the tricks that have a page. */
   trickNames(): Promise<string[]>;
+  /** Whether the account may make tests to print. */
+  isTeacher(user: string): Promise<boolean>;
+  /** Newest first. */
+  printsOf(user: string): Promise<PrintSummary[]>;
+  print(id: string): Promise<Print | null>;
+  /** The questions of an account's latest tests of a level, newest first. */
+  recentPrints(user: string, level: Level, count: number): Promise<Question[][]>;
+  /** What the latest tests made after this time ask, whoever made them. */
+  printedQuestions(since: string): Promise<Question[]>;
+  addPrint(print: Pick<Print, "account_id" | "level" | "questions">): Promise<Print>;
 }
 
 class Refusal extends Error {
@@ -322,6 +349,25 @@ const readEmail = (value: unknown) =>
   typeof value === "string" && value.length <= 200 && /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(value.trim())
     ? value.trim().toLowerCase()
     : null;
+
+/**
+ * Never asks what is secret, and nothing that is better avoided either, unless that leaves too few
+ * problems: some versions have only a handful.
+ */
+export const buildClear = (
+  versions: Version[],
+  level: Level,
+  recent: Question[][],
+  secret: Question[],
+  avoided: Question[],
+) => {
+  try {
+    return buildTest(versions, level, recent, [...secret, ...avoided]);
+  } catch (error) {
+    console.error(error);
+    return buildTest(versions, level, recent, secret);
+  }
+};
 
 const encodeBase64 = (bytes: ArrayBuffer) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes)));
@@ -447,8 +493,13 @@ export const createHandler = (
    */
   const makeTests = async () => {
     for (const { id, level } of await store.unmade()) {
-      const recent = await store.recentTests(level, RECENT_TESTS);
-      await store.saveQuestions(id, buildTest(await store.versions(level), level, recent));
+      const [versions, recent, printed] = await Promise.all([
+        store.versions(level),
+        store.recentTests(level, RECENT_TESTS),
+        // A whole class may have seen these, with their answers.
+        store.printedQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
+      ]);
+      await store.saveQuestions(id, buildClear(versions, level, recent, [], printed));
     }
   };
 
@@ -835,6 +886,39 @@ export const createHandler = (
     return running(entry, PRACTICE);
   };
 
+  const checkTeacher = async (user: string) => {
+    if (!(await store.isTeacher(user))) throw new Refusal(403, "Printable tests aren't open yet");
+  };
+
+  const showPrint = ({ id, level, created_at, questions }: Print) =>
+    ({ id, level, created_at, questions });
+
+  const prints = async (url: URL, user: string) => {
+    await checkTeacher(user);
+    const id = url.searchParams.get("id");
+    if (id === null) return { tests: await store.printsOf(user) };
+    const print = await store.print(readId(id));
+    if (print?.account_id !== user) throw new Refusal(404, "Test not found");
+    return showPrint(print);
+  };
+
+  const makePrint = async (request: Request, user: string) => {
+    const { level } = await readBody(request);
+    if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
+    await checkTeacher(user);
+    const last = (await store.printsOf(user)).at(MOST_PRINTS_A_DAY - 1);
+    if (last && now() < Date.parse(last.created_at) + DAY_MS)
+      throw new Refusal(429, `You already made ${MOST_PRINTS_A_DAY} tests today. Come back tomorrow`);
+    const [versions, recent, secret, old] = await Promise.all([
+      store.versions(level),
+      store.recentPrints(user, level, RECENT_TESTS),
+      store.secretQuestions(new Date(now()).toISOString()),
+      store.secretQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
+    ]);
+    const questions = buildClear(versions, level, recent, secret, old);
+    return showPrint(await store.addPrint({ account_id: user, level, questions }));
+  };
+
   const progress = async (user: string) => {
     const student = await memberOf(user);
     return student ? await progressOf(student) : { member: false };
@@ -868,6 +952,8 @@ export const createHandler = (
       if (route === "GET /review") return reply(await review(url, user));
       if (route === "GET /ranking") return reply(await ranking(url, user));
       if (route === "GET /progress") return reply(await progress(user));
+      if (route === "GET /prints") return reply(await prints(url, user));
+      if (route === "POST /prints") return reply(await makePrint(request, user));
       throw new Refusal(404, "Not Found");
     } catch (error) {
       if (error instanceof Refusal) return reply({ detail: error.message }, error.status);

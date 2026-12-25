@@ -11,6 +11,8 @@ import type {
   EntrySummary,
   News,
   PastEntry,
+  Print,
+  PrintSummary,
   RankedEntry,
   Store,
   Student,
@@ -20,6 +22,9 @@ import type { Quiz } from "./progress.ts";
 const STUDENTS = "tournament_students?select=*,access:access_codes(free_until)";
 
 const MOST_SETS = 500;
+/** Enough for the page, and for a new contest to keep clear of. */
+const MOST_PRINTS = 50;
+const MOST_PRINTED = 10;
 
 class RequestError extends Error {
   constructor(readonly status: number, message: string) {
@@ -289,5 +294,28 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       ),
     trickNames: async () =>
       (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
+    isTeacher: async (user) =>
+      !!(await readOne(`teachers?select=account_id&account_id=eq.${user}`)),
+    printsOf: (user) =>
+      read<PrintSummary>(
+        `printed_tests?select=id,level,created_at&account_id=eq.${user}&order=created_at.desc&limit=${MOST_PRINTS}`,
+      ),
+    print: (id) => readOne<Print>(`printed_tests?id=eq.${id}`),
+    recentPrints: async (user, level, count) =>
+      (await read<{ questions: Question[] }>(
+        `printed_tests?select=questions&account_id=eq.${user}&level=eq.${level}&order=created_at.desc&limit=${count}`,
+      )).map(({ questions }) => questions),
+    printedQuestions: async (since) =>
+      (await read<{ questions: Question[] }>(
+        `printed_tests?select=questions&created_at=gt.${since}&order=created_at.desc&limit=${MOST_PRINTED}`,
+      )).flatMap(({ questions }) => questions),
+    async addPrint(print) {
+      const response = await send("printed_tests", {
+        method: "POST",
+        body: print,
+        prefer: "return=representation",
+      });
+      return ((await response.json()) as Print[])[0];
+    },
   };
 };
