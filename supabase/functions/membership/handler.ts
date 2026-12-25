@@ -38,7 +38,7 @@ const PAGE = "/membership";
 /** The date of the terms, as in `app/terms.tsx` of numblitz-app. */
 const TERMS = /^20\d\d-\d\d-\d\d$/;
 /** Where Stripe may send people back to. The first one is for requests from elsewhere. */
-const SITES = ["https://numblitz.shanthatos.dev", "https://numblitz.app"];
+const SITES = ["https://numblitz.app", "https://numblitz.shanthatos.dev"];
 
 /** What we know about an account's payments. */
 export interface Payment {

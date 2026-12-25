@@ -281,7 +281,7 @@ Deno.test("takes a payment and gives the membership", async () => {
   const { form } = requests.find((x) => x.route === "POST checkout/sessions")!;
   same(
     ["mode", "line_items[0][quantity]", "success_url"].map((name) => form.get(name)),
-    ["subscription", "1", "https://numblitz.shanthatos.dev/membership?from=stripe"],
+    ["subscription", "1", "https://numblitz.app/membership?from=stripe"],
   );
   same(form.get("subscription_data[metadata][terms]"), ORDER.terms);
   same(payments[0], { ...payments[0], agreed_at: new Date(START).toISOString(), agreed_terms: ORDER.terms });
@@ -325,11 +325,11 @@ Deno.test("makes one page for two taps at once", async () => {
 
 Deno.test("sends people back only to our own websites", async () => {
   const { call, requests } = setUp();
-  await call("ann", "/checkout", ORDER, "https://numblitz.app");
+  await call("ann", "/checkout", ORDER, "https://numblitz.shanthatos.dev");
   await call("bob", "/checkout", ORDER, "https://evil.test");
   same(
     requests.filter((x) => x.route === "POST checkout/sessions").map((x) => x.form.get("cancel_url")),
-    ["https://numblitz.app/membership", "https://numblitz.shanthatos.dev/membership"],
+    ["https://numblitz.shanthatos.dev/membership", "https://numblitz.app/membership"],
   );
 });
 
