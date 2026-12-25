@@ -2,8 +2,9 @@
 //
 //   GET  /contest                        the tournaments, and the account's student and tests
 //   POST /contest/code   { name, grade, email }   emails the parent a code that signs a student up
-//   POST /contest/code   { email }                emails a code that signs in
+//   POST /contest/code   { email }                emails a code that signs in, also for the first time
 //   POST /contest/enter  { id, code }             takes the code: the parent's yes, or a sign-in
+//   POST /contest/student { name, grade }         saves who uses the account
 //   GET  /contest/permission?token=      whom the parent's email is about
 //   POST /contest/access { code }        gives the student the membership for free, until a date
 //   POST /contest/forget     { token }   the parent deletes the student and the account
@@ -69,6 +70,9 @@ const MOST_TRIES = 5;
 const MOST_ACCESS_TRIES_A_DAY = 10;
 /** The grades that can take each level. The database function `claim_competition_mail` has the same. */
 const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6, 8] };
+const HIGHEST_TESTED = 8;
+/** Older students can have an account, but there is no test for them. */
+const HIGHEST_GRADE = 12;
 /**
  * How many practice tests we keep of each student. A new one replaces the oldest, unless that one
  * is less than a day old. So this is also the most that a student can take in a day.
@@ -167,6 +171,8 @@ export interface Entry {
   answers: string[];
   started_at: string;
   finished_at: string | null;
+  /** The student's grade at that time. Null for older tests. */
+  grade: number | null;
   score: number | null;
   correct: number | null;
   missed: number | null;
@@ -196,6 +202,8 @@ export type PrintSummary = Pick<Print, "id" | "level" | "created_at">;
 export interface RankedEntry {
   score: number;
   missed: number;
+  /** At the time of the test. */
+  grade: number | null;
   student: Pick<Student, "account_id" | "name" | "grade">;
 }
 
@@ -209,10 +217,14 @@ export interface Store {
   studentWith(token: string): Promise<Student | null>;
   /** Null if the account has a student already. */
   addStudent(student: NewStudent): Promise<Student | null>;
+  /** Saves the name and grade of whoever uses the account, for competitions too. */
+  saveStudent(user: string, student: Pick<Student, "name" | "grade">): Promise<void>;
   /** Deletes the student's whole account with all its scores, and the codes sent to the parent. */
   forget(student: Student): Promise<void>;
   /** The account that signs in with this email address. */
   accountWith(email: string): Promise<string | null>;
+  /** What the account of this parent's child signs in with. Null unless there is exactly one. */
+  childEmail(parentEmail: string): Promise<string | null>;
   /** Finds or makes the account, and a single-use token that signs a browser in to it. */
   signIn(email: string): Promise<{ account: string; token: string }>;
   addCode(code: Omit<Code, "tries">): Promise<void>;
@@ -257,7 +269,7 @@ export interface Store {
   /** What everyone in the contest is asked. */
   questions(contest: string): Promise<Question[] | null>;
   /** Null if the student already has an entry, or has a practice test that isn't finished. */
-  addEntry(entry: Pick<Entry, "contest_id" | "student_id" | "questions">): Promise<Entry | null>;
+  addEntry(entry: Pick<Entry, "contest_id" | "student_id" | "questions" | "grade">): Promise<Entry | null>;
   /** The practice tests of a student, newest first. */
   practicesOf(student: string): Promise<Entry[]>;
   forgetPractices(ids: string[]): Promise<void>;
@@ -566,11 +578,11 @@ export const createHandler = (
     };
   };
 
-  const readStudent = ({ name: given, grade }: Record<string, unknown>) => {
+  const readStudent = ({ name: given, grade }: Record<string, unknown>, highest: number) => {
     const name = readName(given);
     if (!name) throw new Refusal(422, "Check the name");
-    if (typeof grade !== "number" || !Number.isInteger(grade) || grade < 1 || grade > 8)
-      throw new Refusal(422, "Pick a grade from 1 to 8");
+    if (typeof grade !== "number" || !Number.isInteger(grade) || grade < 1 || grade > highest)
+      throw new Refusal(422, `Pick a grade from 1 to ${highest}`);
     return { name, grade };
   };
 
@@ -588,19 +600,16 @@ export const createHandler = (
 
   const sendCode = async (request: Request, user: string | null) => {
     const body = await readBody(request);
-    const student = body.name === undefined ? null : readStudent(body);
+    const student = body.name === undefined ? null : readStudent(body, HIGHEST_TESTED);
     const email = readEmail(body.email);
     if (!email) throw new Refusal(422, "Check the email address");
     if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
     const id = crypto.randomUUID();
-    const account = await store.accountWith(email);
     if (student) {
-      if (!isAnyOpen(await visibleContests(user ?? account))) throw new Refusal(403, "Sign-ups aren't open yet");
+      const account = user ?? (await store.accountWith(email));
+      if (!isAnyOpen(await visibleContests(account))) throw new Refusal(403, "Sign-ups aren't open yet");
       if (user && (await store.studentOf(user)))
         throw new Refusal(409, "This account already has a student");
-    } else if (!account) {
-      // No account is made without a parent's yes. The answer doesn't tell who has one.
-      return { id };
     }
 
     const sent = await store.codesFor(email);
@@ -634,6 +643,10 @@ export const createHandler = (
     return { id };
   };
 
+  /** A parent who signs in with their own email wants their child's account, not a second one. */
+  const emailToSignIn = async (email: string) =>
+    (await store.accountWith(email)) ? email : (await store.childEmail(email)) ?? email;
+
   /** The same code can come twice, when the first answer got lost. */
   const enter = async (request: Request, user: string | null) => {
     const body = await readBody(request);
@@ -649,7 +662,7 @@ export const createHandler = (
     // Who was signed in when asking keeps that account.
     const { account, token } = code.account_id
       ? { account: code.account_id, token: null }
-      : await store.signIn(code.email);
+      : await store.signIn(code.name === null ? await emailToSignIn(code.email) : code.email);
     let student = await store.studentOf(account);
     if (!student && code.name !== null && code.grade !== null) {
       if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
@@ -663,7 +676,14 @@ export const createHandler = (
       });
       student = added ?? (await store.studentOf(account));
     }
+    if (student && code.name !== null) await store.saveStudent(account, student);
     return { token, student: student?.name ?? null };
+  };
+
+  const saveStudent = async (request: Request, user: string) => {
+    const student = readStudent(await readBody(request), HIGHEST_GRADE);
+    await store.saveStudent(user, student);
+    return student;
   };
 
   const studentWith = async (token: unknown) => {
@@ -723,10 +743,24 @@ export const createHandler = (
       if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "This contest has closed");
       if (contest.members_only && !freeUntil(student) && !(await store.isMember(user)))
         throw new Refusal(402, "This contest is for members");
+      // Changing the grade must not give a second test.
+      const others = (await store.contests())
+        .filter(({ id, opens_at }) =>
+          id !== contest.id && Date.parse(opens_at) === Date.parse(contest.opens_at)
+        )
+        .map(({ id }) => id);
+      const entries = await store.entriesOf(student.id);
+      if (entries.some(({ contest_id }) => contest_id !== null && others.includes(contest_id)))
+        throw new Refusal(409, "You already took the test for another grade in this competition");
       const questions = await store.questions(contest.id);
       if (!questions) throw new Refusal(403, "This contest isn't ready yet");
       entry =
-        (await store.addEntry({ contest_id: contest.id, student_id: student.id, questions })) ??
+        (await store.addEntry({
+          contest_id: contest.id,
+          student_id: student.id,
+          questions,
+          grade: student.grade,
+        })) ??
         // Two taps at once: the first one made the test.
         (await store.entryOf(contest.id, student.id));
       if (!entry) throw new Error("the new entry is missing");
@@ -802,12 +836,12 @@ export const createHandler = (
       level: contest.level,
       entries: entries
         .sort((a, b) => b.score - a.score || a.missed - b.missed)
-        .map(({ score, missed, student: { account_id, name, grade } }) => ({
-          name: publicName(name),
-          grade,
+        .map(({ score, missed, grade, student }) => ({
+          name: publicName(student.name),
+          grade: grade ?? student.grade,
           score,
           missed,
-          you: account_id === user,
+          you: student.account_id === user,
         })),
     };
   };
@@ -883,7 +917,8 @@ export const createHandler = (
     ]);
     const recent = tests.slice(0, RECENT_TESTS).map(({ questions }) => questions);
     const questions = buildTest(versions, level, recent, secret);
-    const entry = (await store.addEntry({ contest_id: null, student_id: student.id, questions })) ??
+    const { id: student_id, grade } = student;
+    const entry = (await store.addEntry({ contest_id: null, student_id, questions, grade })) ??
       // Two taps at once: the first one made the test.
       (await store.practicesOf(student.id)).at(0);
     if (!entry || entry.finished_at) throw new Error("the new practice test is missing");
@@ -958,6 +993,7 @@ export const createHandler = (
       if (route === "POST /code") return reply(await sendCode(request, user));
       if (route === "POST /enter") return reply(await enter(request, user));
       if (!user) throw new Refusal(401, "Sign in first");
+      if (route === "POST /student") return reply(await saveStudent(request, user));
       if (route === "POST /access") return reply(await useAccessCode(request, user));
       if (route === "POST /start") return reply(await start(request, user));
       if (route === "POST /practice") return reply(await practice(user));

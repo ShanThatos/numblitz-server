@@ -120,6 +120,11 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       });
       return ((await response.json()) as Student[]).at(0) ?? null;
     },
+    // Sets the same values again when it is repeated.
+    saveStudent: (user, { name, grade }) =>
+      retry(async () =>
+        void (await send("rpc/save_student", { method: "POST", body: { account: user, name, grade } }))
+      ),
     async forget({ account_id, parent_email }) {
       await remove(`tournament_codes?email=eq.${encodeURIComponent(parent_email)}`);
       // The database deletes all that belongs to the account with it: the profile, the scores,
@@ -140,6 +145,17 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         return (await answer.json()) as { users: { id: string; email?: string }[] };
       });
       return users.find((user) => user.email?.toLowerCase() === email)?.id ?? null;
+    },
+    async childEmail(parentEmail) {
+      const children = await read<Pick<Student, "account_id">>(
+        `tournament_students?select=account_id&parent_email=eq.${encodeURIComponent(parentEmail)}&limit=2`,
+      );
+      if (children.length !== 1) return null;
+      return retry(async () => {
+        const answer = await auth(`admin/users/${children[0].account_id}`);
+        if (!answer.ok) throw new Error(`looking up an account: ${answer.status}`);
+        return ((await answer.json()) as { email?: string }).email ?? null;
+      });
     },
     async signIn(email) {
       // The code has shown that the address is theirs. An address that has an account is refused.
@@ -275,7 +291,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       read<Entry>(`tournament_entries?contest_id=eq.${contest}&finished_at=is.null`),
     ranked: (contest) =>
       read<RankedEntry>(
-        "tournament_entries?select=score,missed,student:tournament_students(account_id,name,grade)" +
+        "tournament_entries?select=score,missed,grade,student:tournament_students(account_id,name,grade)" +
           `&contest_id=eq.${contest}&finished_at=not.is.null`,
       ),
     testsOf: (student) =>
