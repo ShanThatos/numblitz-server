@@ -69,8 +69,10 @@ const loadSteps = cachedRows(
 
 const isSolved = (x: unknown): x is Solved => {
   if (typeof x !== "object" || x === null) return false;
-  const { question, units, answer } = x as Record<string, unknown>;
-  return [question, units, answer].every((text) => typeof text === "string" && text.length <= MAX_TEXT);
+  const { question, units, answer, choices } = x as Record<string, unknown>;
+  const others = choices ?? [];
+  return Array.isArray(others) && others.length <= 5 && [question, units, answer, ...others]
+    .every((text) => typeof text === "string" && text.length <= MAX_TEXT);
 };
 
 /** `null` for each problem that has no steps. */

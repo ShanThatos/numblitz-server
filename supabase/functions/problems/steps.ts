@@ -14,7 +14,8 @@
 //
 // A step or a line without any text is left out. A way can also use the problem's own text, for what
 // the kind of question leaves out: `question`, `units`, and `numbers`, the whole numbers in the
-// question from left to right, without their signs.
+// question from left to right, without their signs. `choices` are the answers of a multiple choice
+// question, and its @answer is the right one of them, not its letter.
 
 import {
   compileExpression,
@@ -35,6 +36,7 @@ export interface Solved {
   question: string;
   units: string;
   answer: string;
+  choices?: string[] | null;
 }
 
 /** The same as in a lesson of numblitz-app (lib/trickPage.ts). */
@@ -134,23 +136,27 @@ const withUnits = ({ question, units }: Solved) => {
   return base ? `${question} to ${base}` : question;
 };
 
+/** The right choice itself, where the answer is only its letter. */
+const answerOf = ({ answer, choices }: Solved) =>
+  choices ? choices["ABCDE".indexOf(answer)] : answer;
+
 /** `null` when no way fits, or when it doesn't lead to the answer. */
 export const solve = (code: string, problem: Solved): Step[] | null => {
   const reading = readQuestion(withUnits(problem));
   if (!reading) return null;
-  const { question, units } = problem;
+  const { question, units, choices } = problem;
   const numbers = (question.match(/\d+/g) ?? []).map((digits) => new Num(BigInt(digits)));
   for (const { pattern, lines } of waysOf(code))
     for (const names of matches(pattern, reading.question, {})) {
       const scope: Scope = {
-        vars: Object.assign(newVars(GLOBALS), { question, units, numbers }, names),
+        vars: Object.assign(newVars(GLOBALS), { question, units, numbers, choices: choices ?? [] }, names),
         random: () => {
           throw new Error("steps can't be random");
         },
       };
       const draft: Draft = { answer: "", steps: [] };
       if (!lines.every((line) => line(scope, draft) !== false)) continue;
-      if (draft.answer !== problem.answer) return null;
+      if (draft.answer !== answerOf(problem)) return null;
       return draft.steps
         .filter((step) => step.do)
         .map((step) => ({ ...step, math: step.math.filter(Boolean) }));
