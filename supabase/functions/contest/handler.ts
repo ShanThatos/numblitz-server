@@ -5,6 +5,7 @@
 //   POST /contest/code   { email }                emails a code that signs in
 //   POST /contest/enter  { id, code }             takes the code: the parent's yes, or a sign-in
 //   GET  /contest/permission?token=      whom the parent's email is about
+//   POST /contest/access { code }        gives the student the membership for free, until a date
 //   POST /contest/forget     { token }   the parent deletes the student
 //   POST /contest/start      { contest }          starts a test, or goes on with one
 //   POST /contest/save       { entry, answers }   keeps the answers so far
@@ -31,6 +32,7 @@ const MOST_CODES_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
+const MOST_ACCESS_TRIES_A_DAY = 10;
 /** The grades that can take each level. */
 const GRADES = { elementary: [1, 5], middle: [6, 8] } as const;
 
@@ -62,6 +64,29 @@ export interface Student {
   agreed_at: string;
   /** The second email, which goes out a day after the yes. */
   confirm_mail: string;
+  /** Free access given to this student alone. */
+  free_until: string | null;
+  /** The access code that was used, and until when it gives free access. */
+  access_code: string | null;
+  access: { free_until: string } | null;
+  /** Wrong access codes since `tried_at`. */
+  code_tries: number;
+  tried_at: string | null;
+}
+
+export type NewStudent = Pick<
+  Student,
+  "account_id" | "name" | "grade" | "parent_email" | "token" | "agreed_at" | "confirm_mail"
+>;
+
+/** Gives the membership to a number of students, until a date. */
+export interface AccessCode {
+  code: string;
+  free_until: string;
+  places: number;
+  off: boolean;
+  /** How many students use it. */
+  used: number;
 }
 
 /** A code that we emailed. Kept for a day at most. */
@@ -113,7 +138,7 @@ export interface Store {
   studentOf(user: string): Promise<Student | null>;
   studentWith(token: string): Promise<Student | null>;
   /** Null if the account has a student already. */
-  addStudent(student: Omit<Student, "id">): Promise<Student | null>;
+  addStudent(student: NewStudent): Promise<Student | null>;
   /** Deletes the student, and the codes sent to the parent. */
   forget(student: Student): Promise<void>;
   /** The account that signs in with this email address. */
@@ -132,7 +157,13 @@ export interface Store {
   student(id: string): Promise<Student | null>;
   entry(id: string): Promise<Entry | null>;
   entryOf(contest: string, student: string): Promise<Entry | null>;
+  /** Whether the account pays. */
   isMember(user: string): Promise<boolean>;
+  accessCode(code: string): Promise<AccessCode | null>;
+  changeStudent(
+    id: string,
+    values: Partial<Pick<Student, "access_code" | "code_tries" | "tried_at">>,
+  ): Promise<void>;
   tricks(names: string[]): Promise<Map<string, Trick[]>>;
   /** Null if the student already has an entry. */
   addEntry(entry: Pick<Entry, "contest_id" | "student_id" | "questions">): Promise<Entry | null>;
@@ -243,6 +274,12 @@ export const createHandler = (
         isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
     );
 
+  /** When the student's free access ends, unless it already has. */
+  const freeUntil = ({ free_until, access }: Student) =>
+    [free_until, access?.free_until]
+      .filter((end) => !!end && Date.parse(end) > now())
+      .sort((a, b) => Date.parse(b!) - Date.parse(a!))[0] ?? null;
+
   const isAnyOpen = (contests: Contest[]) =>
     contests.some(({ closes_at }) => now() < Date.parse(closes_at));
 
@@ -258,8 +295,11 @@ export const createHandler = (
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
     const entries = student ? await store.entriesOf(student.id) : [];
+    const free_until = student ? freeUntil(student) : null;
     return {
-      member: user !== null && (await store.isMember(user)),
+      member: !!free_until || (user !== null && (await store.isMember(user))),
+      /** When free access ends. Null without free access. */
+      free_until,
       open: !!mailer && isAnyOpen(contests),
       student: student
         ? {
@@ -392,6 +432,33 @@ export const createHandler = (
     return { forgotten: true };
   };
 
+  const useAccessCode = async (request: Request, user: string) => {
+    const given = (await readBody(request)).code;
+    const student = await store.studentOf(user);
+    if (!student) throw new Refusal(403, "Sign up first");
+    const isNewDay = !student.tried_at || now() >= Date.parse(student.tried_at) + DAY_MS;
+    const tries = isNewDay ? 0 : student.code_tries;
+    if (tries >= MOST_ACCESS_TRIES_A_DAY)
+      throw new Refusal(429, "Too many tries. Try again tomorrow");
+
+    const text = typeof given === "string" ? given.toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
+    const code = text.length === 8 ? await store.accessCode(text) : null;
+    if (!code || code.off) {
+      await store.changeStudent(student.id, {
+        code_tries: tries + 1,
+        ...(isNewDay && { tried_at: new Date(now()).toISOString() }),
+      });
+      throw new Refusal(422, "That code doesn't work. Check the letters and numbers");
+    }
+    if (Date.parse(code.free_until) <= now()) throw new Refusal(410, "That code has ended");
+    if (student.access_code !== code.code) {
+      if (code.used >= code.places)
+        throw new Refusal(409, "That code was already used by as many students as it allows");
+      await store.changeStudent(student.id, { access_code: code.code });
+    }
+    return { free_until: code.free_until };
+  };
+
   const start = async (request: Request, user: string) => {
     const body = await readBody(request);
     const contest = await contestFor(readId(body.contest), user);
@@ -403,7 +470,7 @@ export const createHandler = (
     if (!entry) {
       if (now() < Date.parse(contest.opens_at)) throw new Refusal(403, "This contest isn't open yet");
       if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "This contest has closed");
-      if (contest.members_only && !(await store.isMember(user)))
+      if (contest.members_only && !freeUntil(student) && !(await store.isMember(user)))
         throw new Refusal(402, "This contest is for members");
       const questions = buildTest(contest.plan, await store.tricks(contest.plan));
       entry =
@@ -490,6 +557,7 @@ export const createHandler = (
       if (route === "POST /code") return reply(await sendCode(request, user));
       if (route === "POST /enter") return reply(await enter(request, user));
       if (!user) throw new Refusal(401, "Sign in first");
+      if (route === "POST /access") return reply(await useAccessCode(request, user));
       if (route === "POST /start") return reply(await start(request, user));
       if (route === "POST /save") return reply(await save(request, user));
       if (route === "POST /finish") return reply(await end(request, user));
