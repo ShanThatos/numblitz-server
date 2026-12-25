@@ -12,11 +12,13 @@ export type Part = Num | Question;
 
 export interface Reading {
   question: Question;
+  /** Another way to see the same problem, for tricks that work on many kinds. */
+  also?: Question;
   /** The problem as the app draws it: `{3/5}` is a fraction, `x^2` a power, `14_5` a base. */
   shown: string;
 }
 
-const MAX_LENGTH = 120;
+const MAX_LENGTH = 160;
 
 const ask = (kind: string, ...parts: Part[]): Question => ({ kind, parts });
 const whole = (text: string | number) => new Num(BigInt(text));
@@ -31,6 +33,11 @@ const FRACTIONS: Record<string, string> = {
 const WORDS: [RegExp, string][] = [
   // LaTeX, which is how the problems themselves are written
   [/\\d?frac\s*\{(\d+)\}\s*\{(\d+)\}/g, " $1/$2 "],
+  [/\\frac\s*\{(\d+|[a-z])\}\s*\{(\d+|[a-z])\}/g, " $1/$2 "],
+  [/\\sqrt\s*\{(\d+)\}/g, "√$1"],
+  [/\\leq?(?![a-z])|<=/g, "≤"],
+  [/\\geq?(?![a-z])|>=/g, "≥"],
+  [/\^\s*\{\s*-\s*1\s*\}|⁻¹/g, "^-1"],
   [/\\overline\s*\{(\d+)\}/g, "~$1"],
   [/\\pmod\s*\{?(\d+)\}?/g, " mod $1"],
   [/\\text\s*\{([^}]*)\}/g, "$1"],
@@ -258,7 +265,231 @@ const readShape = (wanted: string, shape: string, rest: string): Reading | null 
 
 type Reader = [RegExp, (m: RegExpExecArray, typed: string) => Reading | null];
 
+// ---------- Right triangles ----------
+
+/** The kind says what is given: `right_triangle_leg_hypotenuse(10, 26)`. */
+const readRightTriangle = (text: string): Reading | null => {
+  const special = /\b(45|30)[- :,°]+(45|60)[- :,°]+90\b/.exec(text);
+  if (special) {
+    const [, small, middle] = special;
+    if ((small === "45") !== (middle === "45")) return null;
+    return { question: ask("special_triangle", whole(small)), shown: `a ${small}-${middle}-90 triangle` };
+  }
+  const apart = /\b(?:leg|side)s? (?:of |is |= ?)?(\d+)\b.*(?:\b1 apart|\bone apart|consecutive|in a row)/.exec(text);
+  if (apart)
+    return {
+      question: ask("right_triangle_apart", whole(apart[1])),
+      shown: `right triangle with a leg of ${apart[1]}, and the other two sides 1 apart`,
+    };
+  const given: { name: string; number: Written }[] = [];
+  let name = "leg";
+  for (const m of text.matchAll(new RegExp(`\\b(hypotenuse|legs?|sides?)\\b|(${NUMBER})`, "g"))) {
+    if (m[1]) name = m[1] === "hypotenuse" ? "hypotenuse" : "leg";
+    else if (/\d/.test(m[2])) {
+      const number = readNumber(m[2]);
+      if (!number) return null;
+      given.push({ name, number });
+    }
+  }
+  if (given.length !== 2) return null;
+  // "leg" comes after "hypotenuse", whichever was typed first.
+  given.sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
+  return {
+    question: ask(["right_triangle", ...given.map((x) => x.name)].join("_"), ...given.map((x) => x.number.value)),
+    shown: `right triangle with ${given.map((x) => `${x.name} ${x.number.shown}`).join(", ")}`,
+  };
+};
+
+// ---------- Points and lines ----------
+
+const POINT = "\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)";
+const POINTS = new RegExp(`${POINT}.*?${POINT}`);
+const minus = (text: string) => text.replace(/-/g, "−");
+
+const readPoints = (text: string): Reading | null => {
+  const m = POINTS.exec(text);
+  if (!m) return null;
+  const [, a, b, c, d] = m;
+  // "The midpoint of (1, 2) and (h, k) is (3, 4)."
+  const isEnd = /midpoint/.test(text) && /\(h ?, ?k\) is/.test(text);
+  const [, word] = /\b(slope|midpoint|distance|far)\b/.exec(text) ?? [];
+  const kind = isEnd ? "midpoint_end" : word === "far" ? "distance" : word ?? "points";
+  const [from, to] = [`(${minus(a)}, ${minus(b)})`, `(${minus(c)}, ${minus(d)})`];
+  return {
+    question: ask(kind, ...[a, b, c, d].map(whole)),
+    shown: isEnd
+      ? `one end ${from}, midpoint ${to}`
+      : kind === "points"
+        ? `${from} and ${to}`
+        : kind === "midpoint"
+          ? `midpoint of ${from} and ${to}`
+          : `${kind} from ${from} to ${to}`,
+  };
+};
+
+/** `line(3, -4, 24)` is the line 3x − 4y = 24. */
+const readLine = (text: string): Reading | null => {
+  const m = /(?:^| )(-? ?\d*) ?x ?([+-]) ?(\d*) ?y ?= ?(-?\d+)$/.exec(text);
+  if (!m) return null;
+  const count = (digits: string) => whole(digits.replace(/ /g, "").replace(/^(-?)$/, "$11"));
+  const [a, b] = [count(m[1]), count(m[2] === "-" ? `-${m[3]}` : m[3])];
+  return {
+    question: ask("line", a, b, whole(m[4])),
+    shown: minus(`${m[1]}x ${m[2]} ${m[3]}y = ${m[4]}`),
+  };
+};
+
+// ---------- Equations ----------
+
+/** The numbers in c + bx + ax², in that order. */
+type Curve = [Num, Num, Num];
+const ZERO = whole(0);
+const plusCurve = (a: Curve, b: Curve) => a.map((x, i) => x.add(b[i])) as Curve;
+const timesCurve = (a: Curve, b: Curve): Curve | null => {
+  const out = Array.from({ length: 5 }, () => ZERO);
+  a.forEach((x, i) => b.forEach((y, j) => (out[i + j] = out[i + j].add(x.mul(y)))));
+  return out[3].num || out[4].num ? null : [out[0], out[1], out[2]];
+};
+const constant = (n: Num): Curve => [n, ZERO, ZERO];
+
+/** Reads "3(x - 4)", "x/4 + 3" or "x^2 + 6x + 9". */
+const readCurve = (text: string, letter = "x"): Curve | null => {
+  const tokens = text.replace(/ /g, "").match(/\d+|./g) ?? [];
+  let at = 0;
+  const atom = (): Curve | null => {
+    const token = tokens[at++] ?? "";
+    if (/^\d/.test(token)) return constant(whole(token));
+    if (token === letter) return [ZERO, whole(1), ZERO];
+    if (token !== "(") return null;
+    const inside = sum();
+    return tokens[at++] === ")" ? inside : null;
+  };
+  const power = (): Curve | null => {
+    const base = atom();
+    if (!base || tokens[at] !== "^") return base;
+    at++;
+    return tokens[at++] === "2" ? timesCurve(base, base) : null;
+  };
+  const product = (): Curve | null => {
+    let left = power();
+    while (left && at < tokens.length && !/^[-+)]$/.test(tokens[at])) {
+      const sign = /^[*/÷]$/.test(tokens[at]) ? tokens[at++] : "*";
+      let right = power();
+      if (right && sign !== "*") {
+        if (right[1].num || right[2].num || !right[0].num) return null;
+        right = constant(whole(1).div(right[0]));
+      }
+      left = right && timesCurve(left, right);
+    }
+    return left;
+  };
+  const sum = (): Curve | null => {
+    let left: Curve | null = constant(ZERO);
+    let sign = tokens[at] === "-" ? (at++, -1) : 1;
+    for (;;) {
+      const right: Curve | null = product();
+      left = left && right && plusCurve(left, sign < 0 ? (right.map((x) => x.neg()) as Curve) : right);
+      if (!left || !/^[-+]$/.test(tokens[at] ?? "")) return left;
+      sign = tokens[at++] === "-" ? -1 : 1;
+    }
+  };
+  const result = sum();
+  return at === tokens.length ? result : null;
+};
+
+const showCurve = (text: string) =>
+  minus(text.trim().replace(/\s*([-+<>≤≥=])\s*/g, (_, sign, i) => (i ? ` ${sign} ` : sign)))
+    .replace(/\( − /g, "(−")
+    .replace(/(\d+|[a-z])\/(\d+|[a-z])/g, "{$1/$2}");
+
+const readQuadratic = (text: string): Reading | null => {
+  const m = /((?:[-(\dx][-+\dx^() ]*)?x ?\^ ?2[-+\dxk ]*)/.exec(text);
+  if (!m || !/= ?0|root|discriminant|zero|solution/.test(text)) return null;
+  const source = m[1].trim();
+  const free = /^(.*x.*?)\+ ?k$/.exec(source);
+  const curve = readCurve(free ? free[1] : source);
+  if (!curve?.[2].num) return null;
+  const [c, b, a] = curve;
+  const shown = `${showCurve(source)}${/= ?0/.test(text) ? " = 0" : ""}`;
+  return free
+    ? { question: ask("quadratic_k", a, b), shown }
+    : { question: ask("quadratic", a, b, c), shown };
+};
+
+const readFunction = (text: string): Reading | null => {
+  const m = /^(?:if )?f\(x\) ?= ?([^=]+?)(?:,? (?:and )?g\(x\) ?= ?([^=]+?))?,? ?(?:then |what is |find )*(?:f(\^-1)?\((-?\d+)\)|f\(g\((-?\d+)\)\))$/.exec(text);
+  if (!m) return null;
+  const [, f, g, inverse, at, inner] = m;
+  const curve = readCurve(f);
+  if (!curve) return null;
+  const [c, b, a] = curve;
+  const start = `f(x) = ${showCurve(f)}`;
+  if (inner !== undefined) {
+    const second = g ? readCurve(g) : null;
+    if (!second) return null;
+    const x = whole(inner);
+    return {
+      question: ask("function_in_function", x, second[0].add(second[1].mul(x)).add(second[2].mul(x).mul(x))),
+      shown: `${start}, g(x) = ${showCurve(g)}, f(g(${minus(inner)}))`,
+    };
+  }
+  if (inverse)
+    return a.num || !b.num
+      ? null
+      : { question: ask("inverse", b, c, whole(at)), shown: `inverse of ${start}, at ${minus(at)}` };
+  return { question: ask("function", a, b, c, whole(at)), shown: `${start}, f(${minus(at)})` };
+};
+
+const FLIPPED: Record<string, string> = { "=": "=", "<": ">", ">": "<", "≤": "≥", "≥": "≤" };
+
+/** `proportion(q, r, p)` has the answer q × r ÷ p, and `equation(a, b, c, d)` is ax + b = cx + d. */
+const readEquation = (text: string): Reading | null => {
+  const words = /^(?:if |solve )?(?:(?:the )?(?:largest|biggest|greatest|smallest|least) (?:whole number|number|integer) ([a-z]) (?:with|where|so that|such that|if) )?(.+?)(?:,? (?:then |what is |whats |find |solve for |for )+([a-z]))?$/.exec(text);
+  if (!words) return null;
+  const m = /^([^=<>≤≥]+)([=<>≤≥])([^=<>≤≥]+)$/.exec(words[2]);
+  if (!m) return null;
+  const sides = [m[1].trim(), m[3].trim()];
+  const letters = new Set(sides.join(" ").match(/[a-z]+/g));
+  const [letter] = letters;
+  if (letters.size !== 1 || letter.length > 1) return null;
+  if ([words[1], words[3]].some((x) => x && x !== letter)) return null;
+  const shown = `${showCurve(sides[0])} ${m[2]} ${showCurve(sides[1])}`;
+  const parts = sides.map((side) => /^(\d+|[a-z]) ?[/:] ?(\d+|[a-z])$/.exec(side)?.slice(1));
+  if (m[2] === "=" && parts[0] && parts[1]) {
+    // Cross multiply: the number across from the letter divides the other two.
+    const [a, b, c, d] = parts.flat() as string[];
+    const at = [a, b, c, d].indexOf(letter);
+    const across = [d, c, b, a][at];
+    const others = at === 0 || at === 3 ? [b, c] : [a, d];
+    if ([across, ...others].some((x) => !/^\d+$/.test(x) || /^0+$/.test(x))) return null;
+    return { question: ask("proportion", ...[...others, across].map(whole)), shown };
+  }
+  const [left, right] = sides.map((side) => readCurve(side, letter));
+  if (!left || !right || left[2].num || right[2].num) return null;
+  if (left[1].cmp(right[1]) === 0) return null;
+  // "x = 5" is solved already.
+  if (sides.includes(letter) && sides.some((side) => /^-?\d+$/.test(side))) return null;
+  if (m[2] === "=")
+    return { question: ask("equation", left[1], left[0], right[1], right[0]), shown };
+  const [a, b, sign] = left[1].num ? [left, right, m[2]] : [right, left, FLIPPED[m[2]]];
+  if (b[1].num) return null;
+  return {
+    question: ask(/[<≤]/.test(sign) ? "less" : "greater", a[1], a[0], b[0]),
+    shown,
+  };
+};
+
 const READERS: Reader[] = [
+  // Triangles, lines and equations
+  [/right triangle|hypotenuse|\b(45[- :,°]+45|30[- :,°]+60)[- :,°]+90\b/, (m) => readRightTriangle(m.input)],
+  [POINTS, (m) => readPoints(m.input)],
+  [/x ?[-+] ?\d* ?y ?=/, (m) => readLine(m.input)],
+  [/x ?\^ ?2/, (m) => (/f\(x\)/.test(m.input) ? null : readQuadratic(m.input))],
+  [/f\(x\) ?=/, (m) => readFunction(m.input)],
+  [/^(?:if )?(\d+) ([a-z]+) costs? (\d+) dollars,? (?:then )?(?:how many dollars do|what do|how much (?:do|are|is)) (\d+)(?: \2)?(?: costs?)?$/, (m) => ({
+    question: ask("proportion", ...[m[4], m[3], m[1]].map(whole)),
+    shown: `${m[1]} ${m[2]} cost ${m[3]} dollars, so ${m[4]} ${m[2]} cost ?`,
+  })],
   // Divisors
   [/^(?:how many|number of) (?:positive )?(?:whole )?(?:numbers|integers) (?:that are )?(?:less than|below|under) (\d+) (?:that )?(?:are )?(?:relatively prime|coprime) to (?:\1|it)$/, (m) =>
     relativelyPrime(m[1])],
@@ -290,6 +521,7 @@ const READERS: Reader[] = [
       ? { question: ask("as_power", left.part, whole(m[2])), shown: `${left.shown} = ${m[2]}^${m[3]}` }
       : null;
   }],
+  [/[=<>≤≥]/, (m) => readEquation(m.input)],
   // Units
   [/^(\d+) ?° ?(c|f)(?: (?:to|in|into|as))? ?(?:°|degrees)? ?(c|f)?$/, (m) => temperature(m[1], m[2], m[3])],
   [/^(\d+) (?:degrees )?(c|f)(?:elsius|ahrenheit)? (?:to|in|into|as) (?:degrees )?(c|f)(?:elsius|ahrenheit)?$/, (m) =>
@@ -470,6 +702,8 @@ interface Shown {
   shown: string;
   /** How tightly it holds together: 1 for sums, 2 for products, 3 for the rest. */
   level: number;
+  /** What to do first, when the operations differ. */
+  first?: Question;
 }
 
 const TOKEN = new RegExp(` ?(?:(${NUMBER})(?![\\d/])|([-+*÷/^()]))`, "y");
@@ -486,6 +720,7 @@ const readArithmetic = (text: string): Shown | null => {
     tokens.push(number ?? m[2]);
   }
   let at = 0;
+  let first: Question | null = null;
   const take = (...signs: string[]) => {
     const token = tokens[at];
     if (typeof token !== "string" || !signs.includes(token)) return null;
@@ -510,7 +745,9 @@ const readArithmetic = (text: string): Shown | null => {
     }
     if (!take("(")) return null;
     const inside = sum();
-    return inside && take(")") ? inside : null;
+    if (!inside || !take(")")) return null;
+    if (!(inside.part instanceof Num)) first ??= firstStep(inside.part);
+    return inside.shown.startsWith("−") ? { ...inside, shown: `(${inside.shown})`, level: 3 } : inside;
   };
   const power = (): Shown | null => {
     const base = atom();
@@ -534,8 +771,15 @@ const readArithmetic = (text: string): Shown | null => {
     }
     return left;
   };
+  /** Only at the start, or in brackets: "-6 + 4", "5 × (-3)". */
+  const negative = (): Shown | null => {
+    const number = tokens[at];
+    if (typeof number !== "object" || tokens[at + 1] === "^") return null;
+    tokens[at] = { value: number.value.neg(), shown: `−${number.shown}` };
+    return product();
+  };
   const sum = (): Shown | null => {
-    let left = product();
+    let left = take("-") ? negative() : product();
     while (left) {
       const sign = take("+", "-");
       if (!sign) return left;
@@ -547,8 +791,31 @@ const readArithmetic = (text: string): Shown | null => {
   };
 
   const result = sum();
-  return result && at === tokens.length ? result : null;
+  if (!result || at !== tokens.length) return null;
+  // With only a power and one other sign, the order is not the hard part.
+  if (!(result.part instanceof Num) && [...kindsIn(result.part)].filter((kind) => kind !== "power").length > 1)
+    result.first = first ?? firstStep(result.part);
+  return result;
 };
+
+/** The step to do first in an expression without brackets: a power, then × or ÷, then + or −. */
+const firstStep = (question: Question): Question => {
+  const ready: Question[] = [];
+  const look = (part: Part) => {
+    if (part instanceof Num) return;
+    part.parts.forEach(look);
+    if (part.parts.every((x) => x instanceof Num)) ready.push(part);
+  };
+  look(question);
+  const order = [["power"], ["times", "divide"], ["plus", "minus"]];
+  for (const kinds of order) {
+    const step = ready.find(({ kind }) => kinds.includes(kind));
+    if (step) return step;
+  }
+  return question;
+};
+const kindsIn = (part: Part): Set<string> =>
+  part instanceof Num ? new Set() : new Set([part.kind, ...part.parts.flatMap((x) => [...kindsIn(x)])]);
 
 /** What a typed problem asks, or `null` when the text is not a problem. */
 export const readQuestion = (typed: string): Reading | null => {
@@ -556,7 +823,7 @@ export const readQuestion = (typed: string): Reading | null => {
   const text = findRepeating(tidy(typed));
   if (!text) return null;
   // "1,000" is one number, but "gcd(100,200)" and "3,013,023" in a sequence are not.
-  const joined = /\bterm\b|common|gcd|gcf|hcf|lcm/.test(text)
+  const joined = /\([\s-]*\d+\s*,|\bterm\b|common|gcd|gcf|hcf|lcm/.test(text)
     ? text
     : text.replace(/\b\d{1,3}(,\d{3})+\b(?!,)/g, (number) => number.replace(/,/g, ""));
   for (const [pattern, read] of READERS) {
@@ -566,6 +833,10 @@ export const readQuestion = (typed: string): Reading | null => {
   }
   const result = readArithmetic(joined);
   return result && !(result.part instanceof Num)
-    ? { question: result.part, shown: result.shown }
+    ? {
+        question: result.part,
+        ...(result.first && { also: ask("first", result.first) }),
+        shown: result.shown,
+      }
     : null;
 };
