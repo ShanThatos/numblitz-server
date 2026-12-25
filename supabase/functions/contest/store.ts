@@ -1,7 +1,8 @@
 // Reads and writes contests in Supabase, with the service key. handler.ts checks who may do what.
 
-import { groupOf, type Trick } from "../problems/generator.ts";
+import type { Trick } from "../problems/generator.ts";
 import { retry } from "../problems/retry.ts";
+import type { Question, Version } from "./build.ts";
 import type { Contest, Entry, EntrySummary, RankedEntry, Store, Student } from "./handler.ts";
 
 interface Options {
@@ -9,6 +10,18 @@ interface Options {
   body?: unknown;
   prefer?: string;
 }
+
+/** Without the questions, which are long and have the answers. */
+const CONTEST =
+  "id,title,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
+
+type VersionRow = Pick<Version, "trick" | "version" | "kind"> & {
+  /** The names of the tricks that make the problems. Without any, `rules` is all of the code. */
+  parts: string[];
+  /** Lines added to the code of each part, such as a condition that keeps only easy numbers. */
+  rules: string;
+  range: [number, number];
+};
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   const send = async (path: string, { method = "GET", body, prefer }: Options = {}) => {
@@ -50,8 +63,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       const { id } = (await response.json()) as { id?: string };
       return id ?? null;
     },
-    contest: (id) => readOne<Contest>(`contests?id=eq.${id}`),
-    contests: () => read<Contest>("contests?order=opens_at.desc&limit=50"),
+    contest: (id) => readOne<Contest>(`contests?select=${CONTEST}&id=eq.${id}`),
+    contests: () => read<Contest>(`contests?select=${CONTEST}&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`tournament_students?account_id=eq.${user}`),
     studentWith: (token) => readOne<Student>(`tournament_students?token=eq.${token}`),
     async signUp(student) {
@@ -101,17 +114,34 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       readOne<Entry>(`tournament_entries?contest_id=eq.${contest}&student_id=eq.${student}`),
     // Nobody can become a member yet.
     isMember: () => Promise.resolve(false),
-    async tricks(names) {
-      const rows = await read<Trick>("mathgen_models?select=name,code,format,units,rtl");
-      const byName = new Map(rows.map((trick) => [trick.name, trick]));
-      const expand = (name: string, seen: string[] = []): Trick[] => {
+    unmade: () => read<Pick<Contest, "id" | "level">>("contests?select=id,level&questions=is.null"),
+    async versions(level) {
+      const [rows, tricks] = await Promise.all([
+        read<VersionRow>(
+          `trick_versions?select=trick,version,kind,parts,rules,range:${level}&${level}=not.is.null`,
+        ),
+        read<Trick>("mathgen_models?select=name,code,format,units,rtl"),
+      ]);
+      const byName = new Map(tricks.map((trick) => [trick.name, trick]));
+      const find = (name: string) => {
         const trick = byName.get(name);
-        if (!trick || seen.includes(name)) return [];
-        const parts = groupOf(trick.code);
-        return parts ? parts.flatMap((part) => expand(part, [...seen, name])) : [trick];
+        if (!trick) throw new Error(`the trick ${name} is missing`);
+        return trick;
       };
-      return new Map(names.map((name) => [name, expand(name)]));
+      return rows.map(({ parts, rules, range: [from, to], ...row }) => ({
+        ...row,
+        from,
+        to,
+        makers: parts.length
+          ? parts.map(find).map((part) => ({ ...part, code: `${part.code}\n${rules}` }))
+          : [{ ...find(row.trick), code: rules }],
+      }));
     },
+    saveQuestions: (contest, questions) =>
+      change(`contests?id=eq.${contest}&questions=is.null`, { questions }),
+    questions: async (contest) =>
+      (await readOne<{ questions: Question[] | null }>(`contests?select=questions&id=eq.${contest}`))
+        ?.questions ?? null,
     async addEntry(entry) {
       const response = await send("tournament_entries?on_conflict=contest_id,student_id", {
         method: "POST",

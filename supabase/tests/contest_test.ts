@@ -3,14 +3,15 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
+  KIND_GAP,
   planTest,
   type Question,
-  type Section,
   TEST_LENGTH,
+  TRICK_GAP,
+  type Version,
 } from "../functions/contest/build.ts";
-import { isGoodEstimate, makeEstimate } from "../functions/contest/estimate.ts";
+import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
 import { gradeTest, isCorrectAnswer } from "../functions/contest/grade.ts";
-import { SECTIONS as REAL_SECTIONS } from "../functions/contest/sections.ts";
 import {
   type Contest,
   createHandler,
@@ -20,67 +21,95 @@ import {
 } from "../functions/contest/handler.ts";
 import type { Mail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
-import type { Trick } from "../functions/problems/generator.ts";
 import { secureRandomInt } from "../functions/problems/random.ts";
+import { makeWarmups } from "../functions/contest/warmup.ts";
 
-const NAMES = ["a", "b", "c", "d", "e", "f", "g", "h"];
-const TRICKS = new Map(
-  NAMES.map((name, i): [string, Trick[]] => [
-    name,
-    [{
-      name: `${name}_part`,
-      code: `@var x = rand(1, 400)\n@question {x} + ${i}\n@answer {x + ${i}}`,
-      format: "auto",
-      units: "",
-      rtl: false,
-    }],
-  ]),
-);
-const SECTIONS: Section[] = [
-  { from: 1, to: 40, tricks: NAMES.slice(0, 7) },
-  { from: 30, to: 80, tricks: NAMES.slice(1) },
-];
+const maker = (name: string, code: string) => ({ name, code, format: "auto", units: "", rtl: false });
 
-Deno.test("plans a test by its sections, with estimates and without near repeats", () => {
+/** 45 tricks of 15 kinds. Each has an easy version for the first half and a hard one for the second. */
+const VERSIONS: Version[] = Array.from({ length: 45 }, (_, i) =>
+  ["easy", "hard"].map((version, isHard) => ({
+    trick: `trick_${i}`,
+    version,
+    kind: `kind_${i % 15}`,
+    from: isHard ? 35 : 1,
+    to: isHard ? 80 : 45,
+    makers: [
+      maker(
+        `part_${i}`,
+        `@var x = rand(${isHard ? "100, 200" : "10, 60"})\n@question {x} + ${i}\n@answer {x + ${i}}`,
+      ),
+    ],
+  }))
+).flat();
+
+Deno.test("puts each question where it belongs, away from others like it", () => {
+  const taken = new Set([1, 2, 10, 20, 30, 40, 50, 60, 70, 80]);
   for (let run = 0; run < 50; run++) {
-    const plan = planTest(SECTIONS);
+    const plan = planTest(VERSIONS, taken);
     same(plan.length, TEST_LENGTH);
-    plan.forEach((name, i) => {
-      same(name === "estimate", (i + 1) % 10 === 0);
-      if (name === "estimate") return;
-      ok(!plan.slice(Math.max(0, i - 5), i).includes(name), `${name} came back too soon`);
-      if (i + 1 < 30) ok(name !== "h");
-      if (i + 1 > 40) ok(name !== "a");
+    plan.forEach((version, i) => {
+      same(version === null, taken.has(i + 1));
+      if (!version) return;
+      ok(version.from <= i + 1 && i + 1 <= version.to);
+      const before = plan.slice(0, i).filter((x) => x?.trick === version.trick);
+      ok(before.length < 2);
+      ok(before.every((x) => x!.version === "easy" && version.version === "hard"));
+      const near = (gap: number) => plan.slice(Math.max(0, i - gap), i);
+      ok(near(TRICK_GAP).every((x) => x?.trick !== version.trick), "the trick came back too soon");
+      ok(near(KIND_GAP).every((x) => x?.kind !== version.kind), "the kind came back too soon");
     });
   }
-  throws(() => planTest([{ from: 1, to: 80, tricks: ["a"] }]));
+  throws(() => planTest(VERSIONS.slice(0, 2), taken), /no plan/);
 });
 
-Deno.test("gives students the same tricks with different numbers", () => {
-  const plan = planTest(SECTIONS);
-  const [one, two] = [buildTest(plan, TRICKS), buildTest(plan, TRICKS)];
-  same(one.map((x) => x.name), plan);
-  same(two.map((x) => x.name), plan);
-  same(new Set(one.map((x) => x.question)).size, TEST_LENGTH);
-  ok(one.filter((x, i) => x.question === two[i].question).length < 10);
-  throws(() => buildTest(["missing"], TRICKS), /missing/);
+Deno.test("never asks the same question twice, however it is written", () => {
+  // Every trick asks for one of 100 products, in either order, so most of them clash.
+  const code = (i: number) =>
+    `@var x = rand(10, 20)\n@var y = rand(30, 40)\n@question {x} \\times {y}\n@question {y} \\times {x}\n` +
+    `@answer {x * y}\n@key ["key ${i}", x, y]`;
+  const versions = VERSIONS.map((x, i) => ({ ...x, makers: [maker(`part_${i}`, code(i))] }));
+  for (let run = 0; run < 10; run++) {
+    const questions = buildTest(versions, "middle");
+    same(questions.length, TEST_LENGTH);
+    const written = questions.map(({ question }) => question.match(/\d+/g)!.sort().join(" "));
+    same(new Set(written).size, TEST_LENGTH);
+    questions.forEach(({ answer }, i) => ok(i === 0 || answer !== questions[i - 1].answer));
+  }
+  // A square is a product too.
+  const squares = maker("squares", "@var x = rand(10, 90)\n@question {x}^2\n@question {x} \\times {x}\n@answer {x * x}");
+  for (let run = 0; run < 10; run++) {
+    const answers = buildTest(VERSIONS.map((x) => ({ ...x, makers: [squares] })), "middle")
+      .filter(({ exact, name }) => exact === undefined && name !== "warmup")
+      .map(({ answer }) => answer);
+    same(new Set(answers).size, answers.length);
+  }
+  const oneProblem = maker("one", "@question 2 + 2\n@answer 4");
+  throws(
+    () => buildTest(VERSIONS.map((x) => ({ ...x, makers: [oneProblem] })), "middle"),
+    /no new problem/,
+  );
 });
 
-Deno.test("knows the exact answer of every estimate", () => {
-  for (let level = 0; level < 8; level++) {
-    for (let run = 0; run < 500; run++) {
-      const { question, exact } = makeEstimate(level, secureRandomInt);
-      const [first, ...rest] = question.match(/\d+/g)!.map(Number);
-      const expected = question.includes("sqrt")
-        ? first ** 0.5
-        : question.includes("^")
-          ? first * first
-          : question.includes("div")
-            ? first / rest[0]
-            : question.includes("times")
-              ? first * rest[0]
-              : rest.reduce((a, b) => a + b, first);
-      ok(Math.abs(exact - expected) < 1e-6, question);
+Deno.test("knows the exact answer of every estimate and warm-up", () => {
+  for (let run = 0; run < 500; run++) {
+    const estimates = makeEstimates(secureRandomInt);
+    same(estimates.map(([place]) => place), [10, 20, 30, 40, 50, 60, 70, 80]);
+    const warmups = [
+      ...makeWarmups("elementary", secureRandomInt),
+      ...makeWarmups("middle", secureRandomInt),
+    ];
+    for (const [, { question, answer, exact }] of [...estimates, ...warmups]) {
+      const sum = question
+        .replace(/\$/g, "")
+        .replace(/\\sqrt\{(\d+)\}/, "$1 ** 0.5")
+        .replace(/\^/, " ** ")
+        .replace(/\\times/g, "*")
+        .replace(/\\div/g, "/");
+      ok(/^[\d.+*/ -]+$/.test(sum), question);
+      const expected = Function(`return ${sum}`)() as number;
+      ok(expected > 0);
+      ok(Math.abs((exact ?? Number(answer.replace(/\$/g, ""))) - expected) < 1e-6, question);
     }
   }
 });
@@ -145,7 +174,6 @@ const setUp = (changes: Partial<Contest> = {}) => {
     id: id(1),
     title: "Practice contest",
     level: "elementary",
-    plan: planTest(SECTIONS),
     minutes: 10,
     opens_at: new Date(OPENS).toISOString(),
     closes_at: new Date(OPENS + 37 * HOUR).toISOString(),
@@ -171,6 +199,7 @@ const setUp = (changes: Partial<Contest> = {}) => {
   const mails: Mail[] = [];
   const cancelled: string[] = [];
   const entries: Entry[] = [];
+  let made: Question[] | null = null;
   const find = <T extends { id: string }>(list: T[], id: string) =>
     Promise.resolve(structuredClone(list.find((x) => x.id === id) ?? null));
   const update = (id: string, values: Partial<Entry>) => {
@@ -215,7 +244,10 @@ const setUp = (changes: Partial<Contest> = {}) => {
     entryOf: (_, student) =>
       Promise.resolve(structuredClone(entries.find((x) => x.student_id === student) ?? null)),
     isMember: () => Promise.resolve(member),
-    tricks: () => Promise.resolve(TRICKS),
+    unmade: () => Promise.resolve(made ? [] : [contest]),
+    versions: () => Promise.resolve(VERSIONS),
+    saveQuestions: (_, questions) => Promise.resolve(void (made ??= questions)),
+    questions: () => Promise.resolve(structuredClone(made)),
     addEntry: (entry) => {
       if (entries.some((x) => x.student_id === entry.student_id)) return Promise.resolve(null);
       const added: Entry = {
@@ -269,7 +301,11 @@ const setUp = (changes: Partial<Contest> = {}) => {
     cancelled,
     wait: (milliseconds: number) => time += milliseconds,
     join: () => member = true,
-    start: (user: string) => call(user, "/start", { contest: contest.id }),
+    start: async (user: string) => {
+      // The page lists the contests first, which also makes the questions.
+      await call(user, "");
+      return call(user, "/start", { contest: contest.id });
+    },
   };
 };
 
@@ -297,9 +333,10 @@ Deno.test("runs a contest from start to ranking", async () => {
   same((await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 9) })).status, 200);
   // A second try can't improve the score.
   await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 80) });
-  const review = (await call("ann", `/review?entry=${entry}`)).body;
-  same([review.score, review.reached], [45, 9]);
-  ok(review.questions[0].answer);
+  // Others may still take the same test, so the answers wait for the results.
+  const early = (await call("ann", `/review?entry=${entry}`)).body;
+  same([early.score, early.reached], [45, 9]);
+  same([early.marks, early.tricks, early.questions, early.answers], [[], [], [], []]);
   same((await start("ann")).status, 409);
 
   // Bob leaves his test open. The answers saved in time still count.
@@ -307,10 +344,27 @@ Deno.test("runs a contest from start to ranking", async () => {
   await call("bob", "/save", { entry: other, answers: rightAnswers(entries[1], 12) });
   same((await call("ann", `/ranking?contest=${id(1)}`)).status, 403);
   wait(38 * HOUR);
+  const review = (await call("ann", `/review?entry=${entry}`)).body;
+  same([review.questions.length, review.tricks.length, review.answers.length], [80, 80, 9]);
+  ok(review.questions[0].answer);
   same((await call("ann", `/ranking?contest=${id(1)}`)).body.entries, [
     { name: "Leo", grade: 5, score: 60, missed: 0, you: false },
     { name: "Maya P.", grade: 5, score: 45, missed: 0, you: true },
   ]);
+});
+
+Deno.test("gives everyone the same questions", async () => {
+  const { call, entries, start } = setUp();
+  same((await call("ann", "/start", { contest: id(1) })).status, 403);
+  const [ann, bob] = [await start("ann"), await start("bob")];
+  same(ann.body.questions, bob.body.questions);
+  same(entries[0].questions, entries[1].questions);
+
+  // Whoever tests a hidden contest sees the answers at once.
+  const hidden = setUp({ hidden: true, testers: ["ann"] });
+  const { entry } = (await hidden.start("ann")).body;
+  await hidden.call("ann", "/finish", { entry, answers: [] });
+  same((await hidden.call("ann", `/review?entry=${entry}`)).body.questions.length, 80);
 });
 
 Deno.test("doesn't count answers sent after time is up", async () => {
@@ -469,9 +523,4 @@ Deno.test("opens contests only at the right time, to the right people", async ()
   same((await members.start("ann")).status, 402);
   members.join();
   same((await members.start("ann")).status, 200);
-});
-
-Deno.test("can always plan a test for each level", () => {
-  for (const sections of Object.values(REAL_SECTIONS))
-    for (let run = 0; run < 200; run++) same(planTest(sections).length, TEST_LENGTH);
 });

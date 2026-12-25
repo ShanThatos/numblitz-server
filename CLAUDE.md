@@ -20,8 +20,10 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 `supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are still hidden. Sign-ups open only while a contest is shown to the account, and only with the function secret `RESEND_API_KEY`.
 
 - Its tables are `contests`, `tournament_students` and `tournament_entries`, from the migrations in `numblitz-app`. Only this function can read the last two, because they hold children's names and the answers.
-- A contest's `plan` lists the trick for each of the 80 questions. `deno run supabase/plan_contest.ts middle` (or `elementary`) prints a new one. The places of the tricks are in `sections.ts`: add new tricks there.
-- Every student gets the same plan with different numbers.
+- Everyone in a contest gets the same questions. The function makes them once, for any contest without `questions`, whenever the list is opened. To set up a contest, add a hidden row to `contests`, open the list, and read all 80 questions before showing it. To make others, set `questions` to null while nobody has started.
+- Answers stay private until `results_at`, because others may still take the test. Testers of a hidden contest see them at once.
+- `build.ts` has the rules for a good test: easy to hard, no question twice, and the same or similar tricks well apart. The private table `trick_versions` splits each trick into versions, such as easy and hard, and says which questions of an elementary or middle school test each one suits.
+- The places follow the newest TMSCA tests, which change every season. Compare them each season. A new trick needs rows there before a contest can ask it.
 - `grade.ts` must accept the same answers as `lib/answers.ts` in `numblitz-app`.
 - An account has one student. Students can be under 13, so US law (COPPA) decides much of this: a parent must say yes by email (`mail.ts`) before the first test, and can delete everything with the same link. Unanswered sign-ups are deleted after 7 days, whenever the function is asked for the list or an email's link. The daily healthcheck asks for the list, so keep it running.
 - Others see only "Maya P.", the grade and the score. Showing a full name would need a stronger proof that the parent agreed.
