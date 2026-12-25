@@ -259,8 +259,16 @@ export const createHandler = (
       price: prices[plan as Plan],
       terms,
       page,
-      // A new one each hour, since an old page may have ended.
-      key: `checkout-${payment.id}-${plan}-${new URL(page).host}-${Math.floor(now() / 3_600_000)}`,
+      // A new one each hour, and after an earlier membership, since an old page may have ended.
+      key: [
+        "checkout",
+        payment.id,
+        payment.subscription,
+        plan,
+        terms,
+        new URL(page).host,
+        Math.floor(now() / 3_600_000),
+      ].join("-"),
     });
     await store.changePayment(payment.id, { checkout: id });
     return { url };

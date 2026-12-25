@@ -439,6 +439,16 @@ Deno.test("ends a membership when the bank is asked for the money back", async (
   same(bob.status, "active");
 });
 
+Deno.test("lets someone come back within the hour", async () => {
+  const { call, checkout, join, payments, subscriptions } = setUp();
+  (await join("ann")).status = "canceled";
+  await call("ann", "/check", {});
+  same(payments[0].status, "canceled");
+  await join("ann");
+  same([...subscriptions.values()].map((x) => x.status), ["canceled", "active"]);
+  same((await checkout("ann")).status, 409);
+});
+
 Deno.test("asks again about a payment when Stripe's message got lost", async () => {
   const { call, join, payments, wait } = setUp();
   const subscription = await join("ann");
