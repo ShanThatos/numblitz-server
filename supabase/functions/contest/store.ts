@@ -9,12 +9,16 @@ import type {
   Contest,
   Entry,
   EntrySummary,
+  PastEntry,
   RankedEntry,
   Store,
   Student,
 } from "./handler.ts";
+import type { Practice, Quiz } from "./progress.ts";
 
 const STUDENTS = "tournament_students?select=*,access:access_codes(free_until)";
+
+const MOST_SETS = 500;
 
 interface Options {
   method?: string;
@@ -205,6 +209,27 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       read<RankedEntry>(
         "tournament_entries?select=score,missed,student:tournament_students(account_id,name,grade)" +
           `&contest_id=eq.${contest}&finished_at=not.is.null`,
+      ),
+    testsOf: (student) =>
+      read<PastEntry>(
+        `tournament_entries?select=*,contest:contests(${CONTEST})&student_id=eq.${student}&order=started_at`,
+      ),
+    quizzesOf: async (user) =>
+      (await read<Omit<Quiz, "trick"> & { trick: { name: string } }>(
+        "scores?select=created_at,problems:result->problems,answers:result->answers,trick:mathgen_models(name)" +
+          `&user_id=eq.${user}&type=eq.practice_quiz&order=created_at.desc&limit=${MOST_SETS}`,
+      )).map(({ trick, ...quiz }) => ({ ...quiz, trick: trick.name })),
+    practicesOf: (student) =>
+      read<Practice>(
+        `mistake_practices?select=saved_at,marks&student_id=eq.${student}&order=saved_at.desc&limit=${MOST_SETS}`,
+      ),
+    addPractice: (student, started_at, marks) =>
+      retry(async () =>
+        void (await send("mistake_practices?on_conflict=student_id,started_at", {
+          method: "POST",
+          body: { student_id: student, started_at, marks },
+          prefer: "resolution=ignore-duplicates",
+        }))
       ),
   };
 };
