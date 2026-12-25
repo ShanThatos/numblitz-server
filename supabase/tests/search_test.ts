@@ -127,6 +127,34 @@ Deno.test("tells what is asked", () => {
     ["If $f(x) = 3x - 5$, what is $f^{-1}(10)$?", "inverse(3, -5, 10)"],
     ["If $f(x) = 2x$ and $g(x) = x^2 + 1$, what is $f(g(-3))$?", "function_in_function(-3, 10)"],
     ["The area of a circle with a diameter of 14 ft is kπ sq ft. What is k?", "circle_area_diameter(14)"],
+    ["$7! \\div 5!$", "divide(factorial(7), factorial(5))"],
+    ["(6! + 5!)/4!", "divide(plus(factorial(6), factorial(5)), factorial(4))"],
+    ["5! x 3!", "times(factorial(5), factorial(3))"],
+    ["If $n! = 720$, what is $n$?", "which_factorial(720)"],
+    ["What is the supplement of the complement of a $35$° angle?", "supplement_complement(35)"],
+    ["Two angles of a triangle are $47$° and $68$°. What is the third angle?", "third_angle(47, 68)"],
+    ["The angles of a triangle are in the ratio $2:3:4$. What is the largest angle?", "angle_ratio(2, 3, 4)"],
+    ["sum of the interior angles of an octagon", "polygon_total(8)"],
+    ["How big is each interior angle of a regular polygon with $15$ sides?", "polygon_inside(15)"],
+    ["Each exterior angle of a regular polygon is $24$°. How many sides does it have?", "polygon_sides(24)"],
+    ["area of a rhombus with diagonals of 10 and 16", "rhombus_area_diagonal_diagonal(10, 16)"],
+    ["What is the smaller angle between the hands of a clock at 4:20?", "clock(4, 20)"],
+    ["How many proper subsets does a set with $6$ elements have?", "proper_subsets(6)"],
+    ["How many ways can you choose $3$ of $8$ friends?", "choose(8, 3)"],
+    ["8c3", "choose(8, 3)"],
+    ["$9$ runners race. How many ways can first, second and third place turn out?", "arrange(9, 3)"],
+    ["You roll two dice. What is the probability that they add to $7$?", "dice(7)"],
+    ["A bag has $4$ red and $6$ blue marbles. You take one without looking. What is the probability that it is blue?", "bag(6, 4)"],
+    ["You draw one card from a deck of $52$. What is the probability that it is a red ace?", "card(2)"],
+    ["average of 100,120,140", "mean(3, 360)"],
+    ["The mean of $84$, $91$ and $x$ is $90$. What is $x$?", "mean_missing(90, 2, 175)"],
+    ["harmonic mean of 6 and 3", "harmonic_mean(6, 3)"],
+    ["1/3 + 1/15 + 1/35", "telescope(1, 2, 7)"],
+    ["$\\frac{1}{2} + \\frac{1}{6} + \\frac{1}{12} + \\dots + \\frac{1}{90}$", "telescope(1, 1, 10)"],
+    ["1/2 + 1/3 + 1/4", "plus(plus(\\frac{1}{2}, \\frac{1}{3}), \\frac{1}{4})"],
+    ["$18 - 6 + 2 - \\dots$", "endless(18, -\\frac{1}{3})"],
+    ["8 + 4 + 2 + 1 + ...", "endless(8, \\frac{1}{2})"],
+    ["1 - 2 + 3 - 4 + ... + 25", "alternating(1, 2, 25)"],
   ];
   for (const [typed, asked] of cases) same(show(readQuestion(typed)?.question), asked, typed);
 });
@@ -145,6 +173,7 @@ Deno.test("finds the step to do first when the operations differ", () => {
     ["3 + 4 + 5", undefined],
     ["39^2 - 31^2", undefined],
     ["-3^2 + 1", undefined],
+    ["7! / 5!", undefined],
   ];
   for (const [typed, name, start] of cases) {
     const [found] = search(typed, order).tricks;
@@ -164,7 +193,8 @@ Deno.test("knows what is not a problem", () => {
 
 Deno.test("stays quick on long and strange text", () => {
   const started = performance.now();
-  for (const piece of ["1 ", "1.1", "(", "1+", "1,", "i", "1/1 ", "9…", "x", "(1,1)", "x^2+", "-", "((x+", "hypotenuse ", "1x="])
+  for (const piece of ["1 ", "1.1", "(", "1+", "1,", "i", "1/1 ", "9…", "x", "(1,1)", "x^2+", "-", "((x+", "hypotenuse ", "1x=",
+    "5!", "1/2+", "8+4+", "1-2+", "mean of 1, ", "2 coins "])
     readQuestion(piece.repeat(200).slice(0, 120));
   ok(performance.now() - started < 500);
 });
