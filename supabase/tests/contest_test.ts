@@ -20,10 +20,11 @@ import {
   createHandler,
   type Entry,
   KEPT_PRACTICES,
+  type News,
   type Store,
   type Student,
 } from "../functions/contest/handler.ts";
-import { createMailer, type Mail, OutOfMail } from "../functions/contest/mail.ts";
+import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
 import {
   MOST_TRICKS,
@@ -293,7 +294,10 @@ const setUp = (changes: Partial<Contest> = {}) => {
   const accessCodes: AccessCode[] = [];
   const mails: Mail[] = [];
   /** How many emails went out today. */
-  const mailbox = { today: 0, isFull: false };
+  const mailbox = { today: 0, isFull: false, refuses: "" };
+  /** The emails that are due, and when a parent stopped them. */
+  const news: News[] = [];
+  const stopped = new Map<string, string | null>([[id(90), null]]);
   const entries: Entry[] = [];
   const quizzes: Quiz[] = [];
   let made: Question[] | null = null;
@@ -346,6 +350,9 @@ const setUp = (changes: Partial<Contest> = {}) => {
       const kept = codes.filter((x) => x.sent_at >= before);
       return Promise.resolve(void codes.splice(0, codes.length, ...kept));
     },
+    claimNews: () => Promise.resolve(news.shift() ?? null),
+    unclaimNews: (one) => Promise.resolve(void news.unshift(one)),
+    setNews: (token, at) => Promise.resolve(stopped.has(token) && !!stopped.set(token, at)),
     entriesOf: (id) => Promise.resolve(entries.filter((x) => x.student_id === id)),
     student: (id) => find(students, id),
     entry: (id) => find(entries, id),
@@ -429,6 +436,8 @@ const setUp = (changes: Partial<Contest> = {}) => {
       send: (mail) =>
         mailbox.isFull
           ? Promise.reject(new OutOfMail("daily_quota_exceeded"))
+          : mail.to === mailbox.refuses
+          ? Promise.reject(new RefusedMail("422"))
           : Promise.resolve({ id: `mail ${mails.push(mail)}`, today: ++mailbox.today }),
     },
     () => time,
@@ -452,6 +461,8 @@ const setUp = (changes: Partial<Contest> = {}) => {
     students,
     mails,
     mailbox,
+    news,
+    stopped,
     quizzes,
     wait: (milliseconds: number) => time += milliseconds,
     join: () => member = true,
@@ -707,7 +718,61 @@ Deno.test("sends an email again when too many go out at once, but not when it is
   const full = await run([429, { name: "daily_quota_exceeded" }]);
   same([full.result instanceof OutOfMail, full.sent.length], [true, 1]);
   const refused = await run([422, { name: "validation_error", message: "a@b.co" }]);
+  ok(refused.result instanceof RefusedMail);
   same([(refused.result as Error).message, refused.sent.length], ["the mail service answered 422 validation_error", 1]);
+});
+
+const newsFor = (n: number, kind: News["kind"]): News => ({
+  student_id: id(n),
+  contest_id: id(1),
+  kind,
+  name: "Maya Patel",
+  parent_email: `parent${n}@example.com`,
+  mail_token: id(90),
+  opens_at: "2027-02-20T15:00:00+00:00",
+  closes_at: "2027-02-20T22:50:00+00:00",
+  minutes: 10,
+});
+
+Deno.test("reminds a parent, and says when results are out, without telling them", async () => {
+  const { call, mails, news } = setUp();
+  news.push(newsFor(11, "reminder"), newsFor(11, "results"));
+  same((await call(null, "/mail", {})).body, { done: true });
+  const [reminder, results] = mails;
+  same(reminder.subject, "Number sense competition on Saturday, February 20");
+  ok(reminder.text.includes("from 9 AM to 4:50 PM Texas time. The test takes 10 minutes."));
+  same(results.subject, "The competition results are out");
+  for (const mail of mails) {
+    ok(mail.text.includes("Maya ") && !mail.text.includes("Patel") && !mail.text.includes("play"));
+    ok(mail.text.includes(`/tournament/mail-stop?token=${id(90)}`));
+    ok(mail.headers!["List-Unsubscribe"].endsWith(`/contest/mail-stop?token=${id(90)}>`));
+  }
+  ok(reminder.key !== results.key);
+});
+
+Deno.test("leaves emails for codes, and tries only what can still arrive again", async () => {
+  const { call, mailbox, mails, news } = setUp();
+  const send = () => call(null, "/mail", {});
+  news.push(...[1, 2, 3, 4, 5].map((n) => newsFor(n, "reminder")));
+  mailbox.isFull = true;
+  await send();
+  same([mails.length, news.length], [0, 5]);
+  mailbox.isFull = false;
+  mailbox.refuses = "parent1@example.com";
+  mailbox.today = 58;
+  await send();
+  same([mails.map(({ to }) => to), news.length], [["parent2@example.com", "parent3@example.com"], 2]);
+});
+
+Deno.test("stops the competition emails with one request from a mail app, and allows them again", async () => {
+  const { call, stopped } = setUp();
+  same((await call(null, `/mail-stop?token=${id(90)}`, {})).body, { stopped: true });
+  ok(stopped.get(id(90)));
+  same((await call(null, `/mail-allow?token=${id(90)}`, {})).body, { stopped: false });
+  same(stopped.get(id(90)), null);
+  same((await call(null, `/mail-stop?token=${id(91)}`, {})).status, 404);
+  // Mail scanners open links.
+  same((await call(null, `/mail-stop?token=${id(90)}`)).status, 401);
 });
 
 Deno.test("limits codes and guesses, and forgets them", async () => {
