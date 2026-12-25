@@ -21,7 +21,7 @@ export interface Mailer {
 }
 
 const SITE = "https://numblitz.shanthatos.dev";
-const PRIVACY = "https://shanthatos.dev/numblitz-privacy-policy";
+const PRIVACY = "https://numblitz.shanthatos.dev/privacy";
 /** How long a code works. */
 export const MINUTES_TO_ENTER = 15;
 
