@@ -15,6 +15,16 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 - Both engines must understand the same tricks. `supabase/tests` checks that they make the same problems.
 - To run its tests: `deno test --allow-run --allow-env supabase/tests`, with the packages from `requirements-dev.txt` installed.
 
+## Weekend tournaments
+
+`supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are still hidden, and nobody can add students yet.
+
+- Its tables are `contests`, `students` and `contest_entries`, from the migrations in `numblitz-app`. Only this function can read `contest_entries`, because it holds the answers.
+- A contest's `plan` lists the trick for each of the 80 questions. `deno run supabase/plan_contest.ts middle` (or `elementary`) prints a new one. The places of the tricks are in `sections.ts`: add new tricks there.
+- Every student gets the same plan with different numbers.
+- `grade.ts` must accept the same answers as `lib/answers.ts` in `numblitz-app`.
+- Students can be under 13. Keep only a nickname and a grade, and only with a parent's consent.
+
 ## The old Raspberry Pi server
 
 Until December 2026 a Raspberry Pi in a remote location ran `src/` as the backup, through [`pictrl`](https://github.com/ShanThatos/pictrl). The app no longer uses it, and the owner will unplug it in January 2027. If it stops answering, that is not an outage.
