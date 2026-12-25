@@ -25,8 +25,8 @@ export class OutOfMail extends Error {}
 /** The mail service will never take this email, such as when the address can't be right. */
 export class RefusedMail extends Error {}
 
-const SITE = "https://numblitz.shanthatos.dev";
-const PRIVACY = "https://numblitz.shanthatos.dev/privacy";
+const SITE = "https://numblitz.app";
+const PRIVACY = "https://numblitz.app/privacy";
 const API = "https://uhfwvrttwkpkezltxzpv.supabase.co/functions/v1/contest";
 /** How long a code works. */
 export const MINUTES_TO_ENTER = 15;
@@ -185,7 +185,7 @@ export const createMailer = (apiKey: string, send = fetch, waits = WAITS): Maile
           "Content-Type": "application/json",
           "Idempotency-Key": key,
         },
-        body: JSON.stringify({ from: "NumBlitz <tournament@numblitz.shanthatos.dev>", ...mail }),
+        body: JSON.stringify({ from: "NumBlitz <tournament@numblitz.app>", ...mail }),
         signal: AbortSignal.timeout(10_000),
       });
       const answer = (await response.json().catch(() => ({}))) as { id: string; name?: string };

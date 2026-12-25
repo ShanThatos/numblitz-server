@@ -64,7 +64,7 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 - Nobody can pay yet: charging waits until the owner is confident in the system. Until then, access is free through a row in `access_codes` (students, end date) or `free_until` on one student. Its migration explains how to extend or stop access. Codes must be random, and never in git.
 - To families these are virtual number sense competitions. Students compete or take a test; they don't "play".
 - Others see only "Maya P.", the grade and the score. Showing a full name would need a stronger proof that the parent agreed.
-- `RESEND_API_KEY` is a key of Resend, which sends the emails from `numblitz.shanthatos.dev`.
+- `RESEND_API_KEY` is a key of Resend, which sends the emails from `numblitz.app`.
 
 ## Emails to the owner
 
