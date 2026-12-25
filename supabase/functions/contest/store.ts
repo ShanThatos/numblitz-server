@@ -2,7 +2,7 @@
 
 import { groupOf, type Trick } from "../problems/generator.ts";
 import { retry } from "../problems/retry.ts";
-import type { Contest, Entry, RankedEntry, Store, Student } from "./handler.ts";
+import type { Contest, Entry, EntrySummary, RankedEntry, Store, Student } from "./handler.ts";
 
 interface Options {
   method?: string;
@@ -51,6 +51,13 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       return id ?? null;
     },
     contest: (id) => readOne<Contest>(`contests?id=eq.${id}`),
+    contests: () => read<Contest>("contests?order=opens_at.desc&limit=50"),
+    studentsOf: (user) => read<Student>(`students?parent_id=eq.${user}&order=created_at`),
+    entriesOf: (students) =>
+      read<EntrySummary>(
+        "contest_entries?select=id,contest_id,student_id,finished_at,score" +
+          `&student_id=in.(${students.join()})`,
+      ),
     student: (id) => readOne<Student>(`students?id=eq.${id}`),
     entry: (id) => readOne<Entry>(`contest_entries?id=eq.${id}`),
     entryOf: (contest, student) =>

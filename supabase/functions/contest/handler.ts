@@ -1,5 +1,6 @@
 // The contest API. The server keeps the clock and the answers, so a browser can't cheat with either.
 //
+//   GET  /contest                                the tournaments, and the account's students and tests
 //   POST /contest/start   { contest, student }   starts a test, or goes on with one
 //   POST /contest/save    { entry, answers }     keeps the answers so far
 //   POST /contest/finish  { entry, answers }     ends and grades the test
@@ -12,10 +13,15 @@ import { gradeTest } from "./grade.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
 const GRACE_MS = 10_000;
+/** How long a tournament stays listed after its results. */
+const LISTED_MS = 14 * 24 * 3_600_000;
+/** The grades that can take each level. */
+const GRADES = { elementary: [1, 5], middle: [6, 8] } as const;
 
 export interface Contest {
   id: string;
   title: string;
+  level: keyof typeof GRADES;
   plan: string[];
   minutes: number;
   opens_at: string;
@@ -49,6 +55,11 @@ export interface Entry {
 
 export type Result = Pick<Entry, "score" | "correct" | "missed"> & { finished_at: string };
 
+export type EntrySummary = Pick<
+  Entry,
+  "id" | "contest_id" | "student_id" | "finished_at" | "score"
+>;
+
 export interface RankedEntry {
   student_id: string;
   score: number;
@@ -60,6 +71,10 @@ export interface Store {
   /** The account that sent the request, or null when it isn't signed in. */
   userId(request: Request): Promise<string | null>;
   contest(id: string): Promise<Contest | null>;
+  /** The newest ones, newest first. */
+  contests(): Promise<Contest[]>;
+  studentsOf(user: string): Promise<Student[]>;
+  entriesOf(students: string[]): Promise<EntrySummary[]>;
   student(id: string): Promise<Student | null>;
   entry(id: string): Promise<Entry | null>;
   entryOf(contest: string, student: string): Promise<Entry | null>;
@@ -111,10 +126,18 @@ const readBody = async (request: Request): Promise<Record<string, unknown>> => {
 const deadlineOf = (entry: Entry, { minutes }: Contest) =>
   Date.parse(entry.started_at) + minutes * 60_000;
 
+const canTake = ({ grade }: Student, { level }: Contest) => {
+  const [lowest, highest] = GRADES[level];
+  return grade >= lowest && grade <= highest;
+};
+
+const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
+  !hidden || (user !== null && testers.includes(user));
+
 export const createHandler = (store: Store, now: () => number = Date.now) => {
   const contestFor = async (id: string, user: string) => {
     const contest = await store.contest(id);
-    if (!contest || (contest.hidden && !contest.testers.includes(user)))
+    if (!contest || !isVisible(contest, user))
       throw new Refusal(404, "Contest not found");
     return contest;
   };
@@ -143,11 +166,51 @@ export const createHandler = (store: Store, now: () => number = Date.now) => {
     })),
   });
 
+  /** Works without signing in too, so that anyone can see what is coming. */
+  const list = async (user: string | null) => {
+    const contests = (await store.contests()).filter(
+      (contest) =>
+        isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
+    );
+    const students = user ? await store.studentsOf(user) : [];
+    const entries = students.length ? await store.entriesOf(students.map(({ id }) => id)) : [];
+    return {
+      now: new Date(now()).toISOString(),
+      member: user !== null && (await store.isMember(user)),
+      contests: contests.map((contest) => ({
+        id: contest.id,
+        title: contest.title,
+        level: contest.level,
+        questions: contest.plan.length,
+        minutes: contest.minutes,
+        opens_at: contest.opens_at,
+        closes_at: contest.closes_at,
+        results_at: contest.results_at,
+        members_only: contest.members_only,
+        students: students.filter((student) => canTake(student, contest)).map((student) => {
+          const entry = entries.find(
+            (x) => x.contest_id === contest.id && x.student_id === student.id,
+          );
+          return {
+            id: student.id,
+            nickname: student.nickname,
+            grade: student.grade,
+            entry: entry?.id ?? null,
+            finished: !!entry?.finished_at,
+            score: entry?.score ?? null,
+          };
+        }),
+      })),
+    };
+  };
+
   const start = async (request: Request, user: string) => {
     const body = await readBody(request);
     const contest = await contestFor(readId(body.contest), user);
     const student = await store.student(readId(body.student));
     if (student?.parent_id !== user) throw new Refusal(404, "Student not found");
+
+    if (!canTake(student, contest)) throw new Refusal(403, "This contest is for other grades");
 
     let entry = await store.entryOf(contest.id, student.id);
     if (!entry) {
@@ -194,9 +257,13 @@ export const createHandler = (store: Store, now: () => number = Date.now) => {
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
     const { questions, answers } = entry;
     return {
+      contest: contest.id,
+      student: entry.student_id,
       title: contest.title,
       results_at: contest.results_at,
       ...gradeTest(questions, answers),
+      /** The trick to learn for each question, or "estimate". */
+      tricks: contest.plan,
       questions,
       answers,
     };
@@ -211,6 +278,7 @@ export const createHandler = (store: Store, now: () => number = Date.now) => {
     const entries = await store.ranked(contest.id);
     return {
       title: contest.title,
+      level: contest.level,
       entries: entries
         .sort((a, b) => b.score - a.score || a.missed - b.missed)
         .map(({ student_id, score, missed, student: { parent_id, nickname, grade } }) => ({
@@ -231,6 +299,7 @@ export const createHandler = (store: Store, now: () => number = Date.now) => {
     const route = `${request.method} ${path}`;
     try {
       const user = await store.userId(request);
+      if (route === "GET ") return reply(await list(user));
       if (!user) throw new Refusal(401, "Sign in first");
       if (route === "POST /start") return reply(await start(request, user));
       if (route === "POST /save") return reply(await save(request, user));

@@ -142,6 +142,7 @@ const setUp = (changes: Partial<Contest> = {}) => {
   const contest: Contest = {
     id: id(1),
     title: "Practice contest",
+    level: "elementary",
     plan: planTest(SECTIONS),
     minutes: 10,
     opens_at: new Date(OPENS).toISOString(),
@@ -167,6 +168,9 @@ const setUp = (changes: Partial<Contest> = {}) => {
   const store: Store = {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     contest: (id) => find([contest], id),
+    contests: () => Promise.resolve([contest]),
+    studentsOf: (user) => Promise.resolve(students.filter((x) => x.parent_id === user)),
+    entriesOf: (ids) => Promise.resolve(entries.filter((x) => ids.includes(x.student_id))),
     student: (id) => find(students, id),
     entry: (id) => find(entries, id),
     entryOf: (_, student) =>
@@ -280,6 +284,30 @@ Deno.test("keeps people out of what isn't theirs", async () => {
   for (const path of ["/save", "/finish"])
     same((await call("bob", path, { entry, answers: [] })).status, 404);
   same((await call("bob", `/review?entry=${entry}`)).status, 404);
+});
+
+Deno.test("lists tournaments with the account's own students", async () => {
+  const { call, entries, start, wait } = setUp();
+  const listed = async (user: string | null) => (await call(user, "")).body.contests;
+  same((await listed(null))[0].students, []);
+  same((await listed(null))[0].plan, undefined);
+  const { entry } = (await start("ann", 11)).body;
+  const fox = { id: id(11), nickname: "Fox", grade: 5, entry, finished: false, score: null };
+  same((await listed("ann"))[0].students, [fox]);
+  await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 3) });
+  same((await listed("ann"))[0].students, [{ ...fox, finished: true, score: 15 }]);
+  wait(38 * HOUR + 14 * 24 * HOUR);
+  same(await listed("ann"), []);
+
+  const hidden = setUp({ hidden: true, testers: ["ann"] });
+  for (const [user, count] of [[null, 0], ["bob", 0], ["ann", 1]] as const)
+    same((await hidden.call(user, "")).body.contests.length, count);
+});
+
+Deno.test("keeps older students out of an easier test", async () => {
+  const { call, start } = setUp({ level: "middle" });
+  same((await start("ann", 11)).status, 403);
+  same((await call("ann", "")).body.contests[0].students, []);
 });
 
 Deno.test("refuses requests it can't read", async () => {
