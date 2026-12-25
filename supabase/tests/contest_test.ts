@@ -409,6 +409,9 @@ Deno.test("runs a contest from start to ranking", async () => {
   // The answers and the names of the tricks stay on the server.
   for (const sent of started.body.questions)
     same(Object.keys(sent).sort(), ["any_form", "choices", "estimate", "format", "question", "rtl", "units"]);
+  // A question that takes any form must not show which one its answer has.
+  for (const sent of started.body.questions)
+    if (sent.any_form) same(sent.format, "number");
 
   const entry = started.body.entry;
   same((await call("ann", `/review?entry=${entry}`)).status, 409);

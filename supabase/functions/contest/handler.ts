@@ -279,6 +279,8 @@ export const createHandler = (
     answers: entry.answers,
     questions: entry.questions.map(({ name: _, answer: __, exact, ...question }) => ({
       ...question,
+      // The form of the answer would give part of it away.
+      format: question.any_form ? "number" : question.format,
       estimate: exact !== undefined,
     })),
   });
