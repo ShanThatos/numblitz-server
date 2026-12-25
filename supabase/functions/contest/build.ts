@@ -160,7 +160,9 @@ const buildOnce = (
 
   for (const [i, version] of plan.entries()) {
     const question = version ? make(version) : made.get(i + 1)!;
-    if (!question) return null;
+    // The warm-ups and estimates are made first, so they can still match their neighbors.
+    const isSame = !question?.choices && questions.at(-1)?.answer === question?.answer;
+    if (!question || isSame) return null;
     questions.push(question);
   }
   return questions;
