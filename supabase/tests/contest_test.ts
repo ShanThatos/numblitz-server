@@ -19,6 +19,7 @@ import {
   type Contest,
   createHandler,
   type Entry,
+  KEPT_PRACTICES,
   type Store,
   type Student,
 } from "../functions/contest/handler.ts";
@@ -57,7 +58,7 @@ const VERSIONS: Version[] = Array.from({ length: 45 }, (_, i) =>
 Deno.test("puts each question where it belongs, away from others like it", () => {
   const taken = new Set([1, 2, 10, 20, 30, 40, 50, 60, 70, 80]);
   for (let run = 0; run < 50; run++) {
-    const plan = planTest(VERSIONS, taken);
+    const plan = planTest(VERSIONS, taken)!;
     same(plan.length, TEST_LENGTH);
     plan.forEach((version, i) => {
       same(version === null, taken.has(i + 1));
@@ -71,7 +72,8 @@ Deno.test("puts each question where it belongs, away from others like it", () =>
       ok(near(KIND_GAP).every((x) => x?.kind !== version.kind), "the kind came back too soon");
     });
   }
-  throws(() => planTest(VERSIONS.slice(0, 2), taken), /no plan/);
+  same(planTest(VERSIONS.slice(0, 2), taken), null);
+  throws(() => buildTest(VERSIONS.slice(0, 2), "middle"), /no plan/);
 });
 
 Deno.test("never asks the same question twice, however it is written", () => {
@@ -121,6 +123,20 @@ Deno.test("makes each test different from the latest ones", () => {
     tests.unshift(test);
   }
   ok(shared / tests.length < 0.9, "each test has the tricks of the last one");
+});
+
+Deno.test("never asks what is secret, even when that uses up a version", () => {
+  const code = (i: number) => `@var x = rand(1, 5)\n@question {x} + ${1000 * i}\n@answer {x + ${1000 * i}}`;
+  const small = { ...VERSIONS[0], trick: "small", makers: [maker("small", code(9))] };
+  const secret = [1, 2, 3, 4, 5].map((x) => ({ name: "small", question: `$${x} + 9000$`, choices: null }));
+  const versions = [small, ...VERSIONS];
+  const usesSmall = (test: Question[]) => test.some(({ name }) => name === "small");
+  let used = false;
+  for (let run = 0; run < 20; run++) {
+    used ||= usesSmall(buildTest(versions, "middle"));
+    ok(!usesSmall(buildTest(versions, "middle", [], secret)));
+  }
+  ok(used, "the version should suit the test");
 });
 
 Deno.test("knows the exact answer of every estimate and warm-up", () => {
@@ -280,6 +296,7 @@ const setUp = (changes: Partial<Contest> = {}) => {
   const entries: Entry[] = [];
   const quizzes: Quiz[] = [];
   let made: Question[] | null = null;
+  let added = 0;
   const find = <T extends { id: string }>(list: T[], id: string) =>
     Promise.resolve(structuredClone(list.find((x) => x.id === id) ?? null));
   const update = (id: string, values: Partial<Entry>) => {
@@ -326,8 +343,12 @@ const setUp = (changes: Partial<Contest> = {}) => {
     entriesOf: (id) => Promise.resolve(entries.filter((x) => x.student_id === id)),
     student: (id) => find(students, id),
     entry: (id) => find(entries, id),
-    entryOf: (_, student) =>
-      Promise.resolve(structuredClone(entries.find((x) => x.student_id === student) ?? null)),
+    entryOf: (contest, student) =>
+      Promise.resolve(
+        structuredClone(
+          entries.find((x) => x.contest_id === contest && x.student_id === student) ?? null,
+        ),
+      ),
     isMember: () => Promise.resolve(member),
     accessCode: (code) => {
       const found = accessCodes.find((x) => x.code === code);
@@ -346,10 +367,13 @@ const setUp = (changes: Partial<Contest> = {}) => {
     saveQuestions: (_, questions) => Promise.resolve(void (made ??= questions)),
     questions: () => Promise.resolve(structuredClone(made)),
     addEntry: (entry) => {
-      if (entries.some((x) => x.student_id === entry.student_id)) return Promise.resolve(null);
-      const added: Entry = {
+      const clashes = (x: Entry) =>
+        x.student_id === entry.student_id && x.contest_id === entry.contest_id &&
+        (x.contest_id !== null || !x.finished_at);
+      if (entries.some(clashes)) return Promise.resolve(null);
+      const row: Entry = {
         ...entry,
-        id: id(100 + entries.length),
+        id: id(100 + added++),
         answers: [],
         started_at: new Date(time).toISOString(),
         finished_at: null,
@@ -357,9 +381,19 @@ const setUp = (changes: Partial<Contest> = {}) => {
         correct: null,
         missed: null,
       };
-      entries.push(added);
-      return Promise.resolve(structuredClone(added));
+      entries.push(row);
+      return Promise.resolve(structuredClone(row));
     },
+    practicesOf: (student) =>
+      Promise.resolve(
+        structuredClone(entries.filter((x) => x.student_id === student && !x.contest_id).reverse()),
+      ),
+    forgetPractices: (ids) => {
+      const kept = entries.filter((x) => !ids.includes(x.id));
+      return Promise.resolve(void entries.splice(0, entries.length, ...kept));
+    },
+    secretQuestions: (now) =>
+      Promise.resolve(made && now < contest.results_at ? structuredClone(made) : []),
     saveAnswers: (id, answers) => update(id, { answers }),
     finish: (id, answers, result) => update(id, { answers, ...result }),
     unfinished: () => Promise.resolve(entries.filter((x) => !x.finished_at)),
@@ -373,7 +407,8 @@ const setUp = (changes: Partial<Contest> = {}) => {
       ),
     testsOf: (student) =>
       Promise.resolve(
-        entries.filter((x) => x.student_id === student).map((x) => ({ ...x, contest })),
+        entries.filter((x) => x.student_id === student)
+          .map((x) => ({ ...x, contest: x.contest_id ? contest : null })),
       ),
     quizzesOf: (user) => Promise.resolve(user === "ann" ? quizzes : []),
     trickNames: () =>
@@ -760,6 +795,7 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
     name: "Maya Patel",
     to_fix: [{ trick: "times_5" }],
     tests: [],
+    practice: { questions: 80, minutes: 10, running: false, tests: [] },
   });
 
   wait(38 * HOUR);
@@ -773,6 +809,77 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
   same(later.to_fix, [{ trick: entries[0].questions[0].name }]);
   same(later.tests, [{ entry, opens_at: new Date(OPENS).toISOString(), score: -4 }]);
   same((await call("bob", "/progress")).body.to_fix, []);
+});
+
+Deno.test("gives members practice tests, with the solutions right after", async () => {
+  const { call, entries, join, start, wait } = setUp();
+  const practice = (user: string | null = "ann") => call(user, "/practice", {});
+  same([(await practice(null)).status, (await practice()).status], [401, 402]);
+  join();
+  same((await practice("cat")).status, 402);
+
+  // Its questions stay secret until its results are out.
+  const contest = (await start("bob")).body.questions as Question[];
+  const secret = new Set(contest.map(({ question }) => question));
+  const { status, body } = await practice();
+  same([status, body.milliseconds_left, body.questions.length], [200, 600_000, 80]);
+  ok(body.questions.every((x: Question) => !secret.has(x.question)));
+  for (const hidden of ["name", "answer", "exact"]) ok(!(hidden in body.questions[0]));
+
+  // Leaving and coming back goes on with the same test.
+  wait(60_000);
+  await call("ann", "/save", { entry: body.entry, answers: ["$1.5$"] });
+  const again = (await practice()).body;
+  same([again.entry, again.milliseconds_left, again.answers], [body.entry, 540_000, ["$1.5$"]]);
+  const running = (await call("ann", "/progress")).body;
+  same([running.practice.running, running.practice.tests, running.to_fix], [true, [], []]);
+  same((await call("ann", `/review?entry=${body.entry}`)).status, 409);
+
+  await call("ann", "/finish", { entry: body.entry, answers: ["$1.5$"] });
+  const review = (await call("ann", `/review?entry=${body.entry}`)).body;
+  same([review.contest, review.out, review.score, review.missed], [null, true, -4, 1]);
+  same((await call("bob", `/review?entry=${body.entry}`)).status, 404);
+  const { practice: past, tests, to_fix } = (await call("ann", "/progress")).body;
+  const { started_at, questions } = entries.find(({ id }) => id === body.entry)!;
+  same(past.tests, [{ entry: body.entry, started_at, score: -4 }]);
+  same([past.running, tests], [false, []]);
+  same(to_fix, [{ trick: questions[0].name }]);
+  // It takes no part in the contest.
+  same((await call("ann", "")).body.contests[0].entry, null);
+});
+
+Deno.test("grades a practice test that was left open, and starts another", async () => {
+  const { call, entries, join, wait } = setUp();
+  join();
+  const start = async () => (await call("ann", "/practice", {})).body.entry;
+  const first = await start();
+  await call("ann", "/save", { entry: first, answers: rightAnswers(entries[0], 3) });
+  wait(600_000 + 11_000);
+  same((await call("ann", "/save", { entry: first, answers: [] })).status, 409);
+  const scores = async () =>
+    (await call("ann", "/progress")).body.practice.tests.map(({ score }: Entry) => score);
+  same(await scores(), [15]);
+  ok(await start() !== first);
+  same([entries[0].score, !!entries[0].finished_at], [15, true]);
+  // The second one was only opened.
+  wait(600_000 + 11_000);
+  same(await scores(), [15]);
+});
+
+Deno.test("keeps only the latest practice tests", async () => {
+  const { call, entries, join, wait } = setUp();
+  join();
+  const take = async () => {
+    const { status, body } = await call("ann", "/practice", {});
+    if (status === 200) await call("ann", "/finish", { entry: body.entry, answers: [] });
+    wait(60_000);
+    return status;
+  };
+  for (let i = 0; i < KEPT_PRACTICES; i++) same(await take(), 200);
+  const [oldest] = entries;
+  same([await take(), entries.length], [429, KEPT_PRACTICES]);
+  wait(DAY);
+  same([await take(), entries.length, entries.includes(oldest)], [200, KEPT_PRACTICES, false]);
 });
 
 Deno.test("shows others a first name and an initial", () => {
