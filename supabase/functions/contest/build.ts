@@ -7,6 +7,7 @@
 // - A trick comes at most twice, with at least TRICK_GAP questions between, and the harder version
 //   last. Tricks that feel alike, such as times 25 and times 75, aren't close together either.
 // - No question comes twice, whichever way it is written, and two in a row never have one answer.
+// - Nothing is multiple choice, as in real contests: "Which is larger, 1/3 or 1/4?" takes 1/3.
 // - It differs from the latest tests of its level: no trick has the place it had in one of them, no
 //   question comes back, and some tricks of the last test sit this one out.
 // - A practice test has no question of a contest that isn't over yet.
@@ -143,6 +144,25 @@ const partsOf = ({ question, choices }: Pick<Problem, "question" | "choices">) =
     .sort()
     .join(" ");
 
+const LETTERS = "ABCDEFG";
+
+/** The same question with an answer to write, or null if it makes no sense without its choices. */
+export const withoutChoices = (problem: Problem): Problem | null => {
+  const { question, choices, answer } = problem;
+  if (!choices) return problem;
+  const right = choices[LETTERS.indexOf(answer)];
+  if (!/^\$\\frac\{\d+\}\{\d+\}\$$/.test(right) || !choices.every((x) => question.includes(x)))
+    return null;
+  return {
+    ...problem,
+    choices: null,
+    answer: right,
+    format: "fraction",
+    units: "(fraction)",
+    any_form: false,
+  };
+};
+
 /** Null if a version has run out of problems that are new, and then `spent` gets that version. */
 const buildOnce = (
   versions: Version[],
@@ -172,9 +192,11 @@ const buildOnce = (
   const make = (version: Version): Question | null => {
     const generators = version.makers.map((maker) => new Generator(maker, random));
     for (let tries = 0; tries < QUESTION_TRIES; tries++) {
-      const { problem, key } = pick(generators, random).generate();
+      const { problem: made, key } = pick(generators, random).generate();
+      const problem = withoutChoices(made);
+      if (!problem) continue;
       if (parts.has(partsOf(problem)) || key && keys.some((x) => x && equal(x, key))) continue;
-      if (!problem.choices && questions.at(-1)?.answer === problem.answer) continue;
+      if (questions.at(-1)?.answer === problem.answer) continue;
       parts.add(partsOf(problem));
       keys.push(key);
       // Only the trick has a page, so its parts go by its name.
@@ -187,7 +209,7 @@ const buildOnce = (
   for (const [i, version] of plan.entries()) {
     const question = version ? make(version) : made.get(i + 1)!;
     // The warm-ups and estimates are made first, so they can still match their neighbors.
-    const isSame = !question?.choices && questions.at(-1)?.answer === question?.answer;
+    const isSame = questions.at(-1)?.answer === question?.answer;
     if (!question || isSame) return null;
     questions.push(question);
   }
