@@ -19,7 +19,7 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 
 `supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are still hidden. Sign-ups open only while a contest is shown to the account, and only with the function secret `RESEND_API_KEY`.
 
-- Its tables are `contests`, `tournament_students`, `tournament_entries` and `tournament_codes`, from the migrations in `numblitz-app`. Only this function can read the last three, because they hold children's names and the answers.
+- Its tables are `contests`, `tournament_students`, `tournament_entries`, `tournament_codes` and `access_codes`, from the migrations in `numblitz-app`. Only this function can read the last four, because they hold children's names and the answers.
 - Everyone in a contest gets the same questions. The function makes them once, for any contest without `questions`, whenever the list is opened. To set up a contest, add a hidden row to `contests`, open the list, and read all 80 questions before showing it. To make others, set `questions` to null while nobody has started.
 - Answers stay private until `results_at`, because others may still take the test. Testers of a hidden contest see them at once.
 - `build.ts` has the rules for a good test: easy to hard, no question twice, and the same or similar tricks well apart. The private table `trick_versions` splits each trick into versions, such as easy and hard, and says which questions of an elementary or middle school test each one suits.
@@ -27,6 +27,7 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 - `grade.ts` must accept the same answers as `lib/answers.ts` in `numblitz-app`.
 - An account has one student. Students can be under 13, so US law (COPPA) decides much of this: a parent must say yes by email (`mail.ts`) before anything is saved about a child. The email has a code, and entering it on the sign-up page is the yes. It also signs in, with an account made at that moment. A second email a day later, which the law asks for, has the link that deletes everything.
 - A code and the name with it are deleted after a day, whenever the function is asked for the list. The daily healthcheck asks for it, so keep it running.
+- Nobody can pay yet: charging waits until the owner is confident in the system. Until then, access is free through a row in `access_codes` (students, end date) or `free_until` on one student. Its migration explains how to extend or stop access. Codes must be random, and never in git.
 - To families these are virtual number sense competitions. Students compete or take a test; they don't "play".
 - Others see only "Maya P.", the grade and the score. Showing a full name would need a stronger proof that the parent agreed.
 - `RESEND_API_KEY` is a key of Resend, which sends the emails from `numblitz.shanthatos.dev`.

@@ -13,6 +13,7 @@ import {
 import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
 import { gradeTest, isCorrectAnswer } from "../functions/contest/grade.ts";
 import {
+  type AccessCode,
   type Code,
   type Contest,
   createHandler,
@@ -168,6 +169,14 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const HOUR = 3_600_000;
 const OPENS = Date.parse("2027-02-20T13:00:00Z");
 
+const NO_ACCESS = {
+  free_until: null,
+  access_code: null,
+  access: null,
+  code_tries: 0,
+  tried_at: null,
+};
+
 const setUp = (changes: Partial<Contest> = {}) => {
   let time = OPENS;
   let member = false;
@@ -193,10 +202,12 @@ const setUp = (changes: Partial<Contest> = {}) => {
     token: id(n + 50),
     agreed_at: contest.opens_at,
     confirm_mail: "mail 0",
+    ...NO_ACCESS,
   });
   const students = [student(11, "ann", "Maya Patel"), student(12, "bob", "Leo")];
   const accounts = new Map([["ann@example.com", "ann"], ["bob@example.com", "bob"]]);
   const codes: Code[] = [];
+  const accessCodes: AccessCode[] = [];
   const mails: Mail[] = [];
   const cancelled: string[] = [];
   const entries: Entry[] = [];
@@ -218,7 +229,7 @@ const setUp = (changes: Partial<Contest> = {}) => {
       Promise.resolve(structuredClone(students.find((x) => x.token === token) ?? null)),
     addStudent: (values) => {
       if (students.some((x) => x.account_id === values.account_id)) return Promise.resolve(null);
-      const added = { ...values, id: id(20 + students.length) };
+      const added = { ...values, ...NO_ACCESS, id: id(20 + students.length) };
       students.push(added);
       return Promise.resolve(added);
     },
@@ -247,6 +258,17 @@ const setUp = (changes: Partial<Contest> = {}) => {
     entryOf: (_, student) =>
       Promise.resolve(structuredClone(entries.find((x) => x.student_id === student) ?? null)),
     isMember: () => Promise.resolve(member),
+    accessCode: (code) => {
+      const found = accessCodes.find((x) => x.code === code);
+      const used = students.filter((x) => x.access_code === code).length;
+      return Promise.resolve(found ? { ...found, used } : null);
+    },
+    changeStudent: (id, values) => {
+      const student = students.find((x) => x.id === id)!;
+      Object.assign(student, values);
+      student.access = accessCodes.find((x) => x.code === student.access_code) ?? null;
+      return Promise.resolve();
+    },
     unmade: () => Promise.resolve(made ? [] : [contest]),
     versions: () => Promise.resolve(VERSIONS),
     saveQuestions: (_, questions) => Promise.resolve(void (made ??= questions)),
@@ -297,6 +319,7 @@ const setUp = (changes: Partial<Contest> = {}) => {
     return { status: response.status, body: await response.json() };
   };
   return {
+    accessCodes,
     accounts,
     call,
     codes,
@@ -525,6 +548,56 @@ Deno.test("takes sign-ups only with a name, a grade and an email, for a tourname
   same((await hidden.call(null, "/code", good)).status, 403);
   hidden.accounts.set("cat@b.co", "cat");
   same((await hidden.call(null, "/code", { ...good, email: "cat@b.co" })).status, 200);
+});
+
+Deno.test("gives the membership for free with an access code", async () => {
+  const { accessCodes, call, start, students, wait } = setUp({ members_only: true });
+  const code: AccessCode = {
+    code: "7KQ4XWPD",
+    free_until: new Date(OPENS + 20 * HOUR).toISOString(),
+    places: 1,
+    off: false,
+    used: 0,
+  };
+  accessCodes.push(code, { ...code, code: "ZZZZ2222", off: true });
+  const use = async (user: string | null, text: unknown) =>
+    (await call(user, "/access", { code: text })).status;
+  same([await use(null, code.code), await use("cat", code.code)], [401, 403]);
+  same((await start("ann")).status, 402);
+  same([await use("ann", "ZZZZ2222"), await use("ann", 5)], [422, 422]);
+  same((await start("ann")).status, 402);
+  for (let i = 0; i < 2; i++) same(await use("ann", " 7kq4-xwpd "), 200);
+  const { member, free_until } = (await call("ann", "")).body;
+  same([member, free_until], [true, code.free_until]);
+  same((await start("ann")).status, 200);
+
+  // Only one place. Bob then gets access of his own.
+  same([await use("bob", code.code), (await start("bob")).status], [409, 402]);
+  students[1].free_until = new Date(OPENS + 30 * HOUR).toISOString();
+  same((await start("bob")).status, 200);
+  wait(20 * HOUR);
+  same((await call("ann", "")).body.member, false);
+  same((await call("bob", "")).body.member, true);
+  same(await use("bob", code.code), 410);
+});
+
+Deno.test("stops guesses of access codes for a day", async () => {
+  const { accessCodes, call, wait } = setUp();
+  accessCodes.push({
+    code: "7KQ4XWPD",
+    free_until: new Date(OPENS + 99 * HOUR).toISOString(),
+    places: 9,
+    off: false,
+    used: 0,
+  });
+  const use = async (code: string) => (await call("ann", "/access", { code })).status;
+  for (let i = 0; i < 10; i++) {
+    same(await use("AAAAAAAA"), 422);
+    wait(60_000);
+  }
+  same(await use("7KQ4XWPD"), 429);
+  wait(24 * HOUR);
+  same(await use("7KQ4XWPD"), 200);
 });
 
 Deno.test("shows others a first name and an initial", () => {

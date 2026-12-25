@@ -3,7 +3,18 @@
 import type { Trick } from "../problems/generator.ts";
 import { retry } from "../problems/retry.ts";
 import type { Question, Version } from "./build.ts";
-import type { Code, Contest, Entry, EntrySummary, RankedEntry, Store, Student } from "./handler.ts";
+import type {
+  AccessCode,
+  Code,
+  Contest,
+  Entry,
+  EntrySummary,
+  RankedEntry,
+  Store,
+  Student,
+} from "./handler.ts";
+
+const STUDENTS = "tournament_students?select=*,access:access_codes(free_until)";
 
 interface Options {
   method?: string;
@@ -79,8 +90,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     contest: (id) => readOne<Contest>(`contests?select=${CONTEST}&id=eq.${id}`),
     contests: () => read<Contest>(`contests?select=${CONTEST}&order=opens_at.desc&limit=50`),
-    studentOf: (user) => readOne<Student>(`tournament_students?account_id=eq.${user}`),
-    studentWith: (token) => readOne<Student>(`tournament_students?token=eq.${token}`),
+    studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),
+    studentWith: (token) => readOne<Student>(`${STUDENTS}&token=eq.${token}`),
     async addStudent(student) {
       const response = await send("tournament_students?on_conflict=account_id", {
         method: "POST",
@@ -131,12 +142,19 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       read<EntrySummary>(
         `tournament_entries?select=id,contest_id,student_id,finished_at,score&student_id=eq.${student}`,
       ),
-    student: (id) => readOne<Student>(`tournament_students?id=eq.${id}`),
+    student: (id) => readOne<Student>(`${STUDENTS}&id=eq.${id}`),
     entry: (id) => readOne<Entry>(`tournament_entries?id=eq.${id}`),
     entryOf: (contest, student) =>
       readOne<Entry>(`tournament_entries?contest_id=eq.${contest}&student_id=eq.${student}`),
-    // Nobody can become a member yet.
+    // Nobody can pay yet.
     isMember: () => Promise.resolve(false),
+    async accessCode(code) {
+      const row = await readOne<Omit<AccessCode, "used"> & { students: [{ count: number }] }>(
+        `access_codes?select=code,free_until,places,off,students:tournament_students(count)&code=eq.${code}`,
+      );
+      return row && { ...row, used: row.students[0].count };
+    },
+    changeStudent: (id, values) => change(`tournament_students?id=eq.${id}`, values),
     unmade: () => read<Pick<Contest, "id" | "level">>("contests?select=id,level&questions=is.null"),
     async versions(level) {
       const [rows, tricks] = await Promise.all([
