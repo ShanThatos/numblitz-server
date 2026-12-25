@@ -16,7 +16,7 @@ import {
 } from "../functions/contest/build.ts";
 import { withChoices } from "../functions/contest/choices.ts";
 import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
-import { gradeTest, isCorrectAnswer, MATH_POINTS } from "../functions/contest/grade.ts";
+import { gradeTest, isCorrectAnswer, MATH_POINTS, NUMBER_SENSE_POINTS } from "../functions/contest/grade.ts";
 import {
   buildClear,
   type Code,
@@ -437,6 +437,8 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const entries: Entry[] = [];
   const others: Contest[] = [];
   const quizzes: Quiz[] = [];
+  /** What another device does just before each save. */
+  const meanwhile: ((entry: Entry) => void)[] = [];
   let made: Question[] | null = null;
   let added = 0;
   const find = <T extends { id: string }>(list: T[], id: string) =>
@@ -561,9 +563,12 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     },
     secretQuestions: (now) =>
       Promise.resolve(made && now < contest.results_at ? structuredClone(made) : []),
-    saveAnswers: (id, answers) => {
-      const saved = entries.find((x) => x.id === id)!.answers;
-      return answers.length < saved.length ? Promise.resolve() : update(id, { answers });
+    saveAnswers: async (id, before, answers) => {
+      const entry = entries.find((x) => x.id === id)!;
+      meanwhile.shift()?.(entry);
+      if (entry.finished_at || JSON.stringify(entry.answers) !== JSON.stringify(before)) return false;
+      await update(id, { answers });
+      return true;
     },
     finish: (id, answers, result) => update(id, { answers, ...result }),
     unfinished: () => Promise.resolve(entries.filter((x) => !x.finished_at)),
@@ -642,6 +647,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     students,
     mails,
     mailbox,
+    meanwhile,
     news,
     prints,
     stopped,
@@ -764,13 +770,49 @@ Deno.test("grades a test that was left open once its time is over", async () => 
   same(entries[0].finished_at, new Date(Date.parse(entries[0].started_at) + 600_000).toISOString());
 });
 
-Deno.test("keeps the answers of the device that is ahead", async () => {
+Deno.test("takes number sense answers in any order, but never changes one", async () => {
+  const { call, entries, start } = setUp();
+  const { entry, points } = (await start("ann")).body;
+  same(points, NUMBER_SENSE_POINTS);
+  const right = rightAnswers(entries[0], 80);
+  const save = (changes: Record<number, string>) => call("ann", "/save", { entry, changes });
+  same((await save({ 3: right[3] })).status, 200);
+  await save({ 0: "$-1$", 5: right[5] });
+  // Another try, and taking one back.
+  await save({ 0: right[0], 3: "", 1: right[1] });
+  const expected = ["$-1$", right[1], "", right[3], "", right[5]];
+  same(entries[0].answers, expected);
+  same((await start("ann")).body.answers, expected);
+  await call("ann", "/finish", { entry, changes: { 0: right[0], 2: right[2] } });
+  // Four right, one wrong and one skipped before the last answer.
+  same([entries[0].score, entries[0].correct, entries[0].missed], [12, 4, 2]);
+  for (const changes of [{ 80: "$1$" }, { "-1": "$1$" }, { x: "$1$" }, { 1: 5 }, "$1$", null])
+    same((await call("ann", "/save", { entry, changes })).status, 422);
+});
+
+Deno.test("keeps the answers of two devices", async () => {
+  const { call, entries, meanwhile, start } = setUp();
+  const { entry } = (await start("ann")).body;
+  const right = rightAnswers(entries[0], 80);
+  await call("ann", "/save", { entry, changes: { 0: right[0], 1: right[1] } });
+  await call("ann", "/save", { entry, changes: { 4: right[4] } });
+  // Both save at the same moment.
+  meanwhile.push((x) => x.answers = [...x.answers.slice(0, 2), right[2], "", right[4]]);
+  same((await call("ann", "/save", { entry, changes: { 3: right[3] } })).status, 200);
+  same(entries[0].answers, right.slice(0, 5));
+  // One of them ends the test while the other saves.
+  meanwhile.push((x) => x.finished_at = x.started_at);
+  same((await call("ann", "/save", { entry, changes: { 5: right[5] } })).status, 409);
+});
+
+Deno.test("still takes all answers in order, from a page that was open before", async () => {
   const { call, entries, start } = setUp();
   const { entry } = (await start("ann")).body;
-  await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 5) });
-  same((await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 2) })).status, 200);
-  same(entries[0].answers.length, 5);
-  await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 2) });
+  const right = rightAnswers(entries[0], 5);
+  await call("ann", "/save", { entry, answers: [right[0], "$$", right[2]] });
+  await call("ann", "/save", { entry, answers: [right[0]] });
+  same(entries[0].answers, [right[0], "", right[2]]);
+  await call("ann", "/finish", { entry, answers: right });
   same([entries[0].answers.length, entries[0].score], [5, 25]);
 });
 
@@ -1290,6 +1332,10 @@ Deno.test("gives members in grade 6 and up general math tests", async () => {
   const { questions } = entries.find(({ id }) => id === body.entry)!;
   const wrong = questions[2].answer === "A" ? "B" : "A";
   const answers = [questions[0].answer, "", wrong, questions[3].answer];
+  // Any answer can change or be taken back.
+  same(body.points, MATH_POINTS);
+  await call("ann", "/save", { entry: body.entry, changes: { 0: wrong, 1: "A", 4: "C" } });
+  await call("ann", "/save", { entry: body.entry, changes: { 1: "", 4: "" } });
   wait(60_000);
   await call("ann", "/finish", { entry: body.entry, answers });
   const review = (await call("ann", `/review?entry=${body.entry}`)).body;

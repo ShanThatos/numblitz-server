@@ -65,7 +65,7 @@ export const isCorrectAnswer = (
 };
 
 /** An empty answer box still sends its LaTeX, but without any digit. */
-const isAnswered = (given: string | undefined): given is string =>
+export const isAnswered = (given: string | undefined): given is string =>
   given !== undefined && /[\dA-G]/.test(given);
 
 const isRight = (given: string, question: Question) => {
