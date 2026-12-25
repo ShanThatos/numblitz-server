@@ -41,7 +41,7 @@ interface Draft extends Problem {
   key: Value[] | null;
 }
 
-interface Generated {
+export interface Asked {
   problem: Problem;
   key: Value[] | null;
 }
@@ -198,7 +198,7 @@ export class Generator {
     this.steps = compileTrick(trick.code);
   }
 
-  generate(): Generated {
+  generate(): Asked {
     let lastError: unknown;
     for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
       // One unlucky set of numbers must not cost someone their whole quiz.
@@ -215,7 +215,7 @@ export class Generator {
     });
   }
 
-  private attempt(): Generated | null {
+  private attempt(): Asked | null {
     const { name, format, units, rtl } = this.trick;
     const { random } = this;
     const scope: Scope = { vars: newVars(GLOBALS), random };

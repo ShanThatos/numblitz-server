@@ -9,14 +9,13 @@
 //   POST /contest/start      { contest }          starts a test, or goes on with one
 //   POST /contest/save       { entry, answers }   keeps the answers so far
 //   POST /contest/finish     { entry, answers }   ends and grades the test
-//   GET  /contest/review?entry=          the grade and every answer, once graded
+//   GET  /contest/review?entry=          the grade, and every answer once results are out
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //
 // The first four need no sign-in: only the parent's email has the code and the token.
 
-import type { Trick } from "../problems/generator.ts";
 import { secureRandomInt } from "../problems/random.ts";
-import { buildTest, type Question, TEST_LENGTH } from "./build.ts";
+import { buildTest, type Level, type Question, TEST_LENGTH, type Version } from "./build.ts";
 import { gradeTest } from "./grade.ts";
 import { codeMail, confirmMail, MINUTES_TO_ENTER, type Mailer, signInMail } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
@@ -32,13 +31,12 @@ const SEND_AGAIN_MS = 60_000;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
 /** The grades that can take each level. */
-const GRADES = { elementary: [1, 5], middle: [6, 8] } as const;
+const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6, 8] };
 
 export interface Contest {
   id: string;
   title: string;
-  level: keyof typeof GRADES;
-  plan: string[];
+  level: Level;
   minutes: number;
   opens_at: string;
   closes_at: string;
@@ -133,7 +131,13 @@ export interface Store {
   entry(id: string): Promise<Entry | null>;
   entryOf(contest: string, student: string): Promise<Entry | null>;
   isMember(user: string): Promise<boolean>;
-  tricks(names: string[]): Promise<Map<string, Trick[]>>;
+  /** The contests that still need their questions. */
+  unmade(): Promise<Pick<Contest, "id" | "level">[]>;
+  versions(level: Level): Promise<Version[]>;
+  /** Changes nothing if the contest has questions. */
+  saveQuestions(contest: string, questions: Question[]): Promise<void>;
+  /** What everyone in the contest is asked. */
+  questions(contest: string): Promise<Question[] | null>;
   /** Null if the student already has an entry. */
   addEntry(entry: Pick<Entry, "contest_id" | "student_id" | "questions">): Promise<Entry | null>;
   /** These two change nothing once the entry is finished. */
@@ -252,9 +256,19 @@ export const createHandler = (
    */
   const forgetCodes = () => store.forgetCodes(new Date(now() - DAY_MS).toISOString());
 
+  /**
+   * Makes the test of each new contest once, so that everyone gets the same questions. A contest
+   * must stay hidden until someone has read them.
+   */
+  const makeTests = async () => {
+    for (const { id, level } of await store.unmade())
+      await store.saveQuestions(id, buildTest(await store.versions(level), level));
+  };
+
   /** Works without signing in too, so that anyone can see what is coming. */
   const list = async (user: string | null) => {
     await forgetCodes().catch(console.error);
+    await makeTests().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
     const entries = student ? await store.entriesOf(student.id) : [];
@@ -273,7 +287,7 @@ export const createHandler = (
           id: contest.id,
           title: contest.title,
           level: contest.level,
-          questions: contest.plan.length,
+          questions: TEST_LENGTH,
           minutes: contest.minutes,
           opens_at: contest.opens_at,
           closes_at: contest.closes_at,
@@ -405,7 +419,8 @@ export const createHandler = (
       if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "This contest has closed");
       if (contest.members_only && !(await store.isMember(user)))
         throw new Refusal(402, "This contest is for members");
-      const questions = buildTest(contest.plan, await store.tricks(contest.plan));
+      const questions = await store.questions(contest.id);
+      if (!questions) throw new Refusal(403, "This contest isn't ready yet");
       entry =
         (await store.addEntry({ contest_id: contest.id, student_id: student.id, questions })) ??
         // Two taps at once: the first one made the test.
@@ -443,15 +458,19 @@ export const createHandler = (
     const { entry, contest } = await entryFor(readId(url.searchParams.get("entry")), user);
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
     const { questions, answers } = entry;
+    const { marks, ...grade } = gradeTest(questions, answers);
+    // Others may still take the same test, so the answers wait. Testers don't have to.
+    const isOut = contest.hidden || now() >= Date.parse(contest.results_at);
     return {
       contest: contest.id,
       title: contest.title,
       results_at: contest.results_at,
-      ...gradeTest(questions, answers),
-      /** The trick to learn for each question, or "estimate". */
-      tricks: contest.plan,
-      questions,
-      answers,
+      ...grade,
+      marks: isOut ? marks : [],
+      /** The trick to learn for each question, "estimate" or "warmup". */
+      tricks: isOut ? questions.map(({ name }) => name) : [],
+      questions: isOut ? questions : [],
+      answers: isOut ? answers : [],
     };
   };
 
