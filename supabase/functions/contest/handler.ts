@@ -10,7 +10,7 @@
 //   POST /contest/start      { contest }          starts a test, or goes on with one
 //   POST /contest/save       { entry, answers }   keeps the answers so far
 //   POST /contest/finish     { entry, answers }   ends and grades the test
-//   GET  /contest/review?entry=          the grade, and every answer once results are out
+//   GET  /contest/review?entry=          the score, and all the rest once results are out
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //
 // The first four need no sign-in: only the parent's email has the code and the token.
@@ -41,7 +41,9 @@ export interface Contest {
   level: Level;
   minutes: number;
   opens_at: string;
+  /** The last moment to start. Tests go on for `minutes` after it. */
   closes_at: string;
+  /** Until then students see only their own score. After the last test, and `GRACE_MS`, are over. */
   results_at: string;
   hidden: boolean;
   /** Accounts that can use the contest while it is hidden. */
@@ -525,19 +527,19 @@ export const createHandler = (
     const { entry, contest } = await entryFor(readId(url.searchParams.get("entry")), user);
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
     const { questions, answers } = entry;
-    const { marks, ...grade } = gradeTest(questions, answers);
-    // Others may still take the same test, so the answers wait. Testers don't have to.
-    const isOut = contest.hidden || now() >= Date.parse(contest.results_at);
+    const { score, ...grade } = gradeTest(questions, answers);
+    const { id, title, results_at } = contest;
+    const early = { contest: id, title, results_at, score };
+    // Others may still take the same test.
+    if (now() < Date.parse(results_at)) return { ...early, out: false };
     return {
-      contest: contest.id,
-      title: contest.title,
-      results_at: contest.results_at,
+      ...early,
+      out: true,
       ...grade,
-      marks: isOut ? marks : [],
       /** The trick to learn for each question, "estimate" or "warmup". */
-      tricks: isOut ? questions.map(({ name }) => name) : [],
-      questions: isOut ? questions : [],
-      answers: isOut ? answers : [],
+      tricks: questions.map(({ name }) => name),
+      questions,
+      answers,
     };
   };
 

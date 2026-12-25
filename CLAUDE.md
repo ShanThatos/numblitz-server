@@ -15,13 +15,14 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 - Both engines must understand the same tricks. `supabase/tests` checks that they make the same problems.
 - To run its tests: `deno test --allow-run --allow-env supabase/tests`, with the packages from `requirements-dev.txt` installed.
 
-## Weekend tournaments
+## Competitions
 
 `supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are still hidden. Sign-ups open only while a contest is shown to the account, and only with the function secret `RESEND_API_KEY`.
 
 - Its tables are `contests`, `tournament_students`, `tournament_entries`, `tournament_codes` and `access_codes`, from the migrations in `numblitz-app`. Only this function can read the last four, because they hold children's names and the answers.
 - Everyone in a contest gets the same questions. The function makes them once, for any contest without `questions`, whenever the list is opened. To set up a contest, add a hidden row to `contests`, open the list, and read all 80 questions before showing it. To make others, set `questions` to null while nobody has started.
-- Answers stay private until `results_at`, because others may still take the test. Testers of a hidden contest see them at once.
+- A competition is one Saturday, 9 AM to 5 PM in Texas (`America/Chicago`). `closes_at` is the last start, 4:50 PM, so that every 10-minute test is over by 5. `results_at` is 5:00:10 PM, because the last answers may arrive up to 10 seconds late.
+- Until `results_at` a student gets only their own score. The questions, their answers, the solutions and the ranks come out then. That holds for hidden contests too.
 - `build.ts` has the rules for a good test: easy to hard, no question twice, and the same or similar tricks well apart. The private table `trick_versions` splits each trick into versions, such as easy and hard, and says which questions of an elementary or middle school test each one suits.
 - The places follow the newest TMSCA tests, which change every season. Compare them each season. A new trick needs rows there before a contest can ask it.
 - `grade.ts` must accept the same answers as `lib/answers.ts` in `numblitz-app`.

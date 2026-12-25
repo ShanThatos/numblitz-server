@@ -361,10 +361,14 @@ Deno.test("runs a contest from start to ranking", async () => {
   same((await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 9) })).status, 200);
   // A second try can't improve the score.
   await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 80) });
-  // Others may still take the same test, so the answers wait for the results.
-  const early = (await call("ann", `/review?entry=${entry}`)).body;
-  same([early.score, early.reached], [45, 9]);
-  same([early.marks, early.tricks, early.questions, early.answers], [[], [], [], []]);
+  // Others may still take the same test, so all but the score waits for the results.
+  same((await call("ann", `/review?entry=${entry}`)).body, {
+    contest: id(1),
+    title: "Practice contest",
+    results_at: new Date(OPENS + 38 * HOUR).toISOString(),
+    score: 45,
+    out: false,
+  });
   same((await start("ann")).status, 409);
 
   // Bob leaves his test open. The answers saved in time still count.
@@ -373,6 +377,7 @@ Deno.test("runs a contest from start to ranking", async () => {
   same((await call("ann", `/ranking?contest=${id(1)}`)).status, 403);
   wait(38 * HOUR);
   const review = (await call("ann", `/review?entry=${entry}`)).body;
+  same([review.out, review.score, review.right, review.reached], [true, 45, 9, 9]);
   same([review.questions.length, review.tricks.length, review.answers.length], [80, 80, 9]);
   ok(review.questions[0].answer);
   same((await call("ann", `/ranking?contest=${id(1)}`)).body.entries, [
@@ -388,11 +393,6 @@ Deno.test("gives everyone the same questions", async () => {
   same(ann.body.questions, bob.body.questions);
   same(entries[0].questions, entries[1].questions);
 
-  // Whoever tests a hidden contest sees the answers at once.
-  const hidden = setUp({ hidden: true, testers: ["ann"] });
-  const { entry } = (await hidden.start("ann")).body;
-  await hidden.call("ann", "/finish", { entry, answers: [] });
-  same((await hidden.call("ann", `/review?entry=${entry}`)).body.questions.length, 80);
 });
 
 Deno.test("doesn't count answers sent after time is up", async () => {
@@ -624,6 +624,15 @@ Deno.test("opens contests only at the right time, to the right people", async ()
   const late = setUp();
   late.wait(37 * HOUR);
   same((await late.start("ann")).status, 403);
+
+  // Whoever starts just in time still gets all the minutes.
+  const last = setUp();
+  last.wait(37 * HOUR - 1);
+  const { entry } = (await last.start("ann")).body;
+  last.wait(600_000);
+  same((await last.start("ann")).body.entry, entry);
+  await last.call("ann", "/finish", { entry, answers: rightAnswers(last.entries[0], 80) });
+  same((await last.call("ann", `/review?entry=${entry}`)).body.score, 400);
 
   const hidden = setUp({ hidden: true, testers: ["ann"] });
   same((await hidden.start("ann")).status, 200);
