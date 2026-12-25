@@ -39,6 +39,8 @@ const PAGE = "/membership";
 const TERMS = /^20\d\d-\d\d-\d\d$/;
 /** Where Stripe may send people back to. The first one is for requests from elsewhere. */
 const SITES = ["https://numblitz.app", "https://numblitz.shanthatos.dev"];
+/** Our website before a release, which Expo gives an address of its own. */
+const TEST_SITE = /^https:\/\/numblitz--[a-z0-9-]+\.expo\.app$/;
 
 /** What we know about an account's payments. */
 export interface Payment {
@@ -157,7 +159,7 @@ const isRunning = ({ status }: Payment) => status === "active" || status === "pa
 
 const pageFor = (request: Request) => {
   const origin = request.headers.get("Origin") ?? "";
-  return (SITES.includes(origin) ? origin : SITES[0]) + PAGE;
+  return (SITES.includes(origin) || TEST_SITE.test(origin) ? origin : SITES[0]) + PAGE;
 };
 
 /** Without `stripe` nobody can pay, but free access works. */
