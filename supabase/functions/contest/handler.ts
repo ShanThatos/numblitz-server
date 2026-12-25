@@ -18,7 +18,7 @@
 //                                        practice test has no results to wait for
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
-//   GET  /contest/prints                 for teachers: the tests they made to print
+//   GET  /contest/prints                 the tests that the account made to print
 //   GET  /contest/prints?id=             one of them, with its questions and answers
 //   POST /contest/prints     { level }   makes another
 //
@@ -74,7 +74,8 @@ const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6
  * is less than a day old. So this is also the most that a student can take in a day.
  */
 export const KEPT_PRACTICES = 10;
-export const MOST_PRINTS_A_DAY = 10;
+/** Of each account. If this changes, change the page `/teachers` of numblitz-app too. */
+export const MOST_PRINTS_A_MONTH = 10;
 /** For this long, printed tests don't repeat a contest that is over, nor a new contest a printed test. */
 const PRINT_REST_MS = 30 * DAY_MS;
 
@@ -280,9 +281,7 @@ export interface Store {
   stepsCode(): Promise<Map<string, string>>;
   /** The names of the tricks that have a page. */
   trickNames(): Promise<string[]>;
-  /** Whether the account may make tests to print. */
-  isTeacher(user: string): Promise<boolean>;
-  /** Newest first. */
+  /** The tests that the account made to print, newest first. */
   printsOf(user: string): Promise<PrintSummary[]>;
   print(id: string): Promise<Print | null>;
   /** The questions of an account's latest tests of a level, newest first. */
@@ -344,6 +343,14 @@ const canTake = ({ grade }: Student, { level }: Pick<Contest, "level">) => {
 
 const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
   !hidden || (user !== null && testers.includes(user));
+
+/** Such as "12/2026", in Texas. */
+const monthOf = (time: number) =>
+  new Date(time).toLocaleDateString("en-US", {
+    timeZone: "America/Chicago",
+    month: "numeric",
+    year: "numeric",
+  });
 
 const readEmail = (value: unknown) =>
   typeof value === "string" && value.length <= 200 && /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(value.trim())
@@ -886,17 +893,22 @@ export const createHandler = (
     return running(entry, PRACTICE);
   };
 
-  const checkTeacher = async (user: string) => {
-    if (!(await store.isTeacher(user))) throw new Refusal(403, "Printable tests aren't open yet");
+  /** How many more tests the account can make to print this month. */
+  const printsLeft = (tests: PrintSummary[]) => {
+    const month = monthOf(now());
+    const made = tests.filter((test) => monthOf(Date.parse(test.created_at)) === month).length;
+    return Math.max(0, MOST_PRINTS_A_MONTH - made);
   };
 
   const showPrint = ({ id, level, created_at, questions }: Print) =>
     ({ id, level, created_at, questions });
 
   const prints = async (url: URL, user: string) => {
-    await checkTeacher(user);
     const id = url.searchParams.get("id");
-    if (id === null) return { tests: await store.printsOf(user) };
+    if (id === null) {
+      const tests = await store.printsOf(user);
+      return { tests, left: printsLeft(tests) };
+    }
     const print = await store.print(readId(id));
     if (print?.account_id !== user) throw new Refusal(404, "Test not found");
     return showPrint(print);
@@ -905,10 +917,12 @@ export const createHandler = (
   const makePrint = async (request: Request, user: string) => {
     const { level } = await readBody(request);
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
-    await checkTeacher(user);
-    const last = (await store.printsOf(user)).at(MOST_PRINTS_A_DAY - 1);
-    if (last && now() < Date.parse(last.created_at) + DAY_MS)
-      throw new Refusal(429, `You already made ${MOST_PRINTS_A_DAY} tests today. Come back tomorrow`);
+    if (!printsLeft(await store.printsOf(user))) {
+      throw new Refusal(
+        429,
+        `You already made ${MOST_PRINTS_A_MONTH} tests this month. You can make more next month`,
+      );
+    }
     const [versions, recent, secret, old] = await Promise.all([
       store.versions(level),
       store.recentPrints(user, level, RECENT_TESTS),
