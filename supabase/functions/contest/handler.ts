@@ -8,9 +8,11 @@
 //   POST /contest/access { code }        gives the student the membership for free, until a date
 //   POST /contest/forget     { token }   the parent deletes the student and the account
 //   POST /contest/start      { contest }          starts a test, or goes on with one
+//   POST /contest/practice               for members: starts a practice test, or goes on with one
 //   POST /contest/save       { entry, answers }   keeps the answers so far
 //   POST /contest/finish     { entry, answers }   ends and grades the test
-//   GET  /contest/review?entry=          the score, and all the rest once results are out
+//   GET  /contest/review?entry=          the score, and all the rest once results are out. A
+//                                        practice test has no results to wait for
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
 //
@@ -43,6 +45,11 @@ const MOST_TRIES = 5;
 const MOST_ACCESS_TRIES_A_DAY = 10;
 /** The grades that can take each level. */
 const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6, 8] };
+/**
+ * How many practice tests we keep of each student. A new one replaces the oldest, unless that one
+ * is less than a day old. So this is also the most that a student can take in a day.
+ */
+export const KEPT_PRACTICES = 10;
 
 export interface Contest {
   id: string;
@@ -114,7 +121,8 @@ export interface Code {
 
 export interface Entry {
   id: string;
-  contest_id: string;
+  /** Null for a practice test. */
+  contest_id: string | null;
   student_id: string;
   questions: Question[];
   answers: string[];
@@ -133,7 +141,7 @@ export type EntrySummary = Pick<
 >;
 
 /** A test with what it takes to tell whether its results are out. */
-export type PastEntry = Entry & { contest: Contest };
+export type PastEntry = Entry & { contest: Contest | null };
 
 export interface RankedEntry {
   score: number;
@@ -185,15 +193,20 @@ export interface Store {
   saveQuestions(contest: string, questions: Question[]): Promise<void>;
   /** What everyone in the contest is asked. */
   questions(contest: string): Promise<Question[] | null>;
-  /** Null if the student already has an entry. */
+  /** Null if the student already has an entry, or has a practice test that isn't finished. */
   addEntry(entry: Pick<Entry, "contest_id" | "student_id" | "questions">): Promise<Entry | null>;
+  /** The practice tests of a student, newest first. */
+  practicesOf(student: string): Promise<Entry[]>;
+  forgetPractices(ids: string[]): Promise<void>;
+  /** What the contests ask whose results aren't out at this time, hidden ones too. */
+  secretQuestions(now: string): Promise<Question[]>;
   /** These two change nothing once the entry is finished. */
   saveAnswers(entry: string, answers: string[]): Promise<void>;
   finish(entry: string, answers: string[], result: Result): Promise<void>;
   unfinished(contest: string): Promise<Entry[]>;
   /** Finished entries only. */
   ranked(contest: string): Promise<RankedEntry[]>;
-  /** All tests of a student, oldest first. */
+  /** All tests of a student, practice tests too, oldest first. */
   testsOf(student: string): Promise<PastEntry[]>;
   /** The latest quizzes and practices that the account saved. */
   quizzesOf(user: string): Promise<Quiz[]>;
@@ -234,10 +247,19 @@ const readBody = async (request: Request): Promise<Record<string, unknown>> => {
   return body as Record<string, unknown>;
 };
 
-const deadlineOf = (entry: Entry, { minutes }: Contest) =>
+/** What a test needs to know about its contest. */
+type Rules = Pick<Contest, "title" | "minutes"> & {
+  id: string | null;
+  results_at: string | null;
+};
+
+/** Nobody else takes the same practice test, so its results are out at once. */
+const PRACTICE: Rules = { id: null, title: "Practice test", minutes: 10, results_at: null };
+
+const deadlineOf = (entry: Entry, { minutes }: Rules) =>
   Date.parse(entry.started_at) + minutes * 60_000;
 
-const canTake = ({ grade }: Student, { level }: Contest) => {
+const canTake = ({ grade }: Student, { level }: Pick<Contest, "level">) => {
   const [lowest, highest] = GRADES[level];
   return grade >= lowest && grade <= highest;
 };
@@ -274,8 +296,16 @@ export const createHandler = (
     const entry = await store.entry(id);
     const student = entry && (await store.student(entry.student_id));
     if (!entry || student?.account_id !== user) throw new Refusal(404, "Test not found");
-    return { entry, contest: await contestFor(entry.contest_id, user) };
+    const contest: Rules = entry.contest_id ? await contestFor(entry.contest_id, user) : PRACTICE;
+    return { entry, contest };
   };
+
+  /** Too late for more answers. The ones saved in time count, even if the test was left open. */
+  const isOver = (entry: Entry, rules: Rules) =>
+    !!entry.finished_at || now() > deadlineOf(entry, rules) + GRACE_MS;
+
+  const isOut = ({ results_at }: Pick<Rules, "results_at">) =>
+    !results_at || now() >= Date.parse(results_at);
 
   const finish = async (entry: Entry, answers: string[], at: number) => {
     const { score, right, missed } = gradeTest(entry.questions, answers);
@@ -284,7 +314,7 @@ export const createHandler = (
   };
 
   /** What the browser may know during the test: no answers, and the time left by the server's clock. */
-  const running = (entry: Entry, contest: Contest) => ({
+  const running = (entry: Entry, contest: Rules) => ({
     entry: entry.id,
     milliseconds_left: Math.max(0, deadlineOf(entry, contest) - now()),
     answers: entry.answers,
@@ -527,7 +557,7 @@ export const createHandler = (
     const body = await readBody(request);
     const { entry, contest } = await entryFor(readId(body.entry), user);
     const answers = readAnswers(body.answers);
-    if (entry.finished_at || now() > deadlineOf(entry, contest) + GRACE_MS)
+    if (isOver(entry, contest))
       throw new Refusal(409, "This test is over");
     await store.saveAnswers(entry.id, answers);
     return { saved: true };
@@ -539,9 +569,11 @@ export const createHandler = (
     const answers = readAnswers(body.answers);
     if (!entry.finished_at) {
       const deadline = deadlineOf(entry, contest);
-      // Too late for new answers, so only the ones saved in time count.
-      const isLate = now() > deadline + GRACE_MS;
-      await finish(entry, isLate ? entry.answers : answers, Math.min(now(), deadline));
+      await finish(
+        entry,
+        isOver(entry, contest) ? entry.answers : answers,
+        Math.min(now(), deadline),
+      );
     }
     return { finished: true };
   };
@@ -554,7 +586,7 @@ export const createHandler = (
     const { id, title, results_at } = contest;
     const early = { contest: id, title, results_at, score };
     // Others may still take the same test.
-    if (now() < Date.parse(results_at)) return { ...early, out: false };
+    if (!isOut(contest)) return { ...early, out: false };
     return {
       ...early,
       out: true,
@@ -595,13 +627,17 @@ export const createHandler = (
       store.trickNames(),
     ]);
     // Until the results are out, a list of mistakes would tell others the questions.
-    const past = tests.filter(({ contest }) => now() >= Date.parse(contest.results_at));
+    const past = tests.flatMap(({ contest, ...test }) =>
+      contest && isOut(contest) ? [{ ...test, contest }] : []
+    );
+    const practices = tests.filter(({ contest }) => !contest);
+    const practiced = practices.filter((test) => isOver(test, PRACTICE));
     return {
       member: true,
       name: student.name,
       to_fix: tricksToFix(
         [
-          ...past.map((test) =>
+          ...[...past, ...practiced].map((test) =>
             readContest(test.finished_at ?? test.started_at, test.questions, test.answers)
           ),
           ...quizzes.map(readQuiz),
@@ -614,12 +650,55 @@ export const createHandler = (
         opens_at: contest.opens_at,
         score: gradeTest(questions, answers).score,
       })),
+      practice: {
+        questions: TEST_LENGTH,
+        minutes: PRACTICE.minutes,
+        running: practiced.length < practices.length,
+        tests: practiced.flatMap(({ id, started_at, questions, answers }) => {
+          const { reached, score } = gradeTest(questions, answers);
+          // One that was only opened says nothing.
+          return reached ? [{ entry: id, started_at, score }] : [];
+        }),
+      },
     };
   };
 
   const memberOf = async (user: string) => {
     const student = await store.studentOf(user);
     return student && (freeUntil(student) || (await store.isMember(user))) ? student : null;
+  };
+
+  const practice = async (user: string) => {
+    const student = await memberOf(user);
+    if (!student) throw new Refusal(402, "Practice tests are for members");
+    const tests = await store.practicesOf(student.id);
+    const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];
+    if (latest && !latest.finished_at) {
+      if (!isOver(latest, PRACTICE)) return running(latest, PRACTICE);
+      await finish(latest, latest.answers, deadlineOf(latest, PRACTICE));
+    }
+    if (oldest && now() < Date.parse(oldest.started_at) + DAY_MS) {
+      throw new Refusal(
+        429,
+        `You already took ${KEPT_PRACTICES} practice tests today. Come back tomorrow`,
+      );
+    }
+
+    const level: Level = canTake(student, { level: "elementary" }) ? "elementary" : "middle";
+    const [versions, secret] = await Promise.all([
+      store.versions(level),
+      store.secretQuestions(new Date(now()).toISOString()),
+    ]);
+    const recent = tests.slice(0, RECENT_TESTS).map(({ questions }) => questions);
+    const questions = buildTest(versions, level, recent, secret);
+    const entry = (await store.addEntry({ contest_id: null, student_id: student.id, questions })) ??
+      // Two taps at once: the first one made the test.
+      (await store.practicesOf(student.id)).at(0);
+    if (!entry || entry.finished_at) throw new Error("the new practice test is missing");
+    const old = tests.slice(KEPT_PRACTICES - 1).map(({ id }) => id);
+    // The test can start without this, and the next one tries again.
+    if (old.length) await store.forgetPractices(old).catch(console.error);
+    return running(entry, PRACTICE);
   };
 
   const progress = async (user: string) => {
@@ -642,6 +721,7 @@ export const createHandler = (
       if (!user) throw new Refusal(401, "Sign in first");
       if (route === "POST /access") return reply(await useAccessCode(request, user));
       if (route === "POST /start") return reply(await start(request, user));
+      if (route === "POST /practice") return reply(await practice(user));
       if (route === "POST /save") return reply(await save(request, user));
       if (route === "POST /finish") return reply(await end(request, user));
       if (route === "GET /review") return reply(await review(url, user));

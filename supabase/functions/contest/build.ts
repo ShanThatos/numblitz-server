@@ -1,4 +1,5 @@
-// Puts together the one test that everyone in a contest takes: 80 questions that get harder.
+// Puts together a test, for everyone in a contest or for one student's practice: 80 questions that
+// get harder.
 //
 // The rules:
 // - Each question comes from a version of a trick, such as its easy or its hard problems, and only
@@ -8,6 +9,7 @@
 // - No question comes twice, whichever way it is written, and two in a row never have one answer.
 // - It differs from the latest tests of its level: no trick has the place it had in one of them, no
 //   question comes back, and some tricks of the last test sit this one out.
+// - A practice test has no question of a contest that isn't over yet.
 
 import { type Asked, Generator, type Problem, type Trick } from "../problems/generator.ts";
 import { equal } from "../problems/language.ts";
@@ -31,7 +33,7 @@ const NOT_NEAR = 8;
 const NEAR = 5;
 const PLAN_TRIES = 500;
 const QUESTION_TRIES = 200;
-const TEST_TRIES = 20;
+const TEST_TRIES = 60;
 
 export type Level = "elementary" | "middle";
 
@@ -65,55 +67,68 @@ const pickByChance = <T>(items: T[], chanceOf: (item: T) => number, random: Rand
 /** What a new test needs to know about an earlier one. */
 type Earlier = Pick<Question, "name" | "question" | "choices">[];
 
-const planOnce = (
-  versions: Version[],
-  taken: Set<number>,
-  recent: Earlier[],
-  random: RandomInt,
-) => {
+/** What a place in the test allows, whatever comes before it. Null where it is taken. */
+type Place = { suited: Version[]; recentTricks: Set<string> } | null;
+
+const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[]) =>
+  Array.from({ length: TEST_LENGTH }, (_, i): Place => {
+    const place = i + 1;
+    if (taken.has(place)) return null;
+    const around = recent.flatMap((test) => test.slice(Math.max(0, i - NEAR), place + NEAR));
+    return {
+      suited: versions.filter((x) =>
+        x.from <= place && place <= x.to && !recent.some((test) => test[i]?.name === x.trick)
+      ),
+      recentTricks: new Set(around.map(({ name }) => name)),
+    };
+  });
+
+const planOnce = (places: Place[], lastTricks: Set<string>, random: RandomInt) => {
   const plan: (Version | null)[] = [];
-  const lastTricks = new Set(recent[0]?.map(({ name }) => name));
+  /** The versions that are planned so far, by their tricks. */
+  const uses = new Map<string, Version[]>();
   const resting = new Set([...lastTricks].filter(() => random(RESTING) === 0));
-  for (let place = 1; place <= TEST_LENGTH; place++) {
-    if (taken.has(place)) {
+  for (const place of places) {
+    if (!place) {
       plan.push(null);
       continue;
     }
     const near = (gap: number) => plan.slice(-gap).filter((x) => x !== null);
     const nearTricks = near(TRICK_GAP).map(({ trick }) => trick);
     const nearKinds = near(KIND_GAP).map(({ kind }) => kind);
-    const usesOf = (name: string) => plan.filter((x) => x?.trick === name).length;
-    const free = versions.filter((x) =>
-      x.from <= place && place <= x.to &&
+    const usesOf = (name: string) => uses.get(name)?.length ?? 0;
+    const free = place.suited.filter((x) =>
       !nearTricks.includes(x.trick) && !nearKinds.includes(x.kind) &&
       usesOf(x.trick) < MOST_USES &&
-      !recent.some((test) => test[place - 1]?.name === x.trick) &&
-      !plan.some((y) => y?.trick === x.trick && (y === x || y.from >= x.from))
+      !uses.get(x.trick)?.some((y) => y === x || y.from >= x.from)
     );
     if (!free.length) return null;
     const rested = free.filter(({ trick }) => !resting.has(trick));
-    const around = recent.flatMap((test) => test.slice(Math.max(0, place - 1 - NEAR), place + NEAR));
     const chanceOf = ({ trick }: Version) =>
       (usesOf(trick) ? 1 : NEW_HERE) *
       (lastTricks.has(trick) ? 1 : NOT_IN_LAST) *
-      (around.some(({ name }) => name === trick) ? 1 : NOT_NEAR);
-    plan.push(pickByChance(rested.length ? rested : free, chanceOf, random));
+      (place.recentTricks.has(trick) ? 1 : NOT_NEAR);
+    const version = pickByChance(rested.length ? rested : free, chanceOf, random);
+    plan.push(version);
+    uses.set(version.trick, [...(uses.get(version.trick) ?? []), version]);
   }
   return plan;
 };
 
-/** Picks the version for each question, or null at the places that are taken. */
+/** Picks the version for each question, or null at the places that are taken. Null if nothing fits. */
 export const planTest = (
   versions: Version[],
   taken: Set<number>,
   recent: Earlier[] = [],
   random: RandomInt = secureRandomInt,
 ) => {
+  const places = readPlaces(versions, taken, recent);
+  const lastTricks = new Set(recent[0]?.map(({ name }) => name));
   for (let tries = 0; tries < PLAN_TRIES; tries++) {
-    const plan = planOnce(versions, taken, recent, random);
+    const plan = planOnce(places, lastTricks, random);
     if (plan) return plan;
   }
-  throw new Error("no plan fits these versions");
+  return null;
 };
 
 /** The same for "25 × 36" and "36 × 25", "25²" and "25 × 25", or "Which is larger" and "smaller". */
@@ -128,18 +143,28 @@ const partsOf = ({ question, choices }: Pick<Problem, "question" | "choices">) =
     .sort()
     .join(" ");
 
-/** Null if a trick has run out of problems that are new. */
+/** Null if a version has run out of problems that are new, and then `spent` gets that version. */
 const buildOnce = (
   versions: Version[],
   level: Level,
   recent: Earlier[],
+  /** The parts of the questions that mustn't come back. */
+  old: Set<string>,
+  spent: Set<Version>,
   random: RandomInt,
 ): Question[] | null => {
   const made = new Map([...makeWarmups(level, random), ...makeEstimates(random)]);
-  const plan = planTest(versions, new Set(made.keys()), recent, random);
+  const taken = new Set(made.keys());
+  const unspent = versions.filter((x) => !spent.has(x));
+  const plan = planTest(unspent, taken, recent, random);
+  if (!plan) {
+    if (!spent.size) throw new Error("no plan fits these versions");
+    // With other luck, the spent ones may still have a problem.
+    spent.clear();
+    return null;
+  }
   const questions: Question[] = [];
   const keys: Asked["key"][] = [];
-  const old = new Set(recent.flat().map(partsOf));
   if ([...made.values()].some((x) => old.has(partsOf(x)))) return null;
   // Also with the ones that come later.
   const parts = new Set([...old, ...[...made.values()].map(partsOf)]);
@@ -155,6 +180,7 @@ const buildOnce = (
       // Only the trick has a page, so its parts go by its name.
       return { ...problem, name: version.trick };
     }
+    spent.add(version);
     return null;
   };
 
@@ -168,15 +194,21 @@ const buildOnce = (
   return questions;
 };
 
-/** `recent` has the latest tests of this level, newest first. */
+/**
+ * `recent` has the latest tests of this level, newest first. The questions in `secret` aren't asked
+ * either, but don't change anything else.
+ */
 export const buildTest = (
   versions: Version[],
   level: Level,
   recent: Earlier[] = [],
+  secret: Earlier = [],
   random: RandomInt = secureRandomInt,
 ): Question[] => {
+  const old = new Set([...recent.flat(), ...secret].map(partsOf));
+  const spent = new Set<Version>();
   for (let tries = 0; tries < TEST_TRIES; tries++) {
-    const test = buildOnce(versions, level, recent, random);
+    const test = buildOnce(versions, level, recent, old, spent, random);
     if (test) return test;
   }
   throw new Error("these versions have too few problems for a new test");

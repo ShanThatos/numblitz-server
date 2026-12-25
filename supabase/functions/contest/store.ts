@@ -20,6 +20,12 @@ const STUDENTS = "tournament_students?select=*,access:access_codes(free_until)";
 
 const MOST_SETS = 500;
 
+class RequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 interface Options {
   method?: string;
   body?: unknown;
@@ -52,7 +58,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok)
-      throw new Error(`${method} ${path.split("?")[0]}: ${response.status} ${await response.text()}`);
+      throw new RequestError(
+        response.status,
+        `${method} ${path.split("?")[0]}: ${response.status} ${await response.text()}`,
+      );
     return response;
   };
   const read = <Row>(path: string) =>
@@ -200,13 +209,29 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       (await readOne<{ questions: Question[] | null }>(`contests?select=questions&id=eq.${contest}`))
         ?.questions ?? null,
     async addEntry(entry) {
-      const response = await send("tournament_entries?on_conflict=contest_id,student_id", {
-        method: "POST",
-        body: entry,
-        prefer: "return=representation,resolution=ignore-duplicates",
-      });
-      return ((await response.json()) as Entry[]).at(0) ?? null;
+      try {
+        const response = await send("tournament_entries?on_conflict=contest_id,student_id", {
+          method: "POST",
+          body: entry,
+          prefer: "return=representation,resolution=ignore-duplicates",
+        });
+        return ((await response.json()) as Entry[]).at(0) ?? null;
+      } catch (error) {
+        // A second practice test at the same time.
+        if (error instanceof RequestError && error.status === 409) return null;
+        throw error;
+      }
     },
+    practicesOf: (student) =>
+      read<Entry>(
+        `tournament_entries?student_id=eq.${student}&contest_id=is.null&order=started_at.desc`,
+      ),
+    forgetPractices: (ids) =>
+      remove(`tournament_entries?contest_id=is.null&id=in.(${ids.join(",")})`),
+    secretQuestions: async (now) =>
+      (await read<{ questions: Question[] }>(
+        `contests?select=questions&questions=not.is.null&results_at=gt.${now}`,
+      )).flatMap(({ questions }) => questions),
     saveAnswers: (entry, answers) =>
       change(`tournament_entries?id=eq.${entry}&finished_at=is.null`, { answers }),
     finish: (entry, answers, result) =>
