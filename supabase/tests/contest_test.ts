@@ -18,6 +18,8 @@ import {
   type Store,
   type Student,
 } from "../functions/contest/handler.ts";
+import type { Mail } from "../functions/contest/mail.ts";
+import { publicName, readName } from "../functions/contest/names.ts";
 import type { Trick } from "../functions/problems/generator.ts";
 import { secureRandomInt } from "../functions/problems/random.ts";
 
@@ -153,10 +155,21 @@ const setUp = (changes: Partial<Contest> = {}) => {
     members_only: false,
     ...changes,
   };
-  const students: Student[] = [
-    { id: id(11), parent_id: "ann", nickname: "Fox", grade: 5 },
-    { id: id(12), parent_id: "bob", nickname: "Owl", grade: 5 },
-  ];
+  const student = (n: number, account_id: string, name: string): Student => ({
+    id: id(n),
+    account_id,
+    name,
+    grade: 5,
+    parent_email: `${account_id}@example.com`,
+    token: id(n + 50),
+    agreed_at: contest.opens_at,
+    asked_at: contest.opens_at,
+    asks: 1,
+    confirm_mail: null,
+  });
+  const students = [student(11, "ann", "Maya Patel"), student(12, "bob", "Leo")];
+  const mails: Mail[] = [];
+  const cancelled: string[] = [];
   const entries: Entry[] = [];
   const find = <T extends { id: string }>(list: T[], id: string) =>
     Promise.resolve(structuredClone(list.find((x) => x.id === id) ?? null));
@@ -169,8 +182,34 @@ const setUp = (changes: Partial<Contest> = {}) => {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     contest: (id) => find([contest], id),
     contests: () => Promise.resolve([contest]),
-    studentsOf: (user) => Promise.resolve(students.filter((x) => x.parent_id === user)),
-    entriesOf: (ids) => Promise.resolve(entries.filter((x) => ids.includes(x.student_id))),
+    studentOf: (user) =>
+      Promise.resolve(structuredClone(students.find((x) => x.account_id === user) ?? null)),
+    studentWith: (token) =>
+      Promise.resolve(structuredClone(students.find((x) => x.token === token) ?? null)),
+    signUp: (values) => {
+      let found = students.find((x) => x.account_id === values.account_id);
+      if (found?.agreed_at) return Promise.resolve(null);
+      if (!found) {
+        found = student(20 + students.length, values.account_id, values.name);
+        Object.assign(found, { agreed_at: null, asks: 0 });
+        students.push(found);
+      }
+      Object.assign(found, values, { asked_at: null, token: crypto.randomUUID() });
+      return Promise.resolve(structuredClone(found));
+    },
+    asked: (id, asks, asked_at) =>
+      Promise.resolve(void Object.assign(students.find((x) => x.id === id)!, { asks, asked_at })),
+    agree: (id, agreed_at, confirm_mail) =>
+      Promise.resolve(
+        void Object.assign(students.find((x) => x.id === id)!, { agreed_at, confirm_mail }),
+      ),
+    forget: (id) =>
+      Promise.resolve(void students.splice(students.findIndex((x) => x.id === id), 1)),
+    forgetUnanswered: (before) => {
+      const kept = students.filter((x) => x.agreed_at || !x.asked_at || x.asked_at >= before);
+      return Promise.resolve(void students.splice(0, students.length, ...kept));
+    },
+    entriesOf: (id) => Promise.resolve(entries.filter((x) => x.student_id === id)),
     student: (id) => find(students, id),
     entry: (id) => find(entries, id),
     entryOf: (_, student) =>
@@ -198,14 +237,20 @@ const setUp = (changes: Partial<Contest> = {}) => {
     ranked: () =>
       Promise.resolve(
         entries.filter((x) => x.finished_at).map((x) => ({
-          student_id: x.student_id,
           score: x.score!,
           missed: x.missed!,
           student: students.find((s) => s.id === x.student_id)!,
         })),
       ),
   };
-  const handle = createHandler(store, () => time);
+  const handle = createHandler(
+    store,
+    {
+      send: (mail) => Promise.resolve(`mail ${mails.push(mail)}`),
+      cancel: (id) => Promise.resolve(void cancelled.push(id)),
+    },
+    () => time,
+  );
   const call = async (user: string | null, path: string, body?: unknown) => {
     const response = await handle(
       new Request(`https://x.test/functions/v1/contest${path}`, {
@@ -219,10 +264,12 @@ const setUp = (changes: Partial<Contest> = {}) => {
   return {
     call,
     entries,
+    students,
+    mails,
+    cancelled,
     wait: (milliseconds: number) => time += milliseconds,
     join: () => member = true,
-    start: (user: string, student: number) =>
-      call(user, "/start", { contest: contest.id, student: id(student) }),
+    start: (user: string) => call(user, "/start", { contest: contest.id }),
   };
 };
 
@@ -231,7 +278,7 @@ const rightAnswers = (entry: Entry, count: number) =>
 
 Deno.test("runs a contest from start to ranking", async () => {
   const { call, entries, start, wait } = setUp();
-  const started = await start("ann", 11);
+  const started = await start("ann");
   same(started.status, 200);
   same(started.body.milliseconds_left, 600_000);
   same(started.body.questions.length, 80);
@@ -243,7 +290,7 @@ Deno.test("runs a contest from start to ranking", async () => {
   same((await call("ann", `/review?entry=${entry}`)).status, 409);
   wait(60_000);
   same((await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 5) })).status, 200);
-  const again = await start("ann", 11);
+  const again = await start("ann");
   same([again.body.entry, again.body.milliseconds_left], [entry, 540_000]);
   same(again.body.answers.length, 5);
 
@@ -253,22 +300,22 @@ Deno.test("runs a contest from start to ranking", async () => {
   const review = (await call("ann", `/review?entry=${entry}`)).body;
   same([review.score, review.reached], [45, 9]);
   ok(review.questions[0].answer);
-  same((await start("ann", 11)).status, 409);
+  same((await start("ann")).status, 409);
 
   // Bob leaves his test open. The answers saved in time still count.
-  const other = (await start("bob", 12)).body.entry;
+  const other = (await start("bob")).body.entry;
   await call("bob", "/save", { entry: other, answers: rightAnswers(entries[1], 12) });
   same((await call("ann", `/ranking?contest=${id(1)}`)).status, 403);
   wait(38 * HOUR);
   same((await call("ann", `/ranking?contest=${id(1)}`)).body.entries, [
-    { nickname: "Owl", grade: 5, score: 60, missed: 0, student: null },
-    { nickname: "Fox", grade: 5, score: 45, missed: 0, student: id(11) },
+    { name: "Leo", grade: 5, score: 60, missed: 0, you: false },
+    { name: "Maya P.", grade: 5, score: 45, missed: 0, you: true },
   ]);
 });
 
 Deno.test("doesn't count answers sent after time is up", async () => {
   const { call, entries, start, wait } = setUp();
-  const { entry } = (await start("ann", 11)).body;
+  const { entry } = (await start("ann")).body;
   await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 2) });
   wait(600_000 + 11_000);
   same((await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 80) })).status, 409);
@@ -279,23 +326,23 @@ Deno.test("doesn't count answers sent after time is up", async () => {
 Deno.test("keeps people out of what isn't theirs", async () => {
   const { call, start } = setUp();
   same((await call(null, `/ranking?contest=${id(1)}`)).status, 401);
-  same((await start("bob", 11)).status, 404);
-  const { entry } = (await start("ann", 11)).body;
+  same((await start("cat")).status, 403);
+  const { entry } = (await start("ann")).body;
   for (const path of ["/save", "/finish"])
     same((await call("bob", path, { entry, answers: [] })).status, 404);
   same((await call("bob", `/review?entry=${entry}`)).status, 404);
 });
 
-Deno.test("lists tournaments with the account's own students", async () => {
+Deno.test("lists tournaments with the account's own test", async () => {
   const { call, entries, start, wait } = setUp();
   const listed = async (user: string | null) => (await call(user, "")).body.contests;
-  same((await listed(null))[0].students, []);
-  same((await listed(null))[0].plan, undefined);
-  const { entry } = (await start("ann", 11)).body;
-  const fox = { id: id(11), nickname: "Fox", grade: 5, entry, finished: false, score: null };
-  same((await listed("ann"))[0].students, [fox]);
+  const out = (await call(null, "")).body;
+  same([out.student, out.contests[0].entry, out.contests[0].plan], [null, null, undefined]);
+  const { entry } = (await start("ann")).body;
+  same((await listed("ann"))[0].entry, { id: entry, finished: false, score: null });
+  same((await listed("bob"))[0].entry, null);
   await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 3) });
-  same((await listed("ann"))[0].students, [{ ...fox, finished: true, score: 15 }]);
+  same((await listed("ann"))[0].entry, { id: entry, finished: true, score: 15 });
   wait(38 * HOUR + 14 * 24 * HOUR);
   same(await listed("ann"), []);
 
@@ -306,13 +353,100 @@ Deno.test("lists tournaments with the account's own students", async () => {
 
 Deno.test("keeps older students out of an easier test", async () => {
   const { call, start } = setUp({ level: "middle" });
-  same((await start("ann", 11)).status, 403);
-  same((await call("ann", "")).body.contests[0].students, []);
+  same((await start("ann")).status, 403);
+  same((await call("ann", "")).body.contests[0].suits, false);
+});
+
+Deno.test("asks a parent before a student can play", async () => {
+  const { call, cancelled, mails, start, students, wait } = setUp();
+  const signUp = { name: " Mary Ann  Smith ", grade: 4, email: "Dana@Example.com" };
+  same((await call(null, "/student", signUp)).status, 401);
+  same((await call("cat", "/ask", {})).status, 404);
+  same((await call("cat", "/student", signUp)).status, 200);
+  same((await call("cat", "")).body.student, {
+    name: "Mary Ann Smith",
+    grade: 4,
+    email: "dana@example.com",
+    agreed: false,
+  });
+  same((await start("cat")).status, 403);
+
+  // The first email stops working once a mistake in it is put right.
+  const linkIn = (mail: Mail) => /token=([\w-]+)/.exec(mail.text)![1];
+  same((await call("cat", "/ask", {})).status, 429);
+  await call("cat", "/student", { ...signUp, email: "dan@example.com" });
+  same(mails.map(({ to }) => to), ["dana@example.com", "dan@example.com"]);
+  same((await call(null, `/permission?token=${linkIn(mails[0])}`)).status, 404);
+  const token = linkIn(mails[1]);
+  same((await call(null, `/permission?token=${token}`)).body, {
+    name: "Mary Ann Smith",
+    grade: 4,
+    agreed: false,
+  });
+  for (let i = 0; i < 5; i++) {
+    wait(60_000);
+    same((await call("cat", "/ask", {})).status, i < 3 ? 200 : 429);
+  }
+
+  mails.length = 0;
+  for (let i = 0; i < 2; i++) same((await call(null, "/permission", { token })).status, 200);
+  same(mails.length, 1);
+  ok(mails[0].at);
+  same((await start("cat")).status, 200);
+  // Afterwards only the parent can change anything.
+  same((await call("cat", "/student", signUp)).status, 409);
+
+  same((await call(null, "/forget", { token })).status, 200);
+  same(cancelled, ["mail 1"]);
+  same(students.length, 2);
+  same((await call("cat", "")).body.student, null);
+});
+
+Deno.test("forgets sign-ups that no parent answers", async () => {
+  const { call, mails, students, wait } = setUp({
+    closes_at: new Date(OPENS + 400 * HOUR).toISOString(),
+    results_at: new Date(OPENS + 401 * HOUR).toISOString(),
+  });
+  await call("cat", "/student", { name: "Zoe", grade: 4, email: "a@b.co" });
+  const token = /token=([\w-]+)/.exec(mails[0].text)![1];
+  wait(7 * 24 * HOUR);
+  same((await call(null, `/permission?token=${token}`)).status, 200);
+  wait(1);
+  same((await call(null, "/permission", { token })).status, 404);
+  same(students.length, 2);
+});
+
+Deno.test("takes sign-ups only with a name, a grade and an email, for a tournament", async () => {
+  const { call, wait } = setUp();
+  const good = { name: "Zoë O’Neil-Díaz Jr.", grade: 8, email: "a@b.co" };
+  for (const bad of [
+    { name: "Free money at http://x.co" },
+    { name: "Visit evil.com now" },
+    { name: "x".repeat(41) },
+    { name: "<b>Al</b>" },
+    { grade: 9 },
+    { grade: "5" },
+    { email: "a@b" },
+    { email: "a@b.co, c@d.co" },
+  ]) same((await call("cat", "/student", { ...good, ...bad })).status, 422, JSON.stringify(bad));
+  same((await call("cat", "/student", good)).status, 200);
+  same(readName(good.name), "Zoë O'Neil-Díaz Jr.");
+  wait(38 * HOUR);
+  same((await call("dan", "/student", good)).status, 403);
+  same((await setUp({ hidden: true }).call("cat", "/student", good)).status, 403);
+});
+
+Deno.test("shows others a first name and an initial", () => {
+  for (const [name, shown] of [
+    ["Maya Patel", "Maya P."],
+    ["Mary Ann smith", "Mary S."],
+    ["Leo", "Leo"],
+  ]) same(publicName(name), shown);
 });
 
 Deno.test("refuses requests it can't read", async () => {
   const { call, start } = setUp();
-  const { entry } = (await start("ann", 11)).body;
+  const { entry } = (await start("ann")).body;
   for (const answers of [undefined, "7", [7], Array(81).fill("$1$"), ["1".repeat(81)]])
     same((await call("ann", "/save", { entry, answers })).status, 422);
   same((await call("ann", "/review?entry=1&or=(id)")).status, 422);
@@ -322,19 +456,19 @@ Deno.test("refuses requests it can't read", async () => {
 Deno.test("opens contests only at the right time, to the right people", async () => {
   const early = setUp();
   early.wait(-1);
-  same((await early.start("ann", 11)).status, 403);
+  same((await early.start("ann")).status, 403);
   const late = setUp();
   late.wait(37 * HOUR);
-  same((await late.start("ann", 11)).status, 403);
+  same((await late.start("ann")).status, 403);
 
   const hidden = setUp({ hidden: true, testers: ["ann"] });
-  same((await hidden.start("ann", 11)).status, 200);
-  same((await hidden.start("bob", 12)).status, 404);
+  same((await hidden.start("ann")).status, 200);
+  same((await hidden.start("bob")).status, 404);
 
   const members = setUp({ members_only: true });
-  same((await members.start("ann", 11)).status, 402);
+  same((await members.start("ann")).status, 402);
   members.join();
-  same((await members.start("ann", 11)).status, 200);
+  same((await members.start("ann")).status, 200);
 });
 
 Deno.test("can always plan a test for each level", () => {
