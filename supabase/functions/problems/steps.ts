@@ -12,7 +12,9 @@
 //   @lines [f"${i}$" for i in range(x)]      the same, for a number of lines that changes
 //   @sofar __[{x}]               the answer's boxes so far, as in a lesson of numblitz-app
 //
-// A step or a line without any text is left out.
+// A step or a line without any text is left out. A way can also use the problem's own text, for what
+// the kind of question leaves out: `question`, `units`, and `numbers`, the whole numbers in the
+// question from left to right, without their signs.
 
 import {
   compileExpression,
@@ -24,6 +26,7 @@ import {
   show,
   truthy,
 } from "./language.ts";
+import { Num } from "./number.ts";
 import { readQuestion } from "./question.ts";
 import { compilePattern, matches, type Pattern } from "./search.ts";
 
@@ -124,21 +127,23 @@ const waysOf = (code: string) => {
   return ways;
 };
 
-/** Units in brackets are part of the question: "156" and "(base 7)" ask for 156 in base 7. */
+/** A base in the units is part of the question: "156" and "(base 7)" ask for 156 in base 7. */
 const withUnits = ({ question, units }: Solved) => {
-  if (!units.startsWith("(")) return question;
+  const [, base] = /^\((base \d+)\)$/.exec(units) ?? [];
   // Without "to", 156 (base 7) can also be read as a number that is written in base 7.
-  return `${question} ${units.replace(/^\((base \d+)\)$/, "to $1")}`;
+  return base ? `${question} to ${base}` : question;
 };
 
 /** `null` when no way fits, or when it doesn't lead to the answer. */
 export const solve = (code: string, problem: Solved): Step[] | null => {
   const reading = readQuestion(withUnits(problem));
   if (!reading) return null;
+  const { question, units } = problem;
+  const numbers = (question.match(/\d+/g) ?? []).map((digits) => new Num(BigInt(digits)));
   for (const { pattern, lines } of waysOf(code))
     for (const names of matches(pattern, reading.question, {})) {
       const scope: Scope = {
-        vars: Object.assign(newVars(GLOBALS), names),
+        vars: Object.assign(newVars(GLOBALS), { question, units, numbers }, names),
         random: () => {
           throw new Error("steps can't be random");
         },
