@@ -993,11 +993,10 @@ const READERS: Reader[] = [
   [/^(\d+) ?\(? ?mod ?(\d+)\)?$/, (m) => remainder(m[1], m[2])],
   [/^(\d+) (?:as|in|to|into) (?:a |an )?roman(?: numerals?)?$/, (m) => toRoman(m[1])],
   [/^(?:write )?(?:the )?roman numerals? (?:for|of) (\d+)$/, (m) => toRoman(m[1])],
-  [/^([ivxlcdm]{2,}|[ivxlcdm]) ?([-+*]) ?([ivxlcdm]{2,}|[ivxlcdm])(?:(?: (?:as|in|to|into))? (?:a |an )?(?:arabic |regular |normal )?(?:numerals?|numbers?)?)?$/, (m) => {
+  [/^([ivxlcdm]+)( ?[-+*] ?| x )([ivxlcdm]+)(?:(?: (?:as|in|to|into))? (?:a |an )?(?:arabic |regular |normal )?(?:numerals?|numbers?)?)?$/, (m) => {
     const [a, b] = [readRoman(m[1]), readRoman(m[3])];
     if (a === null || b === null || m[1].length + m[3].length < 3) return null;
-    const kind = m[2] === "+" ? "roman_plus" : m[2] === "-" ? "roman_minus" : "roman_times";
-    const sign = { "+": "+", "-": "−", "*": "×" }[m[2]] ?? "";
+    const [kind, sign] = { "+": ["roman_plus", "+"], "-": ["roman_minus", "−"] }[m[2].trim()] ?? ["roman_times", "×"];
     return { question: ask(kind, whole(a), whole(b)), shown: `${m[1].toUpperCase()} ${sign} ${m[3].toUpperCase()}` };
   }],
   [/^([ivxlcdm]+)( (?:as|in|to|into) (?:a |an )?(?:arabic |regular |normal )?(?:numerals?|numbers?)| roman numerals?)?$/, (m, typed) => {
