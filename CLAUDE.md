@@ -24,6 +24,11 @@ Decimals are exact in both engines, never rounded unless a trick says so.
 - `{x:decimal:r}` draws a line over the digits that repeat. It fails past 100 digits.
 - `{x:decimal:3}` rounds to 3 places. Use it only when the question asks for a rounded number.
 
+## Lists, money and large numbers
+
+- `x[1:3]` cuts a list or text. `sample(list, 3)` picks three different items. `join(list, ", ")` makes text of a list.
+- `{x:money}` always has two places (8.00 and .16) and fails on part of a cent. `{x:comma}` writes 12,500; use it only in the words of a question, because answers have no commas.
+
 ## How answers are written
 
 These are the rules of UIL and TMSCA number sense, checked against 13 tests and their keys (December 2026). [UIL's instructions](https://www.uiltexas.org/files/academics/aplus/instructions-number-sense.pdf) have them in full.

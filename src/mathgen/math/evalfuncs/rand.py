@@ -13,3 +13,7 @@ def _rand(*args):
 @use_as_global("choice")
 def _choice(seq):
     return random.choice(seq)
+
+@use_as_global("sample")
+def _sample(items, count):
+    return random.sample(list(items), int(count))

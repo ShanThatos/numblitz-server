@@ -78,6 +78,12 @@ Deno.test("works out expressions", () => {
     ["lcm(4, 6) if 3 in (1, 3) else gcd(4, 6)", "12"],
     ["convert_base(convert_base(10, 2), 2, 10)", "10"],
     ["a2r(1994)", "MCMXCIV"],
+    ["join([x for x in range(9)][2:-3], ', ')", "2, 3, 4, 5"],
+    ["join([1, 2, 3][:1] + [4, 5][1:] + [6][:], '-')", "1-5-6"],
+    ['"abcdef"[1:3] + str((7, 8, 9)[1:][0])', "bc8"],
+    ["join(sorted(sample([4, 5, 6], 3)), '')", "456"],
+    ["len(sample(range(20), 5))", "5"],
+    ['f"{[1200, 5][:1][0]:comma} and {5 / 2:money}"', "1,200 and 2.50"],
     ['f"{7 / 4:fraction}"', "\\frac{7}{4}"],
   ];
   for (const [source, expected] of cases) {
@@ -106,6 +112,12 @@ Deno.test("shows numbers in each format", () => {
     [new Num(-1, 8), "decimal:2", "-.13"],
     [new Num(1999, 1000), "decimal:2", "2"],
     [new Num(5, 2), "decimal:0", "3"],
+    [new Num(999), "comma", "999"],
+    [new Num(-1234567), "comma", "-1,234,567"],
+    [new Num(8), "money", "8.00"],
+    [new Num(4, 25), "money", ".16"],
+    [new Num(-1, 20), "money", "-.05"],
+    [new Num(2469, 2), "money", "1234.50"],
   ];
   for (const [number, spec, expected] of cases) same(number.format(spec), expected);
 });
@@ -115,7 +127,7 @@ Deno.test("fails instead of rounding a decimal without being asked", () => {
   // The 96 digits of 1/97 still fit.
   same(new Num(1, 97).format("decimal:r").length, ".\\overline{}".length + 96);
   throws(() => new Num(1, 103 * 107).format("decimal:r"), /too many digits/);
-  for (const spec of ["decimal:x", "decimal:3r", "decimal:r3"]) throws(() => new Num(1, 8).format(spec));
+  for (const spec of ["decimal:x", "decimal:3r", "decimal:r3", "money", "comma"]) throws(() => new Num(1, 8).format(spec));
 });
 
 Deno.test("cannot reach anything outside the trick language", () => {
