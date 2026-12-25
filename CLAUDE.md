@@ -15,6 +15,14 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 - Both engines must understand the same tricks. `supabase/tests` checks that they make the same problems.
 - To run its tests: `deno test --allow-run --allow-env supabase/tests`, with the packages from `requirements-dev.txt` installed.
 
+## How decimals are shown
+
+Decimals are exact in both engines, never rounded unless a trick says so.
+
+- `{x:decimal}` shows every digit. A decimal that never ends is an error in the trick.
+- `{x:decimal:r}` draws a line over the digits that repeat. It fails past 100 digits.
+- `{x:decimal:3}` rounds to 3 places. Use it only when the question asks for a rounded number.
+
 ## How answers are written
 
 These are the rules of UIL and TMSCA number sense, checked against 13 tests and their keys (December 2026). [UIL's instructions](https://www.uiltexas.org/files/academics/aplus/instructions-number-sense.pdf) have them in full.
