@@ -22,8 +22,9 @@ import type { Quiz } from "./progress.ts";
 const STUDENTS = "tournament_students?select=*,access:access_codes(free_until)";
 
 const MOST_SETS = 500;
-/** Enough for the page, and for a new contest to keep clear of. */
+/** Enough for the page. It must stay above the number that an account can make in a month. */
 const MOST_PRINTS = 50;
+/** How many printed tests a new contest keeps clear of. With more, it would run out of problems. */
 const MOST_PRINTED = 10;
 
 class RequestError extends Error {
@@ -294,8 +295,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       ),
     trickNames: async () =>
       (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
-    isTeacher: async (user) =>
-      !!(await readOne(`teachers?select=account_id&account_id=eq.${user}`)),
     printsOf: (user) =>
       read<PrintSummary>(
         `printed_tests?select=id,level,created_at&account_id=eq.${user}&order=created_at.desc&limit=${MOST_PRINTS}`,

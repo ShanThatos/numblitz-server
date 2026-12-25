@@ -21,7 +21,7 @@ import {
   createHandler,
   type Entry,
   KEPT_PRACTICES,
-  MOST_PRINTS_A_DAY,
+  MOST_PRINTS_A_MONTH,
   type News,
   type Print,
   type Store,
@@ -439,7 +439,6 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
         : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, STEPS]))),
     trickNames: () =>
       Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
-    isTeacher: (user) => Promise.resolve(["ann", "bob"].includes(user)),
     printsOf: (user) =>
       Promise.resolve(
         prints.filter((x) => x.account_id === user)
@@ -1096,27 +1095,33 @@ Deno.test("keeps only the latest practice tests", async () => {
   same([await take(), entries.length, entries.includes(oldest)], [200, KEPT_PRACTICES, false]);
 });
 
-Deno.test("makes tests to print, for teachers only, and keeps them", async () => {
+Deno.test("makes tests to print for anyone who is signed in, and keeps them", async () => {
   const { call, wait } = setUp();
   const make = (user: string | null, level: string) => call(user, "/prints", { level });
-  same([(await make(null, "middle")).status, (await make("cat", "middle")).status], [401, 403]);
-  same((await call("cat", "/prints")).status, 403);
+  same([(await make(null, "middle")).status, (await call(null, "/prints")).status], [401, 401]);
+  same((await call("ann", "/prints")).body, { tests: [], left: MOST_PRINTS_A_MONTH });
   same((await make("ann", "high")).status, 422);
 
   const { status, body: test } = await make("ann", "middle");
   same([status, test.level, test.questions.length], [200, "middle", TEST_LENGTH]);
   ok(test.questions.every(({ answer }: Question) => answer));
   const { id, level, created_at } = test;
-  same((await call("ann", "/prints")).body.tests, [{ id, level, created_at }]);
+  same((await call("ann", "/prints")).body, {
+    tests: [{ id, level, created_at }],
+    left: MOST_PRINTS_A_MONTH - 1,
+  });
   // It stays the same test, and nobody else's.
   same((await call("ann", `/prints?id=${id}`)).body, test);
   same((await call("bob", `/prints?id=${id}`)).status, 404);
   same((await call("ann", "/prints?id=1")).status, 422);
 
-  for (let i = 1; i < MOST_PRINTS_A_DAY; i++) same((await make("ann", "elementary")).status, 200);
-  same([(await make("ann", "middle")).status, (await make("bob", "middle")).status], [429, 200]);
-  wait(DAY);
-  same((await make("ann", "middle")).status, 200);
+  for (let i = 1; i < MOST_PRINTS_A_MONTH; i++) same((await make("ann", "elementary")).status, 200);
+  same([(await make("ann", "middle")).status, (await make("cat", "middle")).status], [429, 200]);
+  // It is 7 AM on February 20 in Texas. A new month begins there after 8 days and 17 hours.
+  wait(8 * DAY + 17 * HOUR - 1);
+  same([(await make("ann", "middle")).status, (await call("ann", "/prints")).body.left], [429, 0]);
+  wait(1);
+  same([(await make("ann", "middle")).status, (await call("ann", "/prints")).body.left], [200, 9]);
 });
 
 Deno.test("shares no question between a contest and a printed test", async () => {
