@@ -14,7 +14,7 @@ import type {
   Store,
   Student,
 } from "./handler.ts";
-import type { Practice, Quiz } from "./progress.ts";
+import type { Quiz } from "./progress.ts";
 
 const STUDENTS = "tournament_students?select=*,access:access_codes(free_until)";
 
@@ -217,19 +217,9 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     quizzesOf: async (user) =>
       (await read<Omit<Quiz, "trick"> & { trick: { name: string } }>(
         "scores?select=created_at,problems:result->problems,answers:result->answers,trick:mathgen_models(name)" +
-          `&user_id=eq.${user}&type=eq.practice_quiz&order=created_at.desc&limit=${MOST_SETS}`,
+          `&user_id=eq.${user}&type=in.(practice_quiz,practice)&order=created_at.desc&limit=${MOST_SETS}`,
       )).map(({ trick, ...quiz }) => ({ ...quiz, trick: trick.name })),
-    practicesOf: (student) =>
-      read<Practice>(
-        `mistake_practices?select=saved_at,marks&student_id=eq.${student}&order=saved_at.desc&limit=${MOST_SETS}`,
-      ),
-    addPractice: (student, started_at, marks) =>
-      retry(async () =>
-        void (await send("mistake_practices?on_conflict=student_id,started_at", {
-          method: "POST",
-          body: { student_id: student, started_at, marks },
-          prefer: "resolution=ignore-duplicates",
-        }))
-      ),
+    trickNames: async () =>
+      (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
   };
 };

@@ -1,59 +1,95 @@
-// What a student still gets wrong, worked out from every answer so far. Nothing about it is stored,
-// so a change of the rules here changes everyone's list at once.
+// The few tricks that a student should practice next, worked out from every quiz, practice and
+// contest so far. Nothing about the list is stored, so a change of the rules here changes
+// everyone's list at once.
 
 import type { Question } from "./build.ts";
 import { gradeTest } from "./grade.ts";
 
-/** This many right in a row take a trick off the list. */
-export const RIGHT_TO_FIX = 3;
+/** The list never gets longer, however much a student misses. */
+export const MOST_TRICKS = 5;
+/** A quiz that reaches this share, the mark for "done" in the app, puts nothing on the list. */
+const GOOD_QUIZ = 0.8;
+/** A miss is forgotten after this long. */
+const FORGET_MS = 30 * 24 * 3_600_000;
+/** After this long, a miss counts half as much. */
+const HALF_MS = 7 * 24 * 3_600_000;
+/** So that one bad quiz doesn't outweigh several contests. */
+const MOST_MISSES = 3;
 
-/** Whether each question of a trick was answered right, in the order they were asked. */
-export type Answered = [trick: string, right: boolean][];
+/** How many questions of each trick were missed. */
+type Misses = Map<string, number>;
 
-/** A saved quiz of one trick. */
+/** A finished round of one trick, or a contest. */
+export type Round = { at: string } & ({ trick: string; misses: number } | { missed: Misses });
+
+/** A saved round of one trick. */
 export interface Quiz {
   created_at: string;
   trick: string;
-  problems: Pick<Question, "answer" | "any_form">[];
-  answers: string[];
+  /** Null for a practice without a clock, which keeps no answers. */
+  problems: Pick<Question, "answer" | "any_form">[] | null;
+  answers: string[] | null;
 }
 
-export interface Practice {
-  saved_at: string;
-  marks: Answered;
-}
-
-/** Questions that the student never got to say nothing, so they are left out. */
-const answered = (questions: Question[], answers: string[], trickOf: (i: number) => string) =>
-  gradeTest(questions, answers).marks.flatMap((mark, i): Answered =>
-    mark === "not reached" ? [] : [[trickOf(i), mark === "right"]]
-  );
-
-export const answeredInTest = (questions: Question[], answers: string[]) =>
-  answered(questions, answers, (i) => questions[i].name);
-
-export const answeredInQuiz = ({ trick, problems, answers }: Quiz): Answered =>
-  // Quizzes from before `any_form` followed other rules for zeros, so they don't count.
-  problems.every(({ any_form }) => any_form !== undefined)
-    ? answered(problems as Question[], answers, () => trick)
-    : [];
-
-/** Oldest first. */
-export const findMistakes = (sets: { at: string; answered: Answered }[]) => {
-  const tricks = new Map<string, { streak: number; missed: number }>();
-  const inOrder = [...sets].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  inOrder.flatMap((set) => set.answered).forEach(([trick, isRight], i) => {
-    const state = tricks.get(trick);
-    if (!isRight) tricks.set(trick, { streak: 0, missed: i });
-    else if (state && state.streak < RIGHT_TO_FIX) state.streak++;
+/** Questions that the student never got to say nothing, so they don't count. */
+export const readContest = (at: string, questions: Question[], answers: string[]): Round => {
+  const missed: Misses = new Map();
+  gradeTest(questions, answers).marks.forEach((mark, i) => {
+    const { name } = questions[i];
+    if (mark === "wrong" || mark === "skipped") missed.set(name, (missed.get(name) ?? 0) + 1);
   });
-  const all = [...tricks].map(([trick, state]) => ({ trick, ...state }));
-  return {
-    /** The ones closest to done first, then the ones missed last. */
-    to_fix: all
-      .filter(({ streak }) => streak < RIGHT_TO_FIX)
-      .sort((a, b) => b.streak - a.streak || b.missed - a.missed)
-      .map(({ trick, streak }) => ({ trick, streak })),
-    fixed: all.filter(({ streak }) => streak === RIGHT_TO_FIX).map(({ trick }) => trick),
+  return { at, missed };
+};
+
+export const readQuiz = ({ created_at: at, trick, problems, answers }: Quiz): Round => {
+  // Quizzes from before `any_form` followed other rules for zeros, so their misses don't count.
+  if (!problems || !answers || problems.some(({ any_form }) => any_form === undefined))
+    return { at, trick, misses: 0 };
+  const { right, missed } = gradeTest(problems as Question[], answers);
+  return { at, trick, misses: right >= GOOD_QUIZ * (right + missed) ? 0 : missed };
+};
+
+const dayOf = (time: number) =>
+  new Date(time).toLocaleDateString("en-US", { timeZone: "America/Chicago" });
+
+/**
+ * The names of the tricks to practice, the most missed lately first. A miss puts a trick on the
+ * list, and the next finished round of that trick takes it off, whatever the score.
+ */
+export const tricksToFix = (rounds: Round[], hasPage: (trick: string) => boolean, now: number) => {
+  const misses = new Map<string, { time: number; count: number }[]>();
+  const ranked = (time: number) => {
+    const weigh = (trick: string) =>
+      misses.get(trick)!.reduce((sum, x) => sum + x.count * 2 ** ((x.time - time) / HALF_MS), 0);
+    for (const [trick, all] of misses) {
+      const recent = all.filter((x) => time - x.time < FORGET_MS);
+      if (recent.length) misses.set(trick, recent);
+      else misses.delete(trick);
+    }
+    return [...misses.keys()]
+      .map((trick) => ({ trick, weight: weigh(trick) }))
+      .sort((a, b) => b.weight - a.weight)
+      .map(({ trick }) => trick);
   };
+  const add = (trick: string, time: number, count: number) => {
+    if (count && hasPage(trick))
+      misses.set(trick, [...(misses.get(trick) ?? []), { time, count: Math.min(count, MOST_MISSES) }]);
+  };
+
+  // The place of a trick that was practiced today stays empty until tomorrow, so that the list
+  // gets shorter with every practice.
+  let places = MOST_TRICKS;
+  const inOrder = rounds
+    .map((round) => ({ ...round, time: Date.parse(round.at) }))
+    .sort((a, b) => a.time - b.time);
+  for (const round of inOrder) {
+    const list = ranked(round.time);
+    if ("missed" in round) round.missed.forEach((count, trick) => add(trick, round.time, count));
+    else if (!misses.has(round.trick)) add(round.trick, round.time, round.misses);
+    else {
+      if (dayOf(round.time) === dayOf(now) && list.indexOf(round.trick) < places) places--;
+      misses.delete(round.trick);
+    }
+  }
+  return ranked(now).slice(0, places);
 };
