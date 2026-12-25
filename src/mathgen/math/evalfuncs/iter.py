@@ -17,3 +17,7 @@ def _range(*args):
 @use_as_global("sum")
 def _sum(it: Iterable[PN], start: PN = PN(0)):
     return sum(it, start)
+
+@use_as_global("join")
+def _join(it: Iterable, between: str):
+    return between.join(str(x) for x in it)

@@ -100,8 +100,8 @@ export class Num {
   }
 
   /**
-   * `spec` is what follows the colon in a trick: fraction, mixed, integer, all, decimal, decimal:r or decimal:3.
-   * Only the last one rounds.
+   * `spec` is what follows the colon in a trick: fraction, mixed, integer, all, decimal, decimal:r, decimal:3,
+   * comma (12,500) or money (8.00). Only decimal:3 rounds.
    */
   format(spec = ""): string {
     const colon = spec.indexOf(":");
@@ -113,6 +113,10 @@ export class Num {
       if (options && options !== "r") throw new Error(`no decimal format "${options}"`);
       return this.toDecimal(options === "r");
     }
+
+    if (kind === "comma" && this.isInteger)
+      return String(this.num).replace(/\B(?=(\d{3})+$)/g, ",");
+    if (kind === "money") return this.toMoney();
 
     const style =
       kind || (this.isInteger ? "integer" : this.isImproper ? "mixed" : "fraction");
@@ -153,6 +157,14 @@ export class Num {
     const start = seen.get(rest);
     if (start !== undefined) digits = `${digits.slice(0, start)}\\overline{${digits.slice(start)}}`;
     return `${this.num < 0n ? "-" : ""}${n / d || (digits ? "" : "0")}${digits && "."}${digits}`;
+  }
+
+  /** Always two places. A part of a cent is a mistake in the trick. */
+  toMoney(): string {
+    const cents = this.mul(new Num(100));
+    if (!cents.isInteger) throw new Error(`${this.num}/${this.den} is not a whole number of cents`);
+    const digits = String(absBig(cents.num)).padStart(2, "0");
+    return `${this.num < 0n ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`;
   }
 
   /** Halves round away from zero. */

@@ -150,6 +150,15 @@ const binary = (op: string, a: Value, b: Value): Value => {
   }
 };
 
+/** `list[start:end]`, also for text. */
+const slice = (list: Value, start?: Value, end?: Value): Value => {
+  const from = start === undefined ? 0 : asNum(start).toInt();
+  const to = end === undefined ? undefined : asNum(end).toInt();
+  if (typeof list === "string" || Array.isArray(list)) return list.slice(from, to);
+  if (list instanceof Tuple) return new Tuple(list.items.slice(from, to));
+  throw new Error("only a list or text can be cut");
+};
+
 // ---------- Functions tricks can call ----------
 
 const everyNum = (test: (x: Num) => boolean): Func => (args) =>
@@ -211,6 +220,17 @@ const BUILTINS: Record<string, Func> = {
     if (!items.length) throw new Error("choice has nothing to choose from");
     return items[random(items.length)];
   },
+  // Several different items, in a random order.
+  sample: ([list, size], random) => {
+    const items = [...iterate(list)].sort(compare);
+    const count = asNum(size).toInt();
+    if (count < 0 || count > items.length) throw new Error("sample has too few items to choose from");
+    for (let i = 0; i < count; i++) {
+      const j = i + random(items.length - i);
+      [items[i], items[j]] = [items[j], items[i]];
+    }
+    return items.slice(0, count);
+  },
   range: (args) => range(args),
   sum: ([list, start]) => {
     let total: Value = start ?? new Num(0);
@@ -255,6 +275,10 @@ const BUILTINS: Record<string, Func> = {
       n = n * BigInt(from) + BigInt(digit);
     }
     return (text[0] === "-" && n ? "-" : "") + n.toString(to);
+  },
+  join: ([list, between]) => {
+    if (typeof between !== "string") throw new Error("join needs the text that goes between");
+    return [...iterate(list)].map((x) => show(x)).join(between);
   },
   text: ([v]) => `\\text{${show(v)}}`,
 
@@ -490,7 +514,14 @@ class Parser {
           return f(args(s), s.random);
         };
       } else if (this.take("[")) {
-        const index = this.expression();
+        const index = this.is(":") ? null : this.expression();
+        if (this.take(":")) {
+          const end = this.is("]") ? null : this.expression();
+          this.expect("]");
+          value = (s) => slice(target(s), index?.(s), end?.(s));
+          continue;
+        }
+        if (!index) throw new Error("expected an index");
         this.expect("]");
         value = (s) => {
           const list = target(s);
