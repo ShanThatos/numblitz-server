@@ -12,6 +12,7 @@ import { isGoodEstimate, makeEstimate } from "../functions/contest/estimate.ts";
 import { gradeTest, isCorrectAnswer } from "../functions/contest/grade.ts";
 import { SECTIONS as REAL_SECTIONS } from "../functions/contest/sections.ts";
 import {
+  type Code,
   type Contest,
   createHandler,
   type Entry,
@@ -163,11 +164,11 @@ const setUp = (changes: Partial<Contest> = {}) => {
     parent_email: `${account_id}@example.com`,
     token: id(n + 50),
     agreed_at: contest.opens_at,
-    asked_at: contest.opens_at,
-    asks: 1,
-    confirm_mail: null,
+    confirm_mail: "mail 0",
   });
   const students = [student(11, "ann", "Maya Patel"), student(12, "bob", "Leo")];
+  const accounts = new Map([["ann@example.com", "ann"], ["bob@example.com", "bob"]]);
+  const codes: Code[] = [];
   const mails: Mail[] = [];
   const cancelled: string[] = [];
   const entries: Entry[] = [];
@@ -186,28 +187,30 @@ const setUp = (changes: Partial<Contest> = {}) => {
       Promise.resolve(structuredClone(students.find((x) => x.account_id === user) ?? null)),
     studentWith: (token) =>
       Promise.resolve(structuredClone(students.find((x) => x.token === token) ?? null)),
-    signUp: (values) => {
-      let found = students.find((x) => x.account_id === values.account_id);
-      if (found?.agreed_at) return Promise.resolve(null);
-      if (!found) {
-        found = student(20 + students.length, values.account_id, values.name);
-        Object.assign(found, { agreed_at: null, asks: 0 });
-        students.push(found);
-      }
-      Object.assign(found, values, { asked_at: null, token: crypto.randomUUID() });
-      return Promise.resolve(structuredClone(found));
+    addStudent: (values) => {
+      if (students.some((x) => x.account_id === values.account_id)) return Promise.resolve(null);
+      const added = { ...values, id: id(20 + students.length) };
+      students.push(added);
+      return Promise.resolve(added);
     },
-    asked: (id, asks, asked_at) =>
-      Promise.resolve(void Object.assign(students.find((x) => x.id === id)!, { asks, asked_at })),
-    agree: (id, agreed_at, confirm_mail) =>
-      Promise.resolve(
-        void Object.assign(students.find((x) => x.id === id)!, { agreed_at, confirm_mail }),
-      ),
-    forget: (id) =>
+    forget: ({ id }) =>
       Promise.resolve(void students.splice(students.findIndex((x) => x.id === id), 1)),
-    forgetUnanswered: (before) => {
-      const kept = students.filter((x) => x.agreed_at || !x.asked_at || x.asked_at >= before);
-      return Promise.resolve(void students.splice(0, students.length, ...kept));
+    accountWith: (email) => Promise.resolve(accounts.get(email) ?? null),
+    signIn: (email) => {
+      const account = accounts.get(email) ?? email.split("@")[0];
+      accounts.set(email, account);
+      return Promise.resolve({ account, token: `sign in ${account}` });
+    },
+    addCode: (code) => Promise.resolve(void codes.unshift({ ...code, tries: 0 })),
+    code: (id) => find(codes, id),
+    codesFor: (email) => Promise.resolve(codes.filter((x) => x.email === email)),
+    countTry: ({ id }) => {
+      codes.find((x) => x.id === id)!.tries++;
+      return Promise.resolve(true);
+    },
+    forgetCodes: (before) => {
+      const kept = codes.filter((x) => x.sent_at >= before);
+      return Promise.resolve(void codes.splice(0, codes.length, ...kept));
     },
     entriesOf: (id) => Promise.resolve(entries.filter((x) => x.student_id === id)),
     student: (id) => find(students, id),
@@ -262,7 +265,9 @@ const setUp = (changes: Partial<Contest> = {}) => {
     return { status: response.status, body: await response.json() };
   };
   return {
+    accounts,
     call,
+    codes,
     entries,
     students,
     mails,
@@ -357,63 +362,89 @@ Deno.test("keeps older students out of an easier test", async () => {
   same((await call("ann", "")).body.contests[0].suits, false);
 });
 
-Deno.test("asks a parent before a student can play", async () => {
-  const { call, cancelled, mails, start, students, wait } = setUp();
+const codeIn = (mail: Mail) => /code is (\d{6})/.exec(mail.text)![1];
+
+Deno.test("signs a student up with a code from the parent's email", async () => {
+  const { accounts, call, cancelled, codes, mails, start, students } = setUp();
   const signUp = { name: " Mary Ann  Smith ", grade: 4, email: "Dana@Example.com" };
-  same((await call(null, "/student", signUp)).status, 401);
-  same((await call("cat", "/ask", {})).status, 404);
-  same((await call("cat", "/student", signUp)).status, 200);
-  same((await call("cat", "")).body.student, {
-    name: "Mary Ann Smith",
-    grade: 4,
-    email: "dana@example.com",
-    agreed: false,
-  });
-  same((await start("cat")).status, 403);
+  const { status, body: { id } } = await call(null, "/code", signUp);
+  same([status, mails[0].to], [200, "dana@example.com"]);
+  // Nothing but the code's own row before the yes, and the code isn't in it.
+  same([students.length, accounts.has("dana@example.com")], [2, false]);
+  ok(!JSON.stringify(codes).includes(codeIn(mails[0])));
 
-  // The first email stops working once a mistake in it is put right.
-  const linkIn = (mail: Mail) => /token=([\w-]+)/.exec(mail.text)![1];
-  same((await call("cat", "/ask", {})).status, 429);
-  await call("cat", "/student", { ...signUp, email: "dan@example.com" });
-  same(mails.map(({ to }) => to), ["dana@example.com", "dan@example.com"]);
-  same((await call(null, `/permission?token=${linkIn(mails[0])}`)).status, 404);
-  const token = linkIn(mails[1]);
-  same((await call(null, `/permission?token=${token}`)).body, {
-    name: "Mary Ann Smith",
-    grade: 4,
-    agreed: false,
-  });
-  for (let i = 0; i < 5; i++) {
-    wait(60_000);
-    same((await call("cat", "/ask", {})).status, i < 3 ? 200 : 429);
-  }
+  const wrong = codeIn(mails[0]) === "000000" ? "000001" : "000000";
+  same((await call(null, "/enter", { id, code: wrong })).status, 422);
+  // The second time is for an answer that got lost.
+  for (let i = 0; i < 2; i++)
+    same(
+      (await call(null, "/enter", { id, code: codeIn(mails[0]) })).body,
+      { token: "sign in dana", student: "Mary Ann Smith" },
+    );
+  same(mails.length, 2);
+  ok(mails[1].at);
+  same((await call("dana", "")).body.student, { name: "Mary Ann Smith", grade: 4 });
+  same((await start("dana")).status, 200);
+  same((await call("dana", "/code", signUp)).status, 409);
 
-  mails.length = 0;
-  for (let i = 0; i < 2; i++) same((await call(null, "/permission", { token })).status, 200);
-  same(mails.length, 1);
-  ok(mails[0].at);
-  same((await start("cat")).status, 200);
-  // Afterwards only the parent can change anything.
-  same((await call("cat", "/student", signUp)).status, 409);
-
+  const token = /token=([\w-]+)/.exec(mails[1].text)![1];
+  same((await call(null, `/permission?token=${token}`)).body, { name: "Mary Ann Smith", grade: 4 });
   same((await call(null, "/forget", { token })).status, 200);
-  same(cancelled, ["mail 1"]);
-  same(students.length, 2);
-  same((await call("cat", "")).body.student, null);
+  same([cancelled, students.length], [["mail 2"], 2]);
+  same((await call(null, `/permission?token=${token}`)).status, 404);
 });
 
-Deno.test("forgets sign-ups that no parent answers", async () => {
-  const { call, mails, students, wait } = setUp({
+Deno.test("keeps the account of someone who signed in before signing up", async () => {
+  const { call, mails, students } = setUp();
+  const { id } = (await call("cat", "/code", { name: "Zoe", grade: 4, email: "dana@b.co" })).body;
+  const code = codeIn(mails[0]);
+  same((await call(null, "/enter", { id, code })).status, 403);
+  same((await call("cat", "/enter", { id, code })).body, { token: null, student: "Zoe" });
+  same([students[2].account_id, students[2].parent_email], ["cat", "dana@b.co"]);
+});
+
+Deno.test("signs in with a code, but makes no account that way", async () => {
+  const { accounts, call, mails, students } = setUp();
+  const { id } = (await call(null, "/code", { email: "ann@example.com" })).body;
+  same(
+    (await call(null, "/enter", { id, code: codeIn(mails[0]) })).body,
+    { token: "sign in ann", student: "Maya Patel" },
+  );
+  const unknown = await call(null, "/code", { email: "new@example.com" });
+  same([unknown.status, Object.keys(unknown.body)], [200, ["id"]]);
+  same([mails.length, accounts.size, students.length], [1, 2, 2]);
+
+  // One student for each account: the second child isn't added.
+  const other = setUp();
+  const again = (await other.call(null, "/code", { name: "Zoe", grade: 2, email: "ann@example.com" })).body;
+  const entered = await other.call(null, "/enter", { id: again.id, code: codeIn(other.mails[0]) });
+  same([entered.body.student, other.students.length, other.mails.length], ["Maya Patel", 2, 1]);
+});
+
+Deno.test("limits codes and guesses, and forgets them", async () => {
+  const { call, codes, mails, wait } = setUp({
     closes_at: new Date(OPENS + 400 * HOUR).toISOString(),
     results_at: new Date(OPENS + 401 * HOUR).toISOString(),
   });
-  await call("cat", "/student", { name: "Zoe", grade: 4, email: "a@b.co" });
-  const token = /token=([\w-]+)/.exec(mails[0].text)![1];
-  wait(7 * 24 * HOUR);
-  same((await call(null, `/permission?token=${token}`)).status, 200);
-  wait(1);
-  same((await call(null, "/permission", { token })).status, 404);
-  same(students.length, 2);
+  const send = () => call(null, "/code", { name: "Zoe", grade: 4, email: "a@b.co" });
+  const { id } = (await send()).body;
+  same((await send()).status, 429);
+  const code = codeIn(mails[0]);
+  for (let i = 0; i < 5; i++) same((await call(null, "/enter", { id, code: "no" })).status, 422);
+  same((await call(null, "/enter", { id, code })).status, 429);
+
+  wait(60_000);
+  const second = (await send()).body.id;
+  wait(15 * 60_000);
+  same((await call(null, "/enter", { id: second, code: codeIn(mails[1]) })).status, 410);
+  for (let i = 0; i < 4; i++) {
+    same((await send()).status, i < 3 ? 200 : 429);
+    wait(60_000);
+  }
+  wait(24 * HOUR);
+  await call(null, "");
+  same(codes, []);
+  same((await send()).status, 200);
 });
 
 Deno.test("takes sign-ups only with a name, a grade and an email, for a tournament", async () => {
@@ -424,16 +455,22 @@ Deno.test("takes sign-ups only with a name, a grade and an email, for a tourname
     { name: "Visit evil.com now" },
     { name: "x".repeat(41) },
     { name: "<b>Al</b>" },
+    { name: null },
     { grade: 9 },
     { grade: "5" },
     { email: "a@b" },
     { email: "a@b.co, c@d.co" },
-  ]) same((await call("cat", "/student", { ...good, ...bad })).status, 422, JSON.stringify(bad));
-  same((await call("cat", "/student", good)).status, 200);
+  ]) same((await call(null, "/code", { ...good, ...bad })).status, 422, JSON.stringify(bad));
+  same((await call(null, "/code", good)).status, 200);
   same(readName(good.name), "Zoë O'Neil-Díaz Jr.");
   wait(38 * HOUR);
-  same((await call("dan", "/student", good)).status, 403);
-  same((await setUp({ hidden: true }).call("cat", "/student", good)).status, 403);
+  same((await call(null, "/code", good)).status, 403);
+
+  // While it is hidden, a tester can sign up with or without being signed in.
+  const hidden = setUp({ hidden: true, testers: ["cat"] });
+  same((await hidden.call(null, "/code", good)).status, 403);
+  hidden.accounts.set("cat@b.co", "cat");
+  same((await hidden.call(null, "/code", { ...good, email: "cat@b.co" })).status, 200);
 });
 
 Deno.test("shows others a first name and an initial", () => {

@@ -1,5 +1,5 @@
-// The emails that ask a parent for permission. US law (COPPA) wants a parent's yes before a child
-// takes part: a tap in the first email, and a second email later that says how to take it back.
+// The emails to parents. US law (COPPA) wants a parent's yes before a child takes part: the code in
+// the first email, typed on the website, and a second email later that says how to take it back.
 
 import type { Student } from "./handler.ts";
 import { publicName } from "./names.ts";
@@ -22,58 +22,92 @@ export interface Mailer {
 
 const SITE = "https://numblitz.shanthatos.dev";
 const PRIVACY = "https://shanthatos.dev/numblitz-privacy-policy";
-/** Children whose parent never answers are forgotten. */
-export const DAYS_TO_ANSWER = 7;
+/** How long a code works. */
+export const MINUTES_TO_ENTER = 15;
 
 const escape = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
-const write = (to: string, subject: string, paragraphs: string[], button: string, link: string) => ({
+/** Plain on purpose: Gmail filed an email with a button under Promotions. */
+const write = (
+  { to, subject, code, paragraphs, links }: {
+    to: string;
+    subject: string;
+    code?: string;
+    paragraphs: string[];
+    links: [name: string, url: string][];
+  },
+): Mail => ({
   to,
   subject,
-  text: [...paragraphs, `${button}: ${link}`, `Privacy policy: ${PRIVACY}`].join("\n\n"),
+  text: [
+    ...(code ? [`Your code is ${code}`] : []),
+    ...paragraphs,
+    ...links.map(([name, url]) => `${name}: ${url}`),
+  ].join("\n\n"),
   html:
-    `<div style="max-width:480px;margin:0 auto;font:16px/1.5 sans-serif;color:#121014">` +
+    `<div style="max-width:480px;font:16px/1.5 sans-serif">` +
+    (code ? `<p>Your code is <b style="font-size:24px">${code}</b></p>` : "") +
     paragraphs.map((text) => `<p>${escape(text)}</p>`).join("") +
-    `<p><a href="${link}" style="display:inline-block;padding:14px 22px;border-radius:14px;` +
-    `background:#121014;color:#fff;font-weight:bold;text-decoration:none">${escape(button)}</a></p>` +
-    `<p><a href="${PRIVACY}" style="color:#5e4b47">Privacy policy</a></p></div>`,
+    links.map(([name, url]) => `<p><a href="${url}">${escape(name)}</a></p>`).join("") +
+    `</div>`,
 });
 
-type Asked = Pick<Student, "name" | "grade" | "parent_email" | "token">;
+const kept = (name: string) =>
+  "We save this name, the grade, your email, the sign-in email and the test results, only to run " +
+  `the competitions. Others see "${publicName(name)}", the grade and the score.`;
 
-const linkFor = ({ token }: Asked) => `${SITE}/tournament/permission?token=${token}`;
+interface SignUp {
+  name: string;
+  grade: number;
+  email: string;
+}
 
-const kept = ({ name }: Asked) =>
-  "We save this name, the grade, the sign-in email, your email and the test results, only to run " +
-  `the tournaments. Others see "${publicName(name)}", the grade and the score.`;
-
-export const askMail = (student: Asked): Mail =>
-  write(
-    student.parent_email,
-    `Can ${student.name} join NumBlitz tournaments?`,
-    [
-      `Someone signed up ${student.name}, grade ${student.grade}, for NumBlitz math tournaments ` +
-      "and gave us your email as the parent's.",
-      `${kept(student)} You can take this back and delete it at any time.`,
-      `Without a yes, we delete the name and your email after ${DAYS_TO_ANSWER} days.`,
+/** Everything the law wants a parent to know before the yes, so check it before making it shorter. */
+export const codeMail = ({ name, grade, email }: SignUp, code: string): Mail =>
+  write({
+    to: email,
+    subject: `Your NumBlitz code is ${code}`,
+    code,
+    paragraphs: [
+      `It signs up ${name}, grade ${grade}, for NumBlitz virtual number sense competitions. ` +
+      `Entering it on our website says that you are the parent or guardian and that ${name} may compete.`,
+      `${kept(name)} You can take this back and delete it at any time.`,
+      `The code works for ${MINUTES_TO_ENTER} minutes. Not you? Do nothing. Nobody is signed up ` +
+      "without the code, and we delete the name and your email within 2 days.",
     ],
-    "Answer",
-    linkFor(student),
-  );
+    links: [["Privacy policy", PRIVACY]],
+  });
 
-export const confirmMail = (student: Asked, at: Date): Mail => ({
-  ...write(
-    student.parent_email,
-    `You said yes for ${student.name}`,
-    [
-      `You gave permission for ${student.name} to play in NumBlitz tournaments.`,
-      kept(student),
-      "Wasn't you, or changed your mind? You can take it back and delete it at any time.",
+export const signInMail = (email: string, code: string): Mail =>
+  write({
+    to: email,
+    subject: `Your NumBlitz code is ${code}`,
+    code,
+    paragraphs: [
+      `It signs you in to NumBlitz and works for ${MINUTES_TO_ENTER} minutes. Not you? Do nothing.`,
     ],
-    "Change my answer",
-    linkFor(student),
-  ),
+    links: [],
+  });
+
+export const confirmMail = (
+  { name, parent_email, token }: Pick<Student, "name" | "parent_email" | "token">,
+  at: Date,
+): Mail => ({
+  ...write({
+    to: parent_email,
+    subject: `${name} can compete on NumBlitz`,
+    paragraphs: [
+      `You gave permission for ${name} to take part in NumBlitz virtual number sense ` +
+      "competitions. You don't need to do anything.",
+      kept(name),
+      "Wasn't you, or changed your mind? You can take it back and delete everything at any time.",
+    ],
+    links: [
+      ["Take back and delete", `${SITE}/tournament/permission?token=${token}`],
+      ["Privacy policy", PRIVACY],
+    ],
+  }),
   at,
 });
 

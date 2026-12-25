@@ -1,10 +1,10 @@
 // The contest API. The server keeps the clock and the answers, so a browser can't cheat with either.
 //
 //   GET  /contest                        the tournaments, and the account's student and tests
-//   POST /contest/student                { name, grade, email }   signs up, and asks the parent
-//   POST /contest/ask                    sends the parent's email again
+//   POST /contest/code   { name, grade, email }   emails the parent a code that signs a student up
+//   POST /contest/code   { email }                emails a code that signs in
+//   POST /contest/enter  { id, code }             takes the code: the parent's yes, or a sign-in
 //   GET  /contest/permission?token=      whom the parent's email is about
-//   POST /contest/permission { token }   the parent says yes
 //   POST /contest/forget     { token }   the parent deletes the student
 //   POST /contest/start      { contest }          starts a test, or goes on with one
 //   POST /contest/save       { entry, answers }   keeps the answers so far
@@ -12,12 +12,13 @@
 //   GET  /contest/review?entry=          the grade and every answer, once graded
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //
-// The parent's requests need no sign-in: only the parent's email has the token.
+// The first four need no sign-in: only the parent's email has the code and the token.
 
 import type { Trick } from "../problems/generator.ts";
+import { secureRandomInt } from "../problems/random.ts";
 import { buildTest, type Question, TEST_LENGTH } from "./build.ts";
 import { gradeTest } from "./grade.ts";
-import { askMail, confirmMail, DAYS_TO_ANSWER, type Mailer } from "./mail.ts";
+import { codeMail, confirmMail, MINUTES_TO_ENTER, type Mailer, signInMail } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
@@ -26,8 +27,10 @@ const GRACE_MS = 10_000;
 const LISTED_MS = 14 * 24 * 3_600_000;
 const DAY_MS = 24 * 3_600_000;
 /** So that nobody can fill a stranger's inbox. */
-const MOST_ASKS = 5;
-const ASK_AGAIN_MS = 60_000;
+const MOST_CODES_A_DAY = 5;
+const SEND_AGAIN_MS = 60_000;
+/** So that nobody can guess a code. */
+const MOST_TRIES = 5;
 /** The grades that can take each level. */
 const GRADES = { elementary: [1, 5], middle: [6, 8] } as const;
 
@@ -46,24 +49,34 @@ export interface Contest {
   members_only: boolean;
 }
 
-/** Each account has one student. */
+/** Each account has one student. There is none before the parent says yes. */
 export interface Student {
   id: string;
   account_id: string;
   name: string;
   grade: number;
   parent_email: string;
-  /** Sent to the parent only: whoever has it may say yes, or delete the student. */
+  /** Sent to the parent only: whoever has it may delete the student. */
   token: string;
-  /** When the parent said yes. Until then the student can't take a test. */
-  agreed_at: string | null;
-  asked_at: string | null;
-  asks: number;
+  /** When the parent said yes. */
+  agreed_at: string;
   /** The second email, which goes out a day after the yes. */
-  confirm_mail: string | null;
+  confirm_mail: string;
 }
 
-export type NewStudent = Pick<Student, "account_id" | "name" | "grade" | "parent_email">;
+/** A code that we emailed. Kept for a day at most. */
+export interface Code {
+  id: string;
+  email: string;
+  hash: string;
+  tries: number;
+  sent_at: string;
+  /** Who asked for it, if they were signed in. */
+  account_id: string | null;
+  /** The student to sign up. Null when the code only signs in. */
+  name: string | null;
+  grade: number | null;
+}
 
 export interface Entry {
   id: string;
@@ -99,13 +112,22 @@ export interface Store {
   contests(): Promise<Contest[]>;
   studentOf(user: string): Promise<Student | null>;
   studentWith(token: string): Promise<Student | null>;
-  /** Also replaces a student whose parent hasn't said yes. Null if the parent has. */
-  signUp(student: NewStudent): Promise<Student | null>;
-  asked(student: string, asks: number, at: string): Promise<void>;
-  agree(student: string, at: string, confirmMail: string): Promise<void>;
-  forget(student: string): Promise<void>;
-  /** Deletes the students whose parent was last asked before this time, and never answered. */
-  forgetUnanswered(before: string): Promise<void>;
+  /** Null if the account has a student already. */
+  addStudent(student: Omit<Student, "id">): Promise<Student | null>;
+  /** Deletes the student, and the codes sent to the parent. */
+  forget(student: Student): Promise<void>;
+  /** The account that signs in with this email address. */
+  accountWith(email: string): Promise<string | null>;
+  /** Finds or makes the account, and a single-use token that signs a browser in to it. */
+  signIn(email: string): Promise<{ account: string; token: string }>;
+  addCode(code: Omit<Code, "tries">): Promise<void>;
+  code(id: string): Promise<Code | null>;
+  /** Newest first. */
+  codesFor(email: string): Promise<Pick<Code, "sent_at">[]>;
+  /** Counts one more try. False if another try came in between. */
+  countTry(code: Code): Promise<boolean>;
+  /** Deletes the codes sent before this time, with the names in them. */
+  forgetCodes(before: string): Promise<void>;
   entriesOf(student: string): Promise<EntrySummary[]>;
   student(id: string): Promise<Student | null>;
   entry(id: string): Promise<Entry | null>;
@@ -171,6 +193,13 @@ const readEmail = (value: unknown) =>
     ? value.trim().toLowerCase()
     : null;
 
+const encodeBase64 = (bytes: ArrayBuffer) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const hashOf = async (id: string, code: string) => {
+  const bytes = new TextEncoder().encode(`${id} ${code}`);
+  return encodeBase64(await crypto.subtle.digest("SHA-256", bytes));
+};
+
 /** Without a way to send mail, nobody can sign up. */
 export const createHandler = (
   store: Store,
@@ -214,28 +243,28 @@ export const createHandler = (
         isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
     );
 
+  const isAnyOpen = (contests: Contest[]) =>
+    contests.some(({ closes_at }) => now() < Date.parse(closes_at));
+
   /**
-   * The law wants an unanswered sign-up deleted. This runs whenever someone opens the tournament
-   * page or an email's link, and the daily check of the website opens that page.
+   * The law wants the name and email deleted when no parent says yes. This runs whenever someone
+   * opens the tournament page, and the daily check of the website opens that page.
    */
-  const forgetUnanswered = () =>
-    store.forgetUnanswered(new Date(now() - DAYS_TO_ANSWER * DAY_MS).toISOString());
+  const forgetCodes = () => store.forgetCodes(new Date(now() - DAY_MS).toISOString());
 
   /** Works without signing in too, so that anyone can see what is coming. */
   const list = async (user: string | null) => {
-    await forgetUnanswered().catch(console.error);
+    await forgetCodes().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
     const entries = student ? await store.entriesOf(student.id) : [];
     return {
       member: user !== null && (await store.isMember(user)),
-      open: !!mailer && contests.some(({ closes_at }) => now() < Date.parse(closes_at)),
+      open: !!mailer && isAnyOpen(contests),
       student: student
         ? {
           name: student.name,
           grade: student.grade,
-          email: student.parent_email,
-          agreed: !!student.agreed_at,
         }
         : null,
       contests: contests.map((contest) => {
@@ -260,66 +289,106 @@ export const createHandler = (
     };
   };
 
-  const ask = async (student: Student) => {
-    if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
-    if (student.asks >= MOST_ASKS) throw new Refusal(429, "We already sent this email 5 times");
-    if (student.asked_at && now() < Date.parse(student.asked_at) + ASK_AGAIN_MS)
-      throw new Refusal(429, "Wait a minute before sending it again");
-    await mailer.send(askMail(student));
-    await store.asked(student.id, student.asks + 1, new Date(now()).toISOString());
-    return { asked: true };
-  };
-
-  const signUp = async (request: Request, user: string) => {
-    const body = await readBody(request);
-    if (!mailer || !(await list(user)).open) throw new Refusal(403, "Sign-ups aren't open yet");
-    const name = readName(body.name);
+  const readStudent = ({ name: given, grade }: Record<string, unknown>) => {
+    const name = readName(given);
     if (!name) throw new Refusal(422, "Check the name");
-    const { grade } = body;
     if (typeof grade !== "number" || !Number.isInteger(grade) || grade < 1 || grade > 8)
       throw new Refusal(422, "Pick a grade from 1 to 8");
-    const parent_email = readEmail(body.email);
-    if (!parent_email) throw new Refusal(422, "Check the email address");
-    const student = await store.signUp({ account_id: user, name, grade, parent_email });
-    if (!student) throw new Refusal(409, "This account already has a student");
-    return ask(student);
+    return { name, grade };
   };
 
-  const askAgain = async (user: string) => {
-    const student = await store.studentOf(user);
-    if (!student) throw new Refusal(404, "Sign up first");
-    if (student.agreed_at) throw new Refusal(409, "The parent already said yes");
-    return ask(student);
+  const sendCode = async (request: Request, user: string | null) => {
+    const body = await readBody(request);
+    const student = body.name === undefined ? null : readStudent(body);
+    const email = readEmail(body.email);
+    if (!email) throw new Refusal(422, "Check the email address");
+    if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
+    const id = crypto.randomUUID();
+    const account = await store.accountWith(email);
+    if (student) {
+      if (!isAnyOpen(await visibleContests(user ?? account))) throw new Refusal(403, "Sign-ups aren't open yet");
+      if (user && (await store.studentOf(user)))
+        throw new Refusal(409, "This account already has a student");
+    } else if (!account) {
+      // No account is made without a parent's yes. The answer doesn't tell who has one.
+      return { id };
+    }
+
+    const sent = await store.codesFor(email);
+    const latest = sent.at(0);
+    if (latest && now() < Date.parse(latest.sent_at) + SEND_AGAIN_MS)
+      throw new Refusal(429, "Wait a minute before asking for another code");
+    const today = sent.filter(({ sent_at }) => now() < Date.parse(sent_at) + DAY_MS);
+    if (today.length >= MOST_CODES_A_DAY)
+      throw new Refusal(429, "We already sent 5 codes to this address today. Try again tomorrow");
+
+    const code = secureRandomInt(1_000_000).toString().padStart(6, "0");
+    await store.addCode({
+      id,
+      email,
+      hash: await hashOf(id, code),
+      sent_at: new Date(now()).toISOString(),
+      account_id: user,
+      name: student?.name ?? null,
+      grade: student?.grade ?? null,
+    });
+    await mailer.send(student ? codeMail({ ...student, email }, code) : signInMail(email, code));
+    return { id };
+  };
+
+  /** The same code can come twice, when the first answer got lost. */
+  const enter = async (request: Request, user: string | null) => {
+    const body = await readBody(request);
+    const code = await store.code(readId(body.id));
+    if (!code || now() >= Date.parse(code.sent_at) + MINUTES_TO_ENTER * 60_000)
+      throw new Refusal(410, "This code is too old. Ask for a new one");
+    if (code.tries >= MOST_TRIES) throw new Refusal(429, "Too many tries. Ask for a new code");
+    if (!(await store.countTry(code))) throw new Refusal(409, "Try again");
+    if (typeof body.code !== "string" || (await hashOf(code.id, body.code)) !== code.hash)
+      throw new Refusal(422, "That isn't the code. Check the newest email from us");
+    if (code.account_id && code.account_id !== user) throw new Refusal(403, "Sign in again first");
+
+    // Who was signed in when asking keeps that account.
+    const { account, token } = code.account_id
+      ? { account: code.account_id, token: null }
+      : await store.signIn(code.email);
+    let student = await store.studentOf(account);
+    if (!student && code.name !== null && code.grade !== null) {
+      if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
+      const agreed = {
+        account_id: account,
+        name: code.name,
+        grade: code.grade,
+        parent_email: code.email,
+        token: crypto.randomUUID(),
+      };
+      // First the email, because the law wants it for every yes.
+      const confirm_mail = await mailer.send(confirmMail(agreed, new Date(now() + DAY_MS)));
+      const agreed_at = new Date(now()).toISOString();
+      student = await store.addStudent({ ...agreed, agreed_at, confirm_mail });
+      if (!student) {
+        await mailer.cancel(confirm_mail);
+        student = await store.studentOf(account);
+      }
+    }
+    return { token, student: student?.name ?? null };
   };
 
   const studentWith = async (token: unknown) => {
-    const id = readId(token);
-    await forgetUnanswered();
-    const student = await store.studentWith(id);
+    const student = await store.studentWith(readId(token));
     if (!student) throw new Refusal(404, "This link no longer works");
     return student;
   };
 
   const permission = async (url: URL) => {
-    const { name, grade, agreed_at } = await studentWith(url.searchParams.get("token"));
-    return { name, grade, agreed: !!agreed_at };
-  };
-
-  const agree = async (request: Request) => {
-    const student = await studentWith((await readBody(request)).token);
-    if (!student.agreed_at) {
-      if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
-      // First the email, because the law wants it for every yes.
-      const mail = await mailer.send(confirmMail(student, new Date(now() + DAY_MS)));
-      await store.agree(student.id, new Date(now()).toISOString(), mail);
-    }
-    return { agreed: true };
+    const { name, grade } = await studentWith(url.searchParams.get("token"));
+    return { name, grade };
   };
 
   const forget = async (request: Request) => {
     const student = await studentWith((await readBody(request)).token);
-    await store.forget(student.id);
-    if (student.confirm_mail) await mailer?.cancel(student.confirm_mail);
+    await store.forget(student);
+    await mailer?.cancel(student.confirm_mail);
     return { forgotten: true };
   };
 
@@ -328,7 +397,6 @@ export const createHandler = (
     const contest = await contestFor(readId(body.contest), user);
     const student = await store.studentOf(user);
     if (!student) throw new Refusal(403, "Sign up first");
-    if (!student.agreed_at) throw new Refusal(403, "A parent has to say yes first");
     if (!canTake(student, contest)) throw new Refusal(403, "This contest is for other grades");
 
     let entry = await store.entryOf(contest.id, student.id);
@@ -416,13 +484,12 @@ export const createHandler = (
     const route = `${request.method} ${path}`;
     try {
       if (route === "GET /permission") return reply(await permission(url));
-      if (route === "POST /permission") return reply(await agree(request));
       if (route === "POST /forget") return reply(await forget(request));
       const user = await store.userId(request);
       if (route === "GET ") return reply(await list(user));
+      if (route === "POST /code") return reply(await sendCode(request, user));
+      if (route === "POST /enter") return reply(await enter(request, user));
       if (!user) throw new Refusal(401, "Sign in first");
-      if (route === "POST /student") return reply(await signUp(request, user));
-      if (route === "POST /ask") return reply(await askAgain(user));
       if (route === "POST /start") return reply(await start(request, user));
       if (route === "POST /save") return reply(await save(request, user));
       if (route === "POST /finish") return reply(await end(request, user));
