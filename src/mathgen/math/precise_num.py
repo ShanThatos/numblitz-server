@@ -105,7 +105,9 @@ class PN:
     def as_latex(
         self,
         format: Optional[
-            Literal["integer", "fraction", "mixed", "decimal", "all"]
+            Literal[
+                "integer", "fraction", "mixed", "decimal", "all", "comma", "money"
+            ]
         ] = None,
         options: Optional[str] = None,
     ):
@@ -126,6 +128,11 @@ class PN:
             outputs.append(rf"{sign}\frac{{{num}}}{{{den}}}")
         if self.is_improper and format in ("mixed", "all"):
             outputs.append(rf"{sign}{num // den or ""}\frac{{{num % den}}}{{{den}}}")
+
+        if self.is_integer and format == "comma":
+            outputs.append(f"{self.num:,}")
+        if format == "money":
+            outputs.append(self.as_money())
 
         if format == "decimal":
             options = options or ""
@@ -170,6 +177,15 @@ class PN:
         if not digits:
             return f"{sign}{whole}"
         return f"{sign}{whole or ''}.{digits}"
+
+    def as_money(self):
+        """Always two places. A part of a cent is a mistake in the trick."""
+        cents = self._frac * 100
+        if cents.denominator != 1:
+            raise ValueError(f"{self!r} is not a whole number of cents")
+        digits = f"{abs(cents.numerator):02}"
+        sign = "-" if self.num < 0 else ""
+        return f"{sign}{digits[:-2]}.{digits[-2:]}"
 
     def as_rounded_decimal(self, places: int):
         """Halves round away from zero."""

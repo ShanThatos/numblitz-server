@@ -99,5 +99,12 @@ TRICKS = {t["name"]: t for t in [
 @question {terms[0]} + {terms[1]} + \dots + {terms[7]}
 @answer {sum(terms)}
 """, "number"),
+    trick("test_list", r"""
+@var data = sample(range(1000, 9000, 25), 5)
+@var ends = data[:1] + data[-1:]
+@textquestion What do the first and the last of ${join([f"{x:comma}" for x in data], ", $")} cost together?
+@answer {sum(ends) / 100:money}
+@key ["list", data[1:]]
+""", "money"),
     trick("group_of_two", "@group multiplying_by_11 test_lcm"),
 ]}
