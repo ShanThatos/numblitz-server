@@ -6,6 +6,7 @@ import {
   KIND_GAP,
   planTest,
   type Question,
+  RECENT_TESTS,
   TEST_LENGTH,
   TRICK_GAP,
   type Version,
@@ -89,8 +90,29 @@ Deno.test("never asks the same question twice, however it is written", () => {
   const oneProblem = maker("one", "@question 2 + 2\n@answer 4");
   throws(
     () => buildTest(VERSIONS.map((x) => ({ ...x, makers: [oneProblem] })), "middle"),
-    /no new problem/,
+    /too few problems/,
   );
+});
+
+Deno.test("makes each test different from the latest ones", () => {
+  const tests: Question[][] = [];
+  let shared = 0;
+  for (let run = 0; run < 30; run++) {
+    const recent = tests.slice(0, RECENT_TESTS);
+    const test = buildTest(VERSIONS, "middle", recent);
+    const asked = new Set(recent.flat().map(({ question }) => question));
+    test.forEach(({ name, question }, i) => {
+      ok(!asked.has(question), `${question} came back`);
+      if (name.startsWith("trick")) {
+        ok(recent.every((x) => x[i].name !== name), `${name} came back to its place`);
+      }
+    });
+    const tricks = new Set(test.map(({ name }) => name));
+    const last = new Set(recent[0]?.map(({ name }) => name));
+    shared += [...tricks].filter((x) => last.has(x)).length / tricks.size;
+    tests.unshift(test);
+  }
+  ok(shared / tests.length < 0.9, "each test has the tricks of the last one");
 });
 
 Deno.test("knows the exact answer of every estimate and warm-up", () => {
@@ -269,6 +291,7 @@ const setUp = (changes: Partial<Contest> = {}) => {
       student.access = accessCodes.find((x) => x.code === student.access_code) ?? null;
       return Promise.resolve();
     },
+    recentTests: () => Promise.resolve([]),
     unmade: () => Promise.resolve(made ? [] : [contest]),
     versions: () => Promise.resolve(VERSIONS),
     saveQuestions: (_, questions) => Promise.resolve(void (made ??= questions)),

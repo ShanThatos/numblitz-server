@@ -31,25 +31,29 @@ const divided = (low: number, high: number): Kind => (between) => {
   return [`${a * b} \\div ${b}`, a];
 };
 
-const PLACES: Record<Level, [number, Kind][]> = {
+/** Each group of places gets its kinds in a new order every time. */
+const PLACES: Record<Level, [number[], Kind[]][]> = {
   elementary: [
-    [1, sum(21, 89)],
-    [2, difference(17, 48)],
-    [3, byOneDigit(12, 39)],
-    [4, threeNumbers],
-    [5, divided(21, 89)],
-    [6, byTens],
-    [8, divided(102, 309)],
+    [[1, 2, 3], [sum(21, 89), difference(17, 48), threeNumbers]],
+    [[4, 5, 6], [byOneDigit(12, 39), divided(21, 89), byTens]],
+    [[8], [divided(102, 309), byOneDigit(102, 309), difference(187, 489)]],
   ],
   middle: [
-    [1, sum(385, 2987)],
-    [2, difference(187, 989)],
+    [[1, 2], [sum(385, 2987), difference(187, 989)]],
   ],
+};
+
+const shuffled = <T>(items: T[], random: RandomInt) => {
+  const left = [...items];
+  return items.map(() => left.splice(random(left.length), 1)[0]);
 };
 
 /** The questions, by their places in the test. */
 export const makeWarmups = (level: Level, random: RandomInt): [number, Question][] =>
-  PLACES[level].map(([place, kind]) => {
+  PLACES[level].flatMap(([places, kinds]) => {
+    const order = shuffled(kinds, random);
+    return places.map((place, i): [number, Kind] => [place, order[i]]);
+  }).map(([place, kind]) => {
     const [question, answer] = kind((low, high) => low + random(high - low + 1));
     return [place, {
       name: "warmup",
