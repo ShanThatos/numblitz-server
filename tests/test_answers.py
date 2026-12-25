@@ -94,6 +94,13 @@ def check_cost(p):
         assert p.answer == f"${7 * numbers(p.question)[0]}$"
 
 
+def check_list(p):
+    prices = [int(x.replace(",", "")) for x in re.findall(r"\\\$([\d,]+\d)", p.question)]
+    assert len(set(prices)) == 5
+    assert Fraction(p.answer.strip("$")) == Fraction(prices[0] + prices[-1], 4)
+    assert re.fullmatch(r"\$\d*\.\d\d\$", p.answer)
+
+
 def check_half(p):
     assert number(p.answer) == Fraction(numbers(p.question)[0], 2)
     assert p.any_form
@@ -109,6 +116,7 @@ CHECKS = {
     "test_to_base": check_base,
     "test_compare": check_compare,
     "test_find_prime": check_prime,
+    "test_list": check_list,
     "test_lcm": check_lcm,
     "test_roman": check_roman,
     "test_series": check_series,
