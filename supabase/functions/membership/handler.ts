@@ -300,8 +300,12 @@ export const createHandler = (
   const endDisputed = async (stripe: Stripe, dispute: string) => {
     const { customer } = (await stripe.dispute(dispute)).charge;
     const payment = customer && await store.paymentOf(customer);
-    if (!payment || !payment.subscription) return;
-    await stripe.cancel(payment.subscription);
+    if (!payment) return;
+    // It can come before we have heard of the payment itself.
+    const { subscription } = await refresh(stripe, payment);
+    // Stripe tells us again after an error.
+    if (!subscription) throw new Error("a disputed payment has no subscription yet");
+    await stripe.cancel(subscription);
     await refresh(stripe, payment);
   };
 

@@ -247,11 +247,11 @@ const setUp = ({ key = "sk_test_1", is_live = false } = {}) => {
   };
 };
 
-const quietly = async (work: () => Promise<unknown>) => {
+const quietly = async <T>(work: () => Promise<T>) => {
   const { error, warn } = console;
   console.error = console.warn = () => {};
   try {
-    await work();
+    return await work();
   } finally {
     Object.assign(console, { error, warn });
   }
@@ -437,6 +437,18 @@ Deno.test("ends a membership when the bank is asked for the money back", async (
   same([await member("ann"), await member("bob")], [false, true]);
   await quietly(() => call(null, "/stripe", { data: { object: { id: "dp_2" } } }));
   same(bob.status, "active");
+});
+
+Deno.test("ends it too when the bank's news comes before the payment's", async () => {
+  const { call, checkout, member, pay, payments, state } = setUp();
+  const { body } = await checkout("ann");
+  state.disputes = payments[0].customer!;
+  // Nobody has paid yet, so Stripe has to tell us again.
+  same((await quietly(() => call(null, "/stripe", { data: { object: { id: "dp_1" } } }))).status, 500);
+  const subscription = pay(body.url);
+  same((await call(null, "/stripe", { data: { object: { id: "dp_1" } } })).status, 200);
+  same([subscription.status, payments[0].status], ["canceled", "canceled"]);
+  same(await member("ann"), false);
 });
 
 Deno.test("lets someone come back within the hour", async () => {
