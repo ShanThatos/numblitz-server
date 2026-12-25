@@ -64,6 +64,21 @@ TRICKS = {t["name"]: t for t in [
 @choices 1
 @key ["primes", right]
 """, "multiplechoice"),
+    trick("test_cost", r"""
+@var price = rand(2, 9)
+@var kind = choice(["cost", "count"])
+@var asked = f"how much do 7 cost at {price} dollars each?" if kind == "cost" else f"how many are {price} sevens?"
+@textquestion {asked}
+@format {"money" if kind == "cost" else "number"}
+@answer {7 * price}{".00" if kind == "cost" else ""}
+@key ["cost", [kind, price]]
+""", "number"),
+    trick("test_half", r"""
+@var x = rand(1, 30)
+@question {x} \div 2
+@answer {x / 2}
+@key ["half", x]
+"""),
     trick("test_lcm", r"""
 @var x = rand(2, 30)
 @var y = rand(2, 30)

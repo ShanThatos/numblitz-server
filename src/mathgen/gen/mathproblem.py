@@ -2,7 +2,7 @@ from typing import Annotated, Any, Literal, Optional, Tuple
 
 from pydantic import AfterValidator, BaseModel, Field, TypeAdapter
 
-PREFIXES = ["var", "condition", "question", "textquestion", "answer", "choices", "numchoices", "order", "key", "units"]
+PREFIXES = ["var", "condition", "question", "textquestion", "answer", "choices", "numchoices", "order", "key", "units", "format"]
 
 
 def split_prefix(line: str) -> Optional[Tuple[str, str]]:
@@ -52,3 +52,4 @@ class MathProblem(BaseModel):
     format: MathProblemFormat = "auto"
     units: str = ""
     rtl: bool = False
+    any_form: bool = False

@@ -8,7 +8,7 @@ def test_generate(client):
     problems = response.json()["problems"]
     assert len(problems) == 3
     # The app depends on these fields.
-    assert set(problems[0]) == {"name", "question", "choices", "answer", "format", "units", "rtl"}
+    assert set(problems[0]) == {"name", "question", "choices", "answer", "format", "units", "rtl", "any_form"}
 
 
 def test_group_draws_from_its_members(client):

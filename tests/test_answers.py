@@ -86,7 +86,22 @@ def check_series(p):
     assert number(p.answer) == sum(range(first, last + 1, second - first))
 
 
+def check_cost(p):
+    if p.format == "money":
+        seven, price = numbers(p.question)
+        assert p.answer == f"${seven * price}.00$"
+    else:
+        assert p.answer == f"${7 * numbers(p.question)[0]}$"
+
+
+def check_half(p):
+    assert number(p.answer) == Fraction(numbers(p.question)[0], 2)
+    assert p.any_form
+
+
 CHECKS = {
+    "test_cost": check_cost,
+    "test_half": check_half,
     "multiplying_by_11": check_product,
     "test_add_fractions": check_fraction_sum,
     "test_multiply_mixed": check_product,

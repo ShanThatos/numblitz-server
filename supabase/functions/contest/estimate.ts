@@ -75,6 +75,7 @@ export const makeEstimates = (random: RandomInt): [number, Question][] => {
       format: "number",
       units: "",
       rtl: false,
+      any_form: false,
       exact,
     }];
   });

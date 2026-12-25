@@ -157,19 +157,56 @@ const question = (answer: string, exact?: number): Question => ({
   format: "number",
   units: "",
   rtl: false,
+  any_form: false,
   ...(exact !== undefined && { exact }),
 });
 
-Deno.test("reads answers like the app does", () => {
-  for (const [given, expected, right] of [
-    ["$0.50$", "$.5$", true],
-    ["$007$", "$7$", true],
-    ["$-0$", "$0$", true],
-    ["$2\\frac{04}{21}$", "$2\\frac{4}{21}$", true],
-    ["$\\frac{2}{4}$", "$\\frac{1}{2}$", false],
+Deno.test("takes an answer only as the question asks for it", () => {
+  for (const [given, answer, right] of [
+    ["$.5$", "$.5$", true],
+    ["$0.5$", "$.5$", false],
+    ["$.50$", "$.5$", false],
+    ["$8.00$", "$8.00$", true],
+    ["$8$", "$8.00$", false],
+    ["$8.0$", "$8.00$", false],
+    ["$\\frac{1}{2}$", "$.5$", false],
+    ["$\\frac{5}{2}$", "$2\\frac{1}{2}$", false],
     ["B", "B", true],
     ["$-7$", "$7$", false],
-  ] as const) same(isCorrectAnswer(given, expected), right, given);
+  ] as const) same(isCorrectAnswer(given, { answer, any_form: false }), right, given);
+});
+
+Deno.test("takes any form of an answer when the question doesn't ask for one", () => {
+  const all = ["$2.5$", "$\\frac{5}{2}$", "$2\\frac{1}{2}$"];
+  for (const answer of all) {
+    for (const given of all) ok(isCorrectAnswer(given, { answer, any_form: true }), given);
+    for (
+      const given of [
+        "$02.5$",
+        "$2.50$",
+        "$\\frac{10}{4}$",
+        "$2\\frac{2}{4}$",
+        "$1\\frac{3}{2}$",
+        "$-2.5$",
+        "$2$",
+        "$2.$",
+        "$2\\frac{1}{}$",
+        "$2\\frac{1}{0}$",
+        "$$",
+      ]
+    ) ok(!isCorrectAnswer(given, { answer, any_form: true }), given);
+  }
+  for (const [given, answer, right] of [
+    ["$-.25$", "$-\\frac{1}{4}$", true],
+    ["$-0.25$", "$-\\frac{1}{4}$", false],
+    ["$-6\\frac{1}{4}$", "$-\\frac{25}{4}$", true],
+    ["$.03125$", "$\\frac{1}{32}$", true],
+    ["$.66666666666667$", "$\\frac{2}{3}$", false],
+    ["$-3$", "$-3$", true],
+    ["$-3.0$", "$-3$", false],
+    ["$\\frac{3}{1}$", "$3$", false],
+    ["$\\frac{6}{2}$", "$3$", false],
+  ] as const) same(isCorrectAnswer(given, { answer, any_form: true }), right, given);
 });
 
 Deno.test("takes points off for misses, but not after the last answer", () => {
@@ -371,7 +408,7 @@ Deno.test("runs a contest from start to ranking", async () => {
   same(started.body.questions.length, 80);
   // The answers and the names of the tricks stay on the server.
   for (const sent of started.body.questions)
-    same(Object.keys(sent).sort(), ["choices", "estimate", "format", "question", "rtl", "units"]);
+    same(Object.keys(sent).sort(), ["any_form", "choices", "estimate", "format", "question", "rtl", "units"]);
 
   const entry = started.body.entry;
   same((await call("ann", `/review?entry=${entry}`)).status, 409);
