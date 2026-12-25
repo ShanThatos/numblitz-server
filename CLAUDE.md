@@ -11,6 +11,7 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 
 - **Merging does not deploy it.** After merging, deploy with the Supabase connector: function `problems`, entrypoint `index.ts`, `verify_jwt` off because installed apps send no key. Then take a quiz on the live site.
 - `/search` finds the tricks that work on a typed problem. `question.ts` reads the text and `search.ts` applies each trick's rules. The rules are private: they are in the table `trick_search`, never in this repo.
+- `POST /steps` works out problems step by step, with their own numbers, for the results pages. `steps.ts` runs each trick's ways to solve them, which are private too: they are in the table `trick_steps`, and a trick without a row has no steps. A problem gets steps only if they lead to its answer, and only when it comes with that answer, so nobody can ask for the solution of a test that is running. The function `contest` adds them to a review once the results are out, so deploy both functions after changing `steps.ts`.
 - Always change it here first, so that this repo matches what is live.
 - Both engines must understand the same tricks. `supabase/tests` checks that they make the same problems.
 - To run its tests: `deno test --allow-run --allow-env supabase/tests`, with the packages from `requirements-dev.txt` installed.

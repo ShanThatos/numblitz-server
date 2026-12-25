@@ -261,7 +261,9 @@ const NO_ACCESS = {
   tried_at: null,
 };
 
-const setUp = (changes: Partial<Contest> = {}) => {
+const STEPS = "@match plus(a, b)\n@answer {a + b}\n@step Add {a} and {b}.\n@math ${a} + {b} = {a + b}$";
+
+const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   let time = OPENS;
   let member = false;
   const contest: Contest = {
@@ -427,6 +429,10 @@ const setUp = (changes: Partial<Contest> = {}) => {
           .map((x) => ({ ...x, contest: x.contest_id ? contest : null })),
       ),
     quizzesOf: (user) => Promise.resolve(user === "ann" ? quizzes : []),
+    stepsCode: () =>
+      stepsFail
+        ? Promise.reject(new Error("the database is down"))
+        : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, STEPS]))),
     trickNames: () =>
       Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
   };
@@ -517,10 +523,32 @@ Deno.test("runs a contest from start to ranking", async () => {
   same([review.out, review.score, review.right, review.reached], [true, 45, 9, 9]);
   same([review.questions.length, review.tricks.length, review.answers.length], [80, 80, 9]);
   ok(review.questions[0].answer);
+  // Nothing was missed, so there is nothing to work out.
+  same(review.steps, Array(80).fill(null));
   same((await call("ann", `/ranking?contest=${id(1)}`)).body.entries, [
     { name: "Leo", grade: 5, score: 60, missed: 0, you: false },
     { name: "Maya P.", grade: 5, score: 45, missed: 0, you: true },
   ]);
+});
+
+Deno.test("works out the missed questions, but only once results are out", async () => {
+  for (const stepsFail of [false, true]) {
+    const { call, entries, start, wait } = setUp({}, stepsFail);
+    const { entry } = (await start("ann")).body;
+    const { questions } = entries[0];
+    // The last answer is right, and all others are skipped.
+    const last = questions.findLastIndex(({ name }) => name.startsWith("trick_"));
+    const answers = questions.slice(0, last + 1).map(({ answer }, i) => (i === last ? answer : ""));
+    await call("ann", "/finish", { entry, answers });
+    same((await call("ann", `/review?entry=${entry}`)).body.steps, undefined);
+    wait(38 * HOUR);
+    const { steps, out } = (await call("ann", `/review?entry=${entry}`)).body;
+    same([out, steps.length], [true, 80]);
+    for (const [i, { name, question }] of questions.entries()) {
+      const isWorkedOut = !stepsFail && i < last && name.startsWith("trick_");
+      same(steps[i]?.[0].math, isWorkedOut ? [question.replace(/\$$/, ` = ${questions[i].answer.slice(1)}`)] : undefined);
+    }
+  }
 });
 
 Deno.test("gives everyone the same questions", async () => {

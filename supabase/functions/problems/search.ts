@@ -29,7 +29,7 @@ export interface FoundTrick {
   start?: string;
 }
 
-type Pattern = { kind: string; parts: Pattern[] } | { name: string } | { value: Num };
+export type Pattern = { kind: string; parts: Pattern[] } | { name: string } | { value: Num };
 type Names = Record<string, Num>;
 
 const TOKEN = /\s*(?:(\d+)|([A-Za-z_]+)|([(),]))/y;
@@ -65,7 +65,7 @@ export const compilePattern = (source: string): Pattern => {
 const ANY_ORDER = new Set(["times", "plus", "gcd", "lcm", "compare"]);
 
 /** Every way to give the names in a pattern a value. */
-function* matches(pattern: Pattern, part: Part, names: Names): IterableIterator<Names> {
+export function* matches(pattern: Pattern, part: Part, names: Names): IterableIterator<Names> {
   if ("value" in pattern) {
     if (part instanceof Num && part.cmp(pattern.value) === 0) yield names;
   } else if ("name" in pattern) {

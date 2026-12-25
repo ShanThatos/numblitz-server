@@ -23,6 +23,7 @@
 // the tokens, and `mail` sends nothing that isn't due, however often it is asked.
 
 import { secureRandomInt } from "../problems/random.ts";
+import { trySolve } from "../problems/steps.ts";
 import {
   buildTest,
   type Level,
@@ -258,6 +259,8 @@ export interface Store {
   testsOf(student: string): Promise<PastEntry[]>;
   /** The latest quizzes and practices that the account saved. */
   quizzesOf(user: string): Promise<Quiz[]>;
+  /** How to work out problems, for the tricks that have it: see steps.ts of the problems function. */
+  stepsCode(): Promise<Map<string, string>>;
   /** The names of the tricks that have a page. */
   trickNames(): Promise<string[]>;
 }
@@ -706,10 +709,16 @@ export const createHandler = (
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
     const { questions, answers } = entry;
     const { score, ...grade } = gradeTest(questions, answers);
+    const isMiss = (i: number) => ["wrong", "skipped"].includes(grade.marks[i]);
     const { id, title, results_at } = contest;
     const early = { contest: id, title, results_at, score };
     // Others may still take the same test.
     if (!isOut(contest)) return { ...early, out: false };
+    const codes = await store.stepsCode().catch((error) => {
+      // The results matter more.
+      console.error(error);
+      return new Map<string, string>();
+    });
     return {
       ...early,
       out: true,
@@ -718,6 +727,8 @@ export const createHandler = (
       tricks: questions.map(({ name }) => name),
       questions,
       answers,
+      /** For each miss, how to work it out, or null without steps. */
+      steps: questions.map((x, i) => isMiss(i) ? trySolve(codes.get(x.name), x) : null),
     };
   };
 

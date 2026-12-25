@@ -281,6 +281,12 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         "scores?select=created_at,problems:result->problems,answers:result->answers,trick:mathgen_models(name)" +
           `&user_id=eq.${user}&type=in.(practice_quiz,practice)&order=created_at.desc&limit=${MOST_SETS}`,
       )).map(({ trick, ...quiz }) => ({ ...quiz, trick: trick.name })),
+    stepsCode: async () =>
+      new Map(
+        (await read<{ code: string; trick: { name: string } }>(
+          "trick_steps?select=code,trick:mathgen_models(name)",
+        )).map(({ code, trick }) => [trick.name, code]),
+      ),
     trickNames: async () =>
       (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
   };
