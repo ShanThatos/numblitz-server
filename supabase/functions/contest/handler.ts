@@ -14,8 +14,9 @@
 //   POST /contest/start      { contest }          starts a test, or goes on with one
 //   POST /contest/practice   { subject }          for members: starts a practice test, or goes on
 //                                        with one. The subject is number_sense if it is left out
-//   POST /contest/save       { entry, answers }   keeps the answers so far
-//   POST /contest/finish     { entry, answers }   ends and grades the test
+//   POST /contest/save       { entry, changes }   keeps new and changed answers, by question
+//                                        counting from 0. An answer in number sense stays
+//   POST /contest/finish     { entry, changes }   ends and grades the test
 //   GET  /contest/review?entry=          the score, and all the rest once results are out. A
 //                                        practice test has no results to wait for
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
@@ -38,7 +39,7 @@ import {
   type TestKind,
   type Version,
 } from "./build.ts";
-import { gradeTest, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
+import { gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
 import {
   codeMail,
   confirmMail,
@@ -56,6 +57,8 @@ import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
 const GRACE_MS = 10_000;
+/** How often to try when another device saves at the same moment. */
+const MOST_SAVES = 5;
 /** How long a tournament stays listed after its results. */
 const LISTED_MS = 14 * 24 * 3_600_000;
 const DAY_MS = 24 * 3_600_000;
@@ -293,10 +296,10 @@ export interface Store {
   /** What the contests ask whose results come out after this time, hidden ones too. */
   secretQuestions(now: string): Promise<Question[]>;
   /**
-   * Changes nothing once the entry is finished, or when more answers are saved already: then these
-   * come from a second device that is behind.
+   * Changes nothing once the entry is finished, or when its answers aren't `before` any more, such
+   * as after a save from a second device. False then.
    */
-  saveAnswers(entry: string, answers: string[]): Promise<void>;
+  saveAnswers(entry: string, before: string[], answers: string[]): Promise<boolean>;
   /** Changes nothing once the entry is finished. */
   finish(entry: string, answers: string[], result: Result): Promise<void>;
   unfinished(contest: string): Promise<Entry[]>;
@@ -340,11 +343,42 @@ const readId = (value: unknown) => {
   return value;
 };
 
-const readAnswers = (value: unknown) => {
-  const isAnswer = (x: unknown): x is string => typeof x === "string" && x.length <= 80;
-  if (!Array.isArray(value) || value.length > TEST_LENGTH || !value.every(isAnswer))
-    throw new Refusal(422, "The answers can't be read");
-  return value;
+/** By question, counting from 0. An empty answer takes one back. */
+type Changes = Map<number, string>;
+
+const readChanges = ({ changes, answers }: Record<string, unknown>): Changes => {
+  // Pages opened before January 2027 send all answers in order, and "" or "$$" for a skipped one.
+  const entries: [string, unknown][] = Array.isArray(answers)
+    ? answers.map((x, i): [string, unknown] => [i.toString(), x])
+      .filter(([, x]) => typeof x !== "string" || isAnswered(x))
+    : typeof changes === "object" && changes !== null
+    ? Object.entries(changes)
+    : [["", null]];
+  return new Map(entries.map(([key, answer]) => {
+    const index = Number(key);
+    const isQuestion = /^\d+$/.test(key) && index < TEST_LENGTH;
+    if (!isQuestion || typeof answer !== "string" || answer.length > 80)
+      throw new Refusal(422, "The answers can't be read");
+    return [index, answer];
+  }));
+};
+
+/**
+ * Number sense is written with a pen, so an answer that was entered stays. In general math any
+ * answer can change. The app has the same rule (lib/tournament/paper.ts).
+ */
+const withChanges = (
+  { answers, questions, subject }: Pick<Entry, "answers" | "questions" | "subject">,
+  changes: Changes,
+) => {
+  const next = [...answers];
+  for (const [index, answer] of changes) {
+    const stays = subject === "number_sense" && isAnswered(next[index]);
+    if (stays || index >= questions.length) continue;
+    while (next.length < index) next.push("");
+    next[index] = answer;
+  }
+  return next;
 };
 
 /**
@@ -483,6 +517,7 @@ export const createHandler = (
     entry: entry.id,
     milliseconds_left: Math.max(0, deadlineOf(entry, contest) - now()),
     answers: entry.answers,
+    points: POINTS[entry.subject],
     questions: entry.questions.map(({ name: _, answer: __, written: ___, exact, ...question }) => ({
       ...question,
       estimate: exact !== undefined,
@@ -796,26 +831,26 @@ export const createHandler = (
 
   const save = async (request: Request, user: string) => {
     const body = await readBody(request);
-    const { entry, contest } = await entryFor(readId(body.entry), user);
-    const answers = readAnswers(body.answers);
-    if (isOver(entry, contest))
-      throw new Refusal(409, "This test is over");
-    await store.saveAnswers(entry.id, answers);
-    return { saved: true };
+    const changes = readChanges(body);
+    for (let tries = 0; tries < MOST_SAVES; tries++) {
+      const { entry, contest } = await entryFor(readId(body.entry), user);
+      if (isOver(entry, contest)) throw new Refusal(409, "This test is over");
+      const answers = withChanges(entry, changes);
+      if (await store.saveAnswers(entry.id, entry.answers, answers)) return { saved: true };
+      // A second device saved something in between.
+    }
+    throw new Error("the answers keep changing");
   };
 
   const end = async (request: Request, user: string) => {
     const body = await readBody(request);
     const { entry, contest } = await entryFor(readId(body.entry), user);
-    const answers = readAnswers(body.answers);
+    const changes = readChanges(body);
     if (!entry.finished_at) {
-      const deadline = deadlineOf(entry, contest);
-      // A second device that was left open ends the test too, but it has fewer answers.
-      const isBehind = answers.length < entry.answers.length;
       await finish(
         entry,
-        isOver(entry, contest) || isBehind ? entry.answers : answers,
-        Math.min(now(), deadline),
+        isOver(entry, contest) ? entry.answers : withChanges(entry, changes),
+        Math.min(now(), deadlineOf(entry, contest)),
       );
     }
     return { finished: true };
