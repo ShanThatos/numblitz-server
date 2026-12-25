@@ -394,7 +394,10 @@ const setUp = (changes: Partial<Contest> = {}) => {
     },
     secretQuestions: (now) =>
       Promise.resolve(made && now < contest.results_at ? structuredClone(made) : []),
-    saveAnswers: (id, answers) => update(id, { answers }),
+    saveAnswers: (id, answers) => {
+      const saved = entries.find((x) => x.id === id)!.answers;
+      return answers.length < saved.length ? Promise.resolve() : update(id, { answers });
+    },
     finish: (id, answers, result) => update(id, { answers, ...result }),
     unfinished: () => Promise.resolve(entries.filter((x) => !x.finished_at)),
     ranked: () =>
@@ -518,6 +521,16 @@ Deno.test("doesn't count answers sent after time is up", async () => {
   same((await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 80) })).status, 409);
   await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 80) });
   same(entries[0].score, 10);
+});
+
+Deno.test("keeps the answers of the device that is ahead", async () => {
+  const { call, entries, start } = setUp();
+  const { entry } = (await start("ann")).body;
+  await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 5) });
+  same((await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 2) })).status, 200);
+  same(entries[0].answers.length, 5);
+  await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 2) });
+  same([entries[0].answers.length, entries[0].score], [5, 25]);
 });
 
 Deno.test("keeps people out of what isn't theirs", async () => {

@@ -200,8 +200,12 @@ export interface Store {
   forgetPractices(ids: string[]): Promise<void>;
   /** What the contests ask whose results aren't out at this time, hidden ones too. */
   secretQuestions(now: string): Promise<Question[]>;
-  /** These two change nothing once the entry is finished. */
+  /**
+   * Changes nothing once the entry is finished, or when more answers are saved already: then these
+   * come from a second device that is behind.
+   */
   saveAnswers(entry: string, answers: string[]): Promise<void>;
+  /** Changes nothing once the entry is finished. */
   finish(entry: string, answers: string[], result: Result): Promise<void>;
   unfinished(contest: string): Promise<Entry[]>;
   /** Finished entries only. */
@@ -569,9 +573,11 @@ export const createHandler = (
     const answers = readAnswers(body.answers);
     if (!entry.finished_at) {
       const deadline = deadlineOf(entry, contest);
+      // A second device that was left open ends the test too, but it has fewer answers.
+      const isBehind = answers.length < entry.answers.length;
       await finish(
         entry,
-        isOver(entry, contest) ? entry.answers : answers,
+        isOver(entry, contest) || isBehind ? entry.answers : answers,
         Math.min(now(), deadline),
       );
     }

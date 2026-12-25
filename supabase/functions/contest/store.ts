@@ -233,7 +233,11 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         `contests?select=questions&questions=not.is.null&results_at=gt.${now}`,
       )).flatMap(({ questions }) => questions),
     saveAnswers: (entry, answers) =>
-      change(`tournament_entries?id=eq.${entry}&finished_at=is.null`, { answers }),
+      change(
+        // The last condition: no answer is saved beyond these.
+        `tournament_entries?id=eq.${entry}&finished_at=is.null&answers->${answers.length}=is.null`,
+        { answers },
+      ),
     finish: (entry, answers, result) =>
       change(`tournament_entries?id=eq.${entry}&finished_at=is.null`, { answers, ...result }),
     unfinished: (contest) =>
