@@ -16,7 +16,14 @@
 // The first four need no sign-in: only the parent's email has the code and the token.
 
 import { secureRandomInt } from "../problems/random.ts";
-import { buildTest, type Level, type Question, TEST_LENGTH, type Version } from "./build.ts";
+import {
+  buildTest,
+  type Level,
+  type Question,
+  RECENT_TESTS,
+  TEST_LENGTH,
+  type Version,
+} from "./build.ts";
 import { gradeTest } from "./grade.ts";
 import { codeMail, confirmMail, MINUTES_TO_ENTER, type Mailer, signInMail } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
@@ -168,6 +175,8 @@ export interface Store {
   unmade(): Promise<Pick<Contest, "id" | "level">[]>;
   versions(level: Level): Promise<Version[]>;
   /** Changes nothing if the contest has questions. */
+  /** The latest tests of a level, newest first. */
+  recentTests(level: Level, count: number): Promise<Question[][]>;
   saveQuestions(contest: string, questions: Question[]): Promise<void>;
   /** What everyone in the contest is asked. */
   questions(contest: string): Promise<Question[] | null>;
@@ -300,8 +309,10 @@ export const createHandler = (
    * must stay hidden until someone has read them.
    */
   const makeTests = async () => {
-    for (const { id, level } of await store.unmade())
-      await store.saveQuestions(id, buildTest(await store.versions(level), level));
+    for (const { id, level } of await store.unmade()) {
+      const recent = await store.recentTests(level, RECENT_TESTS);
+      await store.saveQuestions(id, buildTest(await store.versions(level), level, recent));
+    }
   };
 
   /** Works without signing in too, so that anyone can see what is coming. */

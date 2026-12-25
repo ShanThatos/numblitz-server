@@ -155,7 +155,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       return row && { ...row, used: row.students[0].count };
     },
     changeStudent: (id, values) => change(`tournament_students?id=eq.${id}`, values),
-    unmade: () => read<Pick<Contest, "id" | "level">>("contests?select=id,level&questions=is.null"),
+    unmade: () => read<Pick<Contest, "id" | "level">>("contests?select=id,level&questions=is.null&order=opens_at"),
     async versions(level) {
       const [rows, tricks] = await Promise.all([
         read<VersionRow>(
@@ -178,6 +178,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           : [{ ...find(row.trick), code: rules }],
       }));
     },
+    recentTests: async (level, count) =>
+      (await read<{ questions: Question[] }>(
+        `contests?select=questions&level=eq.${level}&questions=not.is.null&order=opens_at.desc&limit=${count}`,
+      )).map(({ questions }) => questions),
     saveQuestions: (contest, questions) =>
       change(`contests?id=eq.${contest}&questions=is.null`, { questions }),
     questions: async (contest) =>
