@@ -20,14 +20,13 @@
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
 //   GET  /contest/prints                 the tests that the account made to print
-//   GET  /contest/prints?id=             one of them, with its questions and answers
+//   GET  /contest/prints?id=             one of them, with its questions, answers and steps
 //   POST /contest/prints     { level }   makes another
 //
 // The first four and those with `mail` need no sign-in: only the parent's emails have the code and
 // the tokens, and `mail` sends nothing that isn't due, however often it is asked.
 
 import { secureRandomInt } from "../problems/random.ts";
-import { trySolve } from "../problems/steps.ts";
 import {
   buildTest,
   type Level,
@@ -49,6 +48,7 @@ import {
   signInMail,
 } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
+import { stepsFor } from "./plain.ts";
 import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
@@ -806,11 +806,7 @@ export const createHandler = (
     const early = { contest: id, title, results_at, score };
     // Others may still take the same test.
     if (!isOut(contest)) return { ...early, out: false };
-    const codes = await store.stepsCode().catch((error) => {
-      // The results matter more.
-      console.error(error);
-      return new Map<string, string>();
-    });
+    const codes = await stepsCode();
     return {
       ...early,
       out: true,
@@ -820,7 +816,7 @@ export const createHandler = (
       questions,
       answers,
       /** For each miss, how to work it out, or null without steps. */
-      steps: questions.map((x, i) => isMiss(i) ? trySolve(codes.get(x.name), x) : null),
+      steps: questions.map((x, i) => isMiss(i) ? stepsFor(codes, x) : null),
     };
   };
 
@@ -935,6 +931,13 @@ export const createHandler = (
     return Math.max(0, MOST_PRINTS_A_MONTH - made);
   };
 
+  const stepsCode = () =>
+    store.stepsCode().catch((error) => {
+      // Everything else matters more than the steps.
+      console.error(error);
+      return new Map<string, string>();
+    });
+
   const showPrint = ({ id, level, created_at, questions }: Print) =>
     ({ id, level, created_at, questions });
 
@@ -946,7 +949,12 @@ export const createHandler = (
     }
     const print = await store.print(readId(id));
     if (print?.account_id !== user) throw new Refusal(404, "Test not found");
-    return showPrint(print);
+    const codes = await stepsCode();
+    return {
+      ...showPrint(print),
+      /** For each question, how to work it out, or null without steps. */
+      steps: print.questions.map((question) => stepsFor(codes, question)),
+    };
   };
 
   const makePrint = async (request: Request, user: string) => {
