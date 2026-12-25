@@ -3,17 +3,21 @@
 //   GET /problems                                      is it up?
 //   GET /problems/generate/model/<trick>?amount=20     a quiz
 //   GET /problems/search?text=32x25                    the tricks that work on a problem
+//   POST /problems/steps { trick, problems }           how to work out problems, step by step. Only
+//                                                      for someone who has their answers already
 
 import { generateQuiz, groupOf, type Trick } from "./generator.ts";
 import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
+import { type Solved, trySolve } from "./steps.ts";
 
 const MAX_AMOUNT = 50;
+const MAX_TEXT = 1000;
 const CACHE_MS = 60_000;
 
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Cache-Control": "no-store",
 };
@@ -57,6 +61,34 @@ const loadSearchRules = cachedRows(
     rows.map(({ rules, trick }) => ({ name: trick.name, rules })),
 );
 
+const loadSteps = cachedRows(
+  "trick_steps?select=code,trick:mathgen_models!inner(name)&trick.hidden=is.false",
+  (rows: { code: string; trick: { name: string } }[]) =>
+    new Map(rows.map(({ code, trick }) => [trick.name, code])),
+);
+
+const isSolved = (x: unknown): x is Solved => {
+  if (typeof x !== "object" || x === null) return false;
+  const { question, units, answer } = x as Record<string, unknown>;
+  return [question, units, answer].every((text) => typeof text === "string" && text.length <= MAX_TEXT);
+};
+
+/** `null` for each problem that has no steps. */
+const steps = async (request: Request) => {
+  const body = await request.json().catch(() => null) as { trick?: unknown; problems?: unknown } | null;
+  const { trick, problems } = body ?? {};
+  const isFine = typeof trick === "string" && Array.isArray(problems) &&
+    problems.length <= MAX_AMOUNT && problems.every(isSolved);
+  if (!isFine) return reply({ detail: "The problems can't be read" }, 422);
+  try {
+    const code = (await loadSteps()).get(trick);
+    return reply({ steps: problems.map((problem) => trySolve(code, problem)) });
+  } catch (error) {
+    console.error("steps", error);
+    return reply({ detail: "Internal Server Error" }, 500);
+  }
+};
+
 /** A group is a trick made of other tricks, which may themselves be groups. */
 const expand = (tricks: Tricks, name: string, seen = new Set<string>()): Trick[] => {
   const trick = tricks.get(name);
@@ -68,10 +100,11 @@ const expand = (tricks: Tricks, name: string, seen = new Set<string>()): Trick[]
 
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response(null, { headers: HEADERS });
-  if (request.method !== "GET") return reply({ detail: "Method Not Allowed" }, 405);
-
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/(functions\/v1\/)?problems/, "").replace(/\/$/, "");
+  if (request.method === "POST" && path === "/steps") return steps(request);
+  if (request.method !== "GET") return reply({ detail: "Method Not Allowed" }, 405);
+
   if (!path) return reply({ status: "ok" });
 
   if (path === "/search") {
