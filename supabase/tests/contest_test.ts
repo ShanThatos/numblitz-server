@@ -95,12 +95,11 @@ Deno.test("never asks the same question twice, however it is written", () => {
 });
 
 Deno.test("makes each test different from the latest ones", () => {
-  const versions = VERSIONS.map((x) => ({ ...x, from: 1, to: 80 }));
   const tests: Question[][] = [];
   let shared = 0;
   for (let run = 0; run < 30; run++) {
     const recent = tests.slice(0, RECENT_TESTS);
-    const test = buildTest(versions, "middle", recent);
+    const test = buildTest(VERSIONS, "middle", recent);
     const asked = new Set(recent.flat().map(({ question }) => question));
     test.forEach(({ name, question }, i) => {
       ok(!asked.has(question), `${question} came back`);
