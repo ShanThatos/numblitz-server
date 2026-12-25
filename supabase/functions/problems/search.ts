@@ -96,15 +96,21 @@ const asNum = (v: Value) => {
   return v;
 };
 
+const draw = (x: Num) => {
+  const size = x.abs();
+  const front = size.floor();
+  if (x.isInteger) return x.format().replace("-", "−");
+  return `${x.num < 0n ? "−" : ""}${front || ""}{${size.num - front * size.den}/${size.den}}`;
+};
+
 /** Only for the texts of search rules, which are written the way the app draws them. */
 const HELPERS: Record<string, Value> = {
   /** `4{2/5}` */
-  math: ([v]: Value[]) => {
+  math: ([v]: Value[]) => draw(asNum(v)),
+  /** `(−4)`, for a number after a sign. */
+  signed: ([v]: Value[]) => {
     const x = asNum(v);
-    const size = x.abs();
-    const front = size.floor();
-    if (x.isInteger) return x.format().replace("-", "−");
-    return `${x.num < 0n ? "−" : ""}${front || ""}{${size.num - front * size.den}/${size.den}}`;
+    return x.num < 0n ? `(${draw(x)})` : draw(x);
   },
   /** `18R1`, or `18` when nothing is left over. */
   divide: ([a, b]: Value[]) => {
@@ -163,7 +169,8 @@ export const search = (
   for (const { name, rules } of tricks)
     for (const rule of rules) {
       try {
-        const result = applyRule(rule, reading.question);
+        const result =
+          applyRule(rule, reading.question) ?? (reading.also && applyRule(rule, reading.also));
         if (!result) continue;
         found.push({ name, ...result });
         break;
