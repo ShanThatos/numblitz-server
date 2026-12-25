@@ -13,7 +13,6 @@
 //   GET  /contest/review?entry=          the score, and all the rest once results are out
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
-//   POST /contest/practice   { started_at, marks }   keeps a practice, and gives the progress after it
 //
 // The first four need no sign-in: only the parent's email has the code and the token.
 
@@ -29,14 +28,7 @@ import {
 import { gradeTest } from "./grade.ts";
 import { codeMail, confirmMail, MINUTES_TO_ENTER, type Mailer, signInMail } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
-import {
-  type Answered,
-  answeredInQuiz,
-  answeredInTest,
-  findMistakes,
-  type Practice,
-  type Quiz,
-} from "./progress.ts";
+import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
 const GRACE_MS = 10_000;
@@ -49,7 +41,6 @@ const SEND_AGAIN_MS = 60_000;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
 const MOST_ACCESS_TRIES_A_DAY = 10;
-const MOST_PRACTICE_PROBLEMS = 50;
 /** The grades that can take each level. */
 const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6, 8] };
 
@@ -204,12 +195,10 @@ export interface Store {
   ranked(contest: string): Promise<RankedEntry[]>;
   /** All tests of a student, oldest first. */
   testsOf(student: string): Promise<PastEntry[]>;
-  /** The latest quizzes that the account saved. */
+  /** The latest quizzes and practices that the account saved. */
   quizzesOf(user: string): Promise<Quiz[]>;
-  /** The latest ones. */
-  practicesOf(student: string): Promise<Practice[]>;
-  /** Changes nothing if the student has a practice that started then. */
-  addPractice(student: string, started_at: string, marks: Answered): Promise<void>;
+  /** The names of the tricks that have a page. */
+  trickNames(): Promise<string[]>;
 }
 
 class Refusal extends Error {
@@ -236,17 +225,6 @@ const readAnswers = (value: unknown) => {
   const isAnswer = (x: unknown): x is string => typeof x === "string" && x.length <= 80;
   if (!Array.isArray(value) || value.length > TEST_LENGTH || !value.every(isAnswer))
     throw new Refusal(422, "The answers can't be read");
-  return value;
-};
-
-const readMarks = (value: unknown) => {
-  const isMark = (x: unknown): x is Answered[number] =>
-    Array.isArray(x) && x.length === 2 && typeof x[0] === "string" && /^\w{1,80}$/.test(x[0]) &&
-    typeof x[1] === "boolean";
-  if (
-    !Array.isArray(value) || !value.length || value.length > MOST_PRACTICE_PROBLEMS ||
-    !value.every(isMark)
-  ) throw new Refusal(422, "The practice can't be read");
   return value;
 };
 
@@ -610,24 +588,26 @@ export const createHandler = (
   };
 
   const progressOf = async (student: Student) => {
-    const [tests, quizzes, practices] = await Promise.all([
+    const [tests, quizzes, names] = await Promise.all([
       store.testsOf(student.id),
       store.quizzesOf(student.account_id),
-      store.practicesOf(student.id),
+      store.trickNames(),
     ]);
     // Until the results are out, a list of mistakes would tell others the questions.
     const past = tests.filter(({ contest }) => now() >= Date.parse(contest.results_at));
     return {
       member: true,
       name: student.name,
-      ...findMistakes([
-        ...past.map((test) => ({
-          at: test.finished_at ?? test.started_at,
-          answered: answeredInTest(test.questions, test.answers),
-        })),
-        ...quizzes.map((quiz) => ({ at: quiz.created_at, answered: answeredInQuiz(quiz) })),
-        ...practices.map(({ saved_at, marks }) => ({ at: saved_at, answered: marks })),
-      ]),
+      to_fix: tricksToFix(
+        [
+          ...past.map((test) =>
+            readContest(test.finished_at ?? test.started_at, test.questions, test.answers)
+          ),
+          ...quizzes.map(readQuiz),
+        ],
+        (name) => names.includes(name),
+        now(),
+      ).map((trick) => ({ trick })),
       tests: past.map(({ id, contest, questions, answers }) => ({
         entry: id,
         opens_at: contest.opens_at,
@@ -644,18 +624,6 @@ export const createHandler = (
   const progress = async (user: string) => {
     const student = await memberOf(user);
     return student ? await progressOf(student) : { member: false };
-  };
-
-  /** Can be sent twice, when the first answer got lost. */
-  const keepPractice = async (request: Request, user: string) => {
-    const body = await readBody(request);
-    const marks = readMarks(body.marks);
-    const started = typeof body.started_at === "string" ? Date.parse(body.started_at) : NaN;
-    if (Number.isNaN(started)) throw new Refusal(422, "The practice can't be read");
-    const student = await memberOf(user);
-    if (!student) throw new Refusal(402, "This practice is for members");
-    await store.addPractice(student.id, new Date(started).toISOString(), marks);
-    return await progressOf(student);
   };
 
   return async (request: Request): Promise<Response> => {
@@ -678,7 +646,6 @@ export const createHandler = (
       if (route === "GET /review") return reply(await review(url, user));
       if (route === "GET /ranking") return reply(await ranking(url, user));
       if (route === "GET /progress") return reply(await progress(user));
-      if (route === "POST /practice") return reply(await keepPractice(request, user));
       throw new Refusal(404, "Not Found");
     } catch (error) {
       if (error instanceof Refusal) return reply({ detail: error.message }, error.status);
