@@ -73,8 +73,10 @@ export const codeMail = ({ name, grade, email }: SignUp, code: string): Mail =>
       `It signs up ${name}, grade ${grade}, for NumBlitz virtual number sense competitions. ` +
       `Entering it on our website says that you are the parent or guardian and that ${name} may compete.`,
       `${kept(name)} You can take this back and delete it at any time.`,
-      `The code works for ${MINUTES_TO_ENTER} minutes. Not you? Do nothing. Nobody is signed up ` +
-      "without the code, and we delete the name and your email within 2 days.",
+      `We need your permission for this. The code works for ${MINUTES_TO_ENTER} minutes. Not you, or ` +
+      "don't agree? Do nothing. Without the code nobody is signed up, we collect nothing more, and " +
+      "we delete the name and your email within 2 days. Our email service deletes its copy of this " +
+      "email after 30 days.",
     ],
     links: [["Privacy policy", PRIVACY]],
   });
@@ -101,7 +103,8 @@ export const confirmMail = (
       `You gave permission for ${name} to take part in NumBlitz virtual number sense ` +
       "competitions. You don't need to do anything.",
       kept(name),
-      "Wasn't you, or changed your mind? You can take it back and delete everything at any time.",
+      "Wasn't you, or changed your mind? You can take it back at any time. That deletes the " +
+      "account and everything in it, quiz scores too.",
     ],
     links: [
       ["Take back and delete", `${SITE}/tournament/permission?token=${token}`],

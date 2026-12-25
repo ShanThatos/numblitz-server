@@ -64,9 +64,9 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
 
   const remove = (path: string) =>
     retry(async () => void (await send(path, { method: "DELETE" })));
-  const auth = (path: string, body?: unknown) =>
+  const auth = (path: string, body?: unknown, method = body ? "POST" : "GET") =>
     fetch(`${supabaseUrl}/auth/v1/${path}`, {
-      method: body ? "POST" : "GET",
+      method,
       headers: {
         apikey: serviceKey,
         Authorization: `Bearer ${serviceKey}`,
@@ -104,9 +104,17 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       });
       return ((await response.json()) as Student[]).at(0) ?? null;
     },
-    async forget({ id, parent_email }) {
+    async forget({ account_id, parent_email }) {
       await remove(`tournament_codes?email=eq.${encodeURIComponent(parent_email)}`);
-      await remove(`tournament_students?id=eq.${id}`);
+      // The database deletes all that belongs to the account with it: the profile, the scores,
+      // the student and the tests.
+      await retry(async () => {
+        const answer = await auth(`admin/users/${account_id}`, undefined, "DELETE");
+        await answer.body?.cancel();
+        // 404: an earlier try deleted it, but its answer got lost.
+        if (!answer.ok && answer.status !== 404)
+          throw new Error(`deleting an account: ${answer.status}`);
+      });
     },
     async accountWith(email) {
       // The filter also finds longer addresses that contain this one.

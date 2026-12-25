@@ -301,8 +301,11 @@ const setUp = (changes: Partial<Contest> = {}) => {
       students.push(added);
       return Promise.resolve(added);
     },
-    forget: ({ id }) =>
-      Promise.resolve(void students.splice(students.findIndex((x) => x.id === id), 1)),
+    forget: ({ id, account_id, parent_email }) => {
+      students.splice(students.findIndex((x) => x.id === id), 1);
+      if (accounts.get(parent_email) === account_id) accounts.delete(parent_email);
+      return Promise.resolve();
+    },
     accountWith: (email) => Promise.resolve(accounts.get(email) ?? null),
     signIn: (email) => {
       const account = accounts.get(email) ?? email.split("@")[0];
@@ -544,7 +547,7 @@ Deno.test("signs a student up with a code from the parent's email", async () => 
   const token = /token=([\w-]+)/.exec(mails[1].text)![1];
   same((await call(null, `/permission?token=${token}`)).body, { name: "Mary Ann Smith", grade: 4 });
   same((await call(null, "/forget", { token })).status, 200);
-  same([cancelled, students.length], [["mail 2"], 2]);
+  same([cancelled, students.length, accounts.has("dana@example.com")], [["mail 2"], 2, false]);
   same((await call(null, `/permission?token=${token}`)).status, 404);
 });
 

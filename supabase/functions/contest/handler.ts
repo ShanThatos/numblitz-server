@@ -6,7 +6,7 @@
 //   POST /contest/enter  { id, code }             takes the code: the parent's yes, or a sign-in
 //   GET  /contest/permission?token=      whom the parent's email is about
 //   POST /contest/access { code }        gives the student the membership for free, until a date
-//   POST /contest/forget     { token }   the parent deletes the student
+//   POST /contest/forget     { token }   the parent deletes the student and the account
 //   POST /contest/start      { contest }          starts a test, or goes on with one
 //   POST /contest/save       { entry, answers }   keeps the answers so far
 //   POST /contest/finish     { entry, answers }   ends and grades the test
@@ -67,7 +67,7 @@ export interface Student {
   name: string;
   grade: number;
   parent_email: string;
-  /** Sent to the parent only: whoever has it may delete the student. */
+  /** Sent to the parent only: whoever has it may delete the student and the account. */
   token: string;
   /** When the parent said yes. */
   agreed_at: string;
@@ -151,7 +151,7 @@ export interface Store {
   studentWith(token: string): Promise<Student | null>;
   /** Null if the account has a student already. */
   addStudent(student: NewStudent): Promise<Student | null>;
-  /** Deletes the student, and the codes sent to the parent. */
+  /** Deletes the student's whole account with all its scores, and the codes sent to the parent. */
   forget(student: Student): Promise<void>;
   /** The account that signs in with this email address. */
   accountWith(email: string): Promise<string | null>;
@@ -466,7 +466,8 @@ export const createHandler = (
   const forget = async (request: Request) => {
     const student = await studentWith((await readBody(request)).token);
     await store.forget(student);
-    await mailer?.cancel(student.confirm_mail);
+    // Everything is deleted by now, so this must not look like a failure.
+    await mailer?.cancel(student.confirm_mail).catch(console.error);
     return { forgotten: true };
   };
 
