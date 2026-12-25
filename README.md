@@ -1,6 +1,6 @@
 # NumBlitz server
 
-The problem engines behind [NumBlitz](https://numblitz.shanthatos.dev), a mental math practice app. They run a small language, designed for this project, which describes a math trick in a few lines and produces endless problems that fit it.
+The problem engines behind [NumBlitz](https://numblitz.app), a mental math practice app. They run a small language, designed for this project, which describes a math trick in a few lines and produces endless problems that fit it.
 
 ![Trick editor with a six-line trick, a live preview of generated problems and an explanation editor](docs/trick-editor.png)
 
