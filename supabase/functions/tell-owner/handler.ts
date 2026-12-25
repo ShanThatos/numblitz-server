@@ -55,7 +55,7 @@ export const createHandler = ({ supabaseUrl, serviceKey, mailKey }: Keys, send =
           "Idempotency-Key": `owner-mail-${id}`,
         },
         body: JSON.stringify({
-          from: "NumBlitz <updates@numblitz.shanthatos.dev>",
+          from: "NumBlitz <updates@numblitz.app>",
           to: mail.address,
           subject: mail.subject,
           text: `${mail.body}\n\n${FOOTER}`,

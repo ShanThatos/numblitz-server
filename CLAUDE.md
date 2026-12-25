@@ -70,7 +70,7 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 - Members get their access from the function `membership`, below. `contest` only asks the database function `membership_of`.
 - To families these are virtual number sense competitions. Students compete or take a test; they don't "play".
 - Others see only "Maya P.", the grade and the score. Showing a full name would need a stronger proof that the parent agreed.
-- `RESEND_API_KEY` is a key of Resend, which sends the emails from `numblitz.shanthatos.dev`.
+- `RESEND_API_KEY` is a key of Resend, which sends the emails from `numblitz.app`.
 
 ## The membership
 
