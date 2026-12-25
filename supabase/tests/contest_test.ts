@@ -23,7 +23,7 @@ import {
   type Store,
   type Student,
 } from "../functions/contest/handler.ts";
-import type { Mail } from "../functions/contest/mail.ts";
+import { createMailer, type Mail, OutOfMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
 import {
   MOST_TRICKS,
@@ -292,7 +292,8 @@ const setUp = (changes: Partial<Contest> = {}) => {
   const codes: Code[] = [];
   const accessCodes: AccessCode[] = [];
   const mails: Mail[] = [];
-  const cancelled: string[] = [];
+  /** How many emails went out today. */
+  const mailbox = { today: 0, isFull: false };
   const entries: Entry[] = [];
   const quizzes: Quiz[] = [];
   let made: Question[] | null = null;
@@ -314,7 +315,7 @@ const setUp = (changes: Partial<Contest> = {}) => {
       Promise.resolve(structuredClone(students.find((x) => x.token === token) ?? null)),
     addStudent: (values) => {
       if (students.some((x) => x.account_id === values.account_id)) return Promise.resolve(null);
-      const added = { ...values, ...NO_ACCESS, id: id(20 + students.length) };
+      const added = { ...values, ...NO_ACCESS, confirm_mail: null, id: id(20 + students.length) };
       students.push(added);
       return Promise.resolve(added);
     },
@@ -336,6 +337,11 @@ const setUp = (changes: Partial<Contest> = {}) => {
       codes.find((x) => x.id === id)!.tries++;
       return Promise.resolve(true);
     },
+    forgetCode: (id) => Promise.resolve(void codes.splice(codes.findIndex((x) => x.id === id), 1)),
+    unconfirmed: (before, count) =>
+      Promise.resolve(
+        structuredClone(students.filter((x) => !x.confirm_mail && x.agreed_at < before).slice(0, count)),
+      ),
     forgetCodes: (before) => {
       const kept = codes.filter((x) => x.sent_at >= before);
       return Promise.resolve(void codes.splice(0, codes.length, ...kept));
@@ -420,8 +426,10 @@ const setUp = (changes: Partial<Contest> = {}) => {
   const handle = createHandler(
     store,
     {
-      send: (mail) => Promise.resolve(`mail ${mails.push(mail)}`),
-      cancel: (id) => Promise.resolve(void cancelled.push(id)),
+      send: (mail) =>
+        mailbox.isFull
+          ? Promise.reject(new OutOfMail("daily_quota_exceeded"))
+          : Promise.resolve({ id: `mail ${mails.push(mail)}`, today: ++mailbox.today }),
     },
     () => time,
   );
@@ -443,7 +451,7 @@ const setUp = (changes: Partial<Contest> = {}) => {
     entries,
     students,
     mails,
-    cancelled,
+    mailbox,
     quizzes,
     wait: (milliseconds: number) => time += milliseconds,
     join: () => member = true,
@@ -582,7 +590,7 @@ Deno.test("keeps older students out of an easier test", async () => {
 const codeIn = (mail: Mail) => /code is (\d{6})/.exec(mail.text)![1];
 
 Deno.test("signs a student up with a code from the parent's email", async () => {
-  const { accounts, call, cancelled, codes, mails, start, students } = setUp();
+  const { accounts, call, codes, mails, start, students, wait } = setUp();
   const signUp = { name: " Mary Ann  Smith ", grade: 4, email: "Dana@Example.com" };
   const { status, body: { id } } = await call(null, "/code", signUp);
   same([status, mails[0].to], [200, "dana@example.com"]);
@@ -598,16 +606,19 @@ Deno.test("signs a student up with a code from the parent's email", async () => 
       (await call(null, "/enter", { id, code: codeIn(mails[0]) })).body,
       { token: "sign in dana", student: "Mary Ann Smith" },
     );
-  same(mails.length, 2);
-  ok(mails[1].at);
   same((await call("dana", "")).body.student, { name: "Mary Ann Smith", grade: 4 });
   same((await start("dana")).status, 200);
   same((await call("dana", "/code", signUp)).status, 409);
 
+  // The second email goes out a day later, once.
+  same(mails.length, 1);
+  wait(24 * HOUR + 1);
+  for (let i = 0; i < 2; i++) await call(null, "");
+  same([mails.length, mails[1].to], [2, "dana@example.com"]);
   const token = /token=([\w-]+)/.exec(mails[1].text)![1];
   same((await call(null, `/permission?token=${token}`)).body, { name: "Mary Ann Smith", grade: 4 });
   same((await call(null, "/forget", { token })).status, 200);
-  same([cancelled, students.length, accounts.has("dana@example.com")], [["mail 2"], 2, false]);
+  same([students.length, accounts.has("dana@example.com")], [2, false]);
   same((await call(null, `/permission?token=${token}`)).status, 404);
 });
 
@@ -636,6 +647,67 @@ Deno.test("signs in with a code, but makes no account that way", async () => {
   const again = (await other.call(null, "/code", { name: "Zoe", grade: 2, email: "ann@example.com" })).body;
   const entered = await other.call(null, "/enter", { id: again.id, code: codeIn(other.mails[0]) });
   same([entered.body.student, other.students.length, other.mails.length], ["Maya Patel", 2, 1]);
+});
+
+Deno.test("says when no more emails can go out today, and doesn't count that code", async () => {
+  const { call, codes, mailbox, mails } = setUp();
+  const send = () => call(null, "/code", { name: "Zoe", grade: 4, email: "a@b.co" });
+  mailbox.isFull = true;
+  for (let i = 0; i < 2; i++) {
+    const { status, body } = await send();
+    same([status, body.detail.replace(/\d+/, "N")], [
+      429,
+      "We can't send more emails today. Try again after N PM Texas time",
+    ]);
+  }
+  same(codes, []);
+  mailbox.isFull = false;
+  same([(await send()).status, mails.length], [200, 1]);
+});
+
+Deno.test("sends the second emails a few at a time, and leaves emails for codes", async () => {
+  const { call, mailbox, mails, students, wait } = setUp();
+  for (let i = 0; i < 25; i++) {
+    students.push({ ...students[0], id: id(200 + i), account_id: `x${i}`, confirm_mail: null });
+  }
+  await call(null, "");
+  same(mails.length, 0);
+  wait(24 * HOUR + 1);
+  await call(null, "");
+  same(mails.length, 10);
+  mailbox.today = 57;
+  await call(null, "");
+  same(mails.length, 13);
+  mailbox.isFull = true;
+  await call(null, "");
+  mailbox.isFull = false;
+  mailbox.today = 0;
+  for (let i = 0; i < 3; i++) await call(null, "");
+  same([mails.length, students.filter((x) => !x.confirm_mail).length], [25, 0]);
+});
+
+Deno.test("sends an email again when too many go out at once, but not when it is refused", async () => {
+  const mail = { key: "code-1", to: "a@b.co", subject: "Hi", text: "Hi", html: "Hi" };
+  const run = async (...answers: [number, unknown][]) => {
+    const sent: RequestInit[] = [];
+    const mailer = createMailer("key", (_, request) => {
+      const [status, body] = answers[sent.push(request!) - 1];
+      return Promise.resolve(Response.json(body, { status, headers: { "x-resend-daily-quota": "7" } }));
+    }, [0, 0]);
+    const result = await mailer.send(mail).catch((error: Error) => error);
+    return { result, sent };
+  };
+  const busy: [number, unknown] = [429, { name: "rate_limit_exceeded" }];
+  const { result, sent } = await run(busy, busy, [200, { id: "m1" }]);
+  same([result, sent.length], [{ id: "m1", today: 7 }, 3]);
+  // The key keeps the mail service from sending it twice.
+  ok(sent.every(({ headers }) => (headers as Record<string, string>)["Idempotency-Key"] === "code-1"));
+  ok(!(sent[0].body as string).includes("code-1"));
+
+  const full = await run([429, { name: "daily_quota_exceeded" }]);
+  same([full.result instanceof OutOfMail, full.sent.length], [true, 1]);
+  const refused = await run([422, { name: "validation_error", message: "a@b.co" }]);
+  same([(refused.result as Error).message, refused.sent.length], ["the mail service answered 422 validation_error", 1]);
 });
 
 Deno.test("limits codes and guesses, and forgets them", async () => {
