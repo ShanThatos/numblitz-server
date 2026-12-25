@@ -2,7 +2,7 @@
 // the first email, typed on the website, and a second email later that says how to take it back.
 
 import { retry } from "../problems/retry.ts";
-import type { Student } from "./handler.ts";
+import type { News, Student } from "./handler.ts";
 import { publicName } from "./names.ts";
 
 export interface Mail {
@@ -12,6 +12,7 @@ export interface Mail {
   html: string;
   /** Two emails with the same key on the same day are sent once. */
   key: string;
+  headers?: Record<string, string>;
 }
 
 export interface Mailer {
@@ -21,9 +22,12 @@ export interface Mailer {
 
 /** The mail service takes no more emails from us today, or this month. */
 export class OutOfMail extends Error {}
+/** The mail service will never take this email, such as when the address can't be right. */
+export class RefusedMail extends Error {}
 
 const SITE = "https://numblitz.shanthatos.dev";
 const PRIVACY = "https://numblitz.shanthatos.dev/privacy";
+const API = "https://uhfwvrttwkpkezltxzpv.supabase.co/functions/v1/contest";
 /** How long a code works. */
 export const MINUTES_TO_ENTER = 15;
 
@@ -32,18 +36,13 @@ const escape = (text: string) =>
 
 /** Plain on purpose: Gmail filed an email with a button under Promotions. */
 const write = (
-  { key, to, subject, code, paragraphs, links }: {
-    key: string;
-    to: string;
-    subject: string;
+  { code, paragraphs, links, ...mail }: Pick<Mail, "key" | "to" | "subject" | "headers"> & {
     code?: string;
     paragraphs: string[];
     links: [name: string, url: string][];
   },
 ): Mail => ({
-  key,
-  to,
-  subject,
+  ...mail,
   text: [
     ...(code ? [`Your code is ${code}`] : []),
     ...paragraphs,
@@ -60,6 +59,9 @@ const write = (
 const kept = (name: string) =>
   "We save this name, the grade, your email, the sign-in email and the test and practice results, " +
   `only to run the competitions and practice. Others see "${publicName(name)}", the grade and the score.`;
+
+const NEWS = "We may email you before a competition and when its results are out. Those emails have a " +
+  "link that stops them.";
 
 interface SentCode {
   /** Of the row in the database. */
@@ -84,6 +86,7 @@ export const codeMail = ({ name, grade, email }: SignUp, { id, code }: SentCode)
       `It signs up ${name}, grade ${grade}, for NumBlitz virtual number sense competitions. ` +
       `Entering it on our website says that you are the parent or guardian and that ${name} may compete.`,
       `${kept(name)} You can take this back and delete it at any time.`,
+      NEWS,
       `We need your permission for this. The code works for ${MINUTES_TO_ENTER} minutes. Not you, or ` +
       "don't agree? Do nothing. Without the code nobody is signed up, we collect nothing more, and " +
       "we delete the name and your email within 2 days. Our email service deletes its copy of this " +
@@ -124,6 +127,49 @@ export const confirmMail = (
     ],
   });
 
+const inTexas = (iso: string, options: Intl.DateTimeFormatOptions) =>
+  new Date(iso).toLocaleString("en-US", { timeZone: "America/Chicago", ...options });
+/** "9 AM" or "4:50 PM" */
+const hourOf = (iso: string) =>
+  inTexas(iso, { hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(/\s/g, " ");
+
+/** The two emails that a parent can stop. No score, place or full name: those stay on the website. */
+export const newsMail = (
+  { kind, student_id, contest_id, name, parent_email, mail_token, opens_at, closes_at, minutes }: News,
+): Mail => {
+  const [firstName] = name.split(" ");
+  const day = inTexas(opens_at, { weekday: "long", month: "long", day: "numeric" });
+  const stop = `mail-stop?token=${mail_token}`;
+  return write({
+    key: `${kind}-${contest_id}-${student_id}`,
+    to: parent_email,
+    // Mail apps show their own unsubscribe button for these, which sends a POST to this address.
+    headers: {
+      "List-Unsubscribe": `<${API}/${stop}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    },
+    ...(kind === "reminder"
+      ? {
+        subject: `Number sense competition on ${day}`,
+        paragraphs: [
+          `${firstName} can compete on ${day}. Start any time from ${hourOf(opens_at)} to ` +
+          `${hourOf(closes_at)} Texas time. The test takes ${minutes} minutes.`,
+        ],
+      }
+      : {
+        subject: "The competition results are out",
+        paragraphs: [
+          `Sign in to see how ${firstName} did on ${day}, with the solutions.`,
+        ],
+      }),
+    links: [
+      [kind === "reminder" ? "Go to the competition" : "See the results", `${SITE}/tournament`],
+      ["Stop these emails", `${SITE}/tournament/${stop}`],
+      ["Privacy policy", PRIVACY],
+    ],
+  });
+};
+
 /** The mail service takes 10 a second, and a whole class can ask for codes at once. */
 const WAITS = [1000, 2000, 3000, 4000];
 
@@ -148,10 +194,10 @@ export const createMailer = (apiKey: string, send = fetch, waits = WAITS): Maile
       }
       if (answer.name?.endsWith("quota_exceeded")) return new OutOfMail(answer.name);
       // Without the message: it could repeat the address.
-      const error = new Error(`the mail service answered ${response.status} ${answer.name}`);
-      if (response.status === 429 || response.status >= 500) throw error;
+      const problem = `the mail service answered ${response.status} ${answer.name}`;
+      if (response.status === 429 || response.status >= 500) throw new Error(problem);
       // The same email would be refused again.
-      return error;
+      return response.status === 422 ? new RefusedMail(problem) : new Error(problem);
     };
     // Up to half as long again, so that a class doesn't ask again all at once.
     const sent = await retry(attempt, waits.map((wait) => wait * (1 + Math.random() / 2)));

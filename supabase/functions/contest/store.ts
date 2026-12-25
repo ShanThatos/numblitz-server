@@ -9,6 +9,7 @@ import type {
   Contest,
   Entry,
   EntrySummary,
+  News,
   PastEntry,
   RankedEntry,
   Store,
@@ -164,6 +165,25 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       read<Student>(
         `${STUDENTS}&confirm_mail=is.null&agreed_at=lt.${before}&order=agreed_at&limit=${count}`,
       ),
+    // Not tried again when the answer gets lost: an email that never goes out is better than two.
+    claimNews: async () => {
+      const response = await send("rpc/claim_competition_mail", { method: "POST", body: {} });
+      return ((await response.json()) as News[]).at(0) ?? null;
+    },
+    unclaimNews: ({ student_id, contest_id, kind }) =>
+      remove(
+        `competition_mail?student_id=eq.${student_id}&contest_id=eq.${contest_id}&kind=eq.${kind}`,
+      ),
+    async setNews(token, stopped_at) {
+      const response = await retry(() =>
+        send(`tournament_students?mail_token=eq.${token}`, {
+          method: "PATCH",
+          body: { mail_stopped_at: stopped_at },
+          prefer: "return=representation",
+        })
+      );
+      return ((await response.json()) as Student[]).length > 0;
+    },
     entriesOf: (student) =>
       read<EntrySummary>(
         `tournament_entries?select=id,contest_id,student_id,finished_at,score&student_id=eq.${student}`,

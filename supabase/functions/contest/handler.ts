@@ -7,6 +7,9 @@
 //   GET  /contest/permission?token=      whom the parent's email is about
 //   POST /contest/access { code }        gives the student the membership for free, until a date
 //   POST /contest/forget     { token }   the parent deletes the student and the account
+//   POST /contest/mail                   sends the reminders and results emails that are due
+//   POST /contest/mail-stop?token=       the parent stops those two emails, and nothing else
+//   POST /contest/mail-allow?token=      the parent wants them again
 //   POST /contest/start      { contest }          starts a test, or goes on with one
 //   POST /contest/practice               for members: starts a practice test, or goes on with one
 //   POST /contest/save       { entry, answers }   keeps the answers so far
@@ -16,7 +19,8 @@
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
 //
-// The first four need no sign-in: only the parent's email has the code and the token.
+// The first four and those with `mail` need no sign-in: only the parent's emails have the code and
+// the tokens, and `mail` sends nothing that isn't due, however often it is asked.
 
 import { secureRandomInt } from "../problems/random.ts";
 import {
@@ -34,7 +38,9 @@ import {
   type Mail,
   type Mailer,
   MINUTES_TO_ENTER,
+  newsMail,
   OutOfMail,
+  RefusedMail,
   signInMail,
 } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
@@ -52,10 +58,12 @@ const SEND_AGAIN_MS = 60_000;
 const BUSY_MAIL_DAY = 60;
 /** So that whoever opens the page doesn't wait long. */
 const CONFIRMS_AT_ONCE = 10;
+/** More than a day's worth on the free plan. The job that asks for them waits a minute at most. */
+const NEWS_AT_ONCE = 50;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
 const MOST_ACCESS_TRIES_A_DAY = 10;
-/** The grades that can take each level. */
+/** The grades that can take each level. The database function `claim_competition_mail` has the same. */
 const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6, 8] };
 /**
  * How many practice tests we keep of each student. A new one replaces the oldest, unless that one
@@ -106,6 +114,17 @@ export type NewStudent = Pick<
   Student,
   "account_id" | "name" | "grade" | "parent_email" | "token" | "agreed_at"
 >;
+
+/** An email about a competition that is due: a reminder before it, or a note once results are out. */
+export interface News extends Pick<Contest, "opens_at" | "closes_at" | "minutes"> {
+  student_id: string;
+  contest_id: string;
+  kind: "reminder" | "results";
+  name: string;
+  parent_email: string;
+  /** Can only stop or allow these emails. */
+  mail_token: string;
+}
 
 /** Gives the membership to a number of students, until a date. */
 export interface AccessCode {
@@ -189,6 +208,15 @@ export interface Store {
   forgetCodes(before: string): Promise<void>;
   /** Students whose parent agreed before this time and has no second email yet, oldest first. */
   unconfirmed(before: string, count: number): Promise<Student[]>;
+  /**
+   * The next email that is due, marked as sent. The database decides, and has the switch that keeps
+   * these emails off: see the migration `add_competition_mail` in numblitz-app.
+   */
+  claimNews(): Promise<News | null>;
+  /** For an email that couldn't be sent, so that it goes out later. */
+  unclaimNews(news: News): Promise<void>;
+  /** Stops these emails to a parent, or allows them again with null. False if nobody has the token. */
+  setNews(token: string, stopped_at: string | null): Promise<boolean>;
   entriesOf(student: string): Promise<EntrySummary[]>;
   student(id: string): Promise<Student | null>;
   entry(id: string): Promise<Entry | null>;
@@ -383,6 +411,31 @@ export const createHandler = (
         if (error instanceof OutOfMail) return;
       }
     }
+  };
+
+  /** Few enough that codes can still go out: the database counts them, and `BUSY_MAIL_DAY` helps. */
+  const sendNews = async () => {
+    if (!mailer) return;
+    for (let sent = 0; sent < NEWS_AT_ONCE; sent++) {
+      const news = await store.claimNews();
+      if (!news) return;
+      try {
+        const { today } = await mailer.send(newsMail(news));
+        if (today >= BUSY_MAIL_DAY) return;
+      } catch (error) {
+        console.error(error);
+        // One address that doesn't work must not hold up the others, now or in an hour.
+        if (error instanceof RefusedMail) continue;
+        await store.unclaimNews(news);
+        return;
+      }
+    }
+  };
+
+  const setNews = async (url: URL, stopped_at: string | null) => {
+    if (!(await store.setNews(readId(url.searchParams.get("token")), stopped_at)))
+      throw new Refusal(404, "This link no longer works");
+    return { stopped: stopped_at !== null };
   };
 
   /**
@@ -784,6 +837,13 @@ export const createHandler = (
     try {
       if (route === "GET /permission") return reply(await permission(url));
       if (route === "POST /forget") return reply(await forget(request));
+      if (route === "POST /mail") {
+        await sendNews();
+        return reply({ done: true });
+      }
+      if (route === "POST /mail-stop")
+        return reply(await setNews(url, new Date(now()).toISOString()));
+      if (route === "POST /mail-allow") return reply(await setNews(url, null));
       const user = await store.userId(request);
       if (route === "GET ") return reply(await list(user));
       if (route === "POST /code") return reply(await sendCode(request, user));
