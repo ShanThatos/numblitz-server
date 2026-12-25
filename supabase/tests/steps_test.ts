@@ -50,6 +50,28 @@ Deno.test("reads a base that stands in the units", () => {
   same(words("$1011_{2}$", "$11$", "(base 10)"), "From 2 to 10.");
 });
 
+Deno.test("a form that is asked for doesn't change the question", () => {
+  const steps = solve(TIMES_12, problem("$7 \\times 12$", "$84$", "(fraction)"));
+  same(steps?.[0].do, "Know it by heart.");
+});
+
+Deno.test("a way can use the problem's own text", () => {
+  const code = String.raw`
+    @match equation(A, B, C, D)
+    @condition "(" in question
+    @answer {D / A - B / A}
+    @step Divide by {numbers[0]}, outside the brackets{" of " + units if units else ""}.
+
+    @match equation(A, B, C, D)
+    @answer {(D - B) / A}
+    @step Take away {B}.
+  `;
+  const words = (...x: Parameters<typeof problem>) => solve(code, problem(...x))?.[0].do;
+  same(words("If $4(x + 3) = 32$, what is $x$?", "$5$"), "Divide by 4, outside the brackets.");
+  same(words("If $4(x + 3) = 32$, what is $x$?", "$5$", "cm"), "Divide by 4, outside the brackets of cm.");
+  same(words("If $4x + 12 = 32$, what is $x$?", "$5$"), "Take away 12.");
+});
+
 Deno.test("shows no steps without the right answer, or when no way fits", () => {
   same(solve(TIMES_12, problem("$7 \\times 12$", "$85$")), null);
   same(solve(TIMES_12, problem("$7 \\times 13$", "$91$")), null);
