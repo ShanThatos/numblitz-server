@@ -210,6 +210,8 @@ export const createStripe = (key: string, send: typeof fetch = fetch): Stripe =>
         line_items: [{ price, quantity: 1 }],
         // Banks that take days to pay would leave families waiting. Apple Pay and Google Pay are cards.
         allowed_payment_method_types: ["card"],
+        // Stripe's own wallet would ask for a phone number and offer to pay by bank.
+        wallet_options: { link: { display: "never" } },
         subscription_data: { metadata: { account, terms } },
         custom_text: {
           submit: {
