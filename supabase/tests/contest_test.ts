@@ -205,6 +205,10 @@ const setUp = (changes: Partial<Contest> = {}) => {
       ),
     forget: (id) =>
       Promise.resolve(void students.splice(students.findIndex((x) => x.id === id), 1)),
+    forgetUnanswered: (before) => {
+      const kept = students.filter((x) => x.agreed_at || !x.asked_at || x.asked_at >= before);
+      return Promise.resolve(void students.splice(0, students.length, ...kept));
+    },
     entriesOf: (id) => Promise.resolve(entries.filter((x) => x.student_id === id)),
     student: (id) => find(students, id),
     entry: (id) => find(entries, id),
@@ -396,6 +400,20 @@ Deno.test("asks a parent before a student can play", async () => {
   same(cancelled, ["mail 1"]);
   same(students.length, 2);
   same((await call("cat", "")).body.student, null);
+});
+
+Deno.test("forgets sign-ups that no parent answers", async () => {
+  const { call, mails, students, wait } = setUp({
+    closes_at: new Date(OPENS + 400 * HOUR).toISOString(),
+    results_at: new Date(OPENS + 401 * HOUR).toISOString(),
+  });
+  await call("cat", "/student", { name: "Zoe", grade: 4, email: "a@b.co" });
+  const token = /token=([\w-]+)/.exec(mails[0].text)![1];
+  wait(7 * 24 * HOUR);
+  same((await call(null, `/permission?token=${token}`)).status, 200);
+  wait(1);
+  same((await call(null, "/permission", { token })).status, 404);
+  same(students.length, 2);
 });
 
 Deno.test("takes sign-ups only with a name, a grade and an email, for a tournament", async () => {

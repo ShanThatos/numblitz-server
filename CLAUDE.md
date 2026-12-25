@@ -19,11 +19,11 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 
 `supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are still hidden. Sign-ups open only while a contest is shown to the account, and only with the function secret `RESEND_API_KEY`.
 
-- Its tables are `contests`, `students` and `contest_entries`, from the migrations in `numblitz-app`. Only this function can read `contest_entries`, because it holds the answers.
+- Its tables are `contests`, `tournament_students` and `tournament_entries`, from the migrations in `numblitz-app`. Only this function can read the last two, because they hold children's names and the answers. `students` and `contest_entries` are older, empty and unused.
 - A contest's `plan` lists the trick for each of the 80 questions. `deno run supabase/plan_contest.ts middle` (or `elementary`) prints a new one. The places of the tricks are in `sections.ts`: add new tricks there.
 - Every student gets the same plan with different numbers.
 - `grade.ts` must accept the same answers as `lib/answers.ts` in `numblitz-app`.
-- An account has one student. Students can be under 13, so US law (COPPA) decides much of this: a parent must say yes by email (`mail.ts`) before the first test, and can delete everything with the same link. Unanswered sign-ups are deleted after 7 days by a `pg_cron` job.
+- An account has one student. Students can be under 13, so US law (COPPA) decides much of this: a parent must say yes by email (`mail.ts`) before the first test, and can delete everything with the same link. Unanswered sign-ups are deleted after 7 days, whenever the function is asked for the list or an email's link. The daily healthcheck asks for the list, so keep it running.
 - Others see only "Maya P.", the grade and the score. Showing a full name would need a stronger proof that the parent agreed.
 - `RESEND_API_KEY` is a key of Resend, which sends the emails from `numblitz.shanthatos.dev`.
 

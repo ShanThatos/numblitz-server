@@ -22,7 +22,7 @@ export interface Mailer {
 
 const SITE = "https://numblitz.shanthatos.dev";
 const PRIVACY = "https://shanthatos.dev/numblitz-privacy-policy";
-/** Children whose parent never answers are forgotten. The database does it, every hour. */
+/** Children whose parent never answers are forgotten. */
 export const DAYS_TO_ANSWER = 7;
 
 const escape = (text: string) =>

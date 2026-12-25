@@ -17,7 +17,7 @@
 import type { Trick } from "../problems/generator.ts";
 import { buildTest, type Question, TEST_LENGTH } from "./build.ts";
 import { gradeTest } from "./grade.ts";
-import { askMail, confirmMail, type Mailer } from "./mail.ts";
+import { askMail, confirmMail, DAYS_TO_ANSWER, type Mailer } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
@@ -104,6 +104,8 @@ export interface Store {
   asked(student: string, asks: number, at: string): Promise<void>;
   agree(student: string, at: string, confirmMail: string): Promise<void>;
   forget(student: string): Promise<void>;
+  /** Deletes the students whose parent was last asked before this time, and never answered. */
+  forgetUnanswered(before: string): Promise<void>;
   entriesOf(student: string): Promise<EntrySummary[]>;
   student(id: string): Promise<Student | null>;
   entry(id: string): Promise<Entry | null>;
@@ -212,8 +214,16 @@ export const createHandler = (
         isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
     );
 
+  /**
+   * The law wants an unanswered sign-up deleted. This runs whenever someone opens the tournament
+   * page or an email's link, and the daily check of the website opens that page.
+   */
+  const forgetUnanswered = () =>
+    store.forgetUnanswered(new Date(now() - DAYS_TO_ANSWER * DAY_MS).toISOString());
+
   /** Works without signing in too, so that anyone can see what is coming. */
   const list = async (user: string | null) => {
+    await forgetUnanswered().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
     const entries = student ? await store.entriesOf(student.id) : [];
@@ -283,7 +293,9 @@ export const createHandler = (
   };
 
   const studentWith = async (token: unknown) => {
-    const student = await store.studentWith(readId(token));
+    const id = readId(token);
+    await forgetUnanswered();
+    const student = await store.studentWith(id);
     if (!student) throw new Refusal(404, "This link no longer works");
     return student;
   };
