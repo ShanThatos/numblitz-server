@@ -1,9 +1,9 @@
 // The plain arithmetic that contests begin with. It needs no trick, so it has no page.
 
 import type { RandomInt } from "../problems/random.ts";
-import type { Level, Question } from "./build.ts";
+import type { Question, TestKind } from "./build.ts";
 
-type Kind = (between: (low: number, high: number) => number) => [string, number];
+type Kind = (between: (low: number, high: number) => number) => [string, number | string];
 
 const sum = (low: number, high: number): Kind => (between) => {
   const [a, b] = [between(low, high), between(low, high)];
@@ -31,8 +31,34 @@ const divided = (low: number, high: number): Kind => (between) => {
   return [`${a * b} \\div ${b}`, a];
 };
 
+const longProduct: Kind = (between) => {
+  const [a, b] = [between(102, 489), between(12, 39)];
+  return [`${a} \\times ${b}`, a * b];
+};
+const longQuotient: Kind = (between) => {
+  const [a, b] = [between(102, 409), between(12, 25)];
+  return [`${a * b} \\div ${b}`, a];
+};
+/** 1250 with 3 places is 1.25. */
+const decimal = (n: number, places: number) =>
+  (n / 10 ** places).toFixed(places).replace(/^0/, "").replace(/\.?0+$/, "");
+/** A number that doesn't end in 0, so that it keeps all its places. */
+const uneven = (n: number) => n % 10 ? n : n + 3;
+const decimalSum: Kind = (between) => {
+  const [a, b] = [uneven(between(1201, 4999)), uneven(between(21, 99))];
+  const isSum = between(0, 1) === 1;
+  return [
+    `${decimal(a, 2)} ${isSum ? "+" : "-"} ${decimal(b, 1)}`,
+    decimal(isSum ? a + b * 10 : a - b * 10, 2),
+  ];
+};
+const decimalProduct: Kind = (between) => {
+  const [a, b] = [uneven(between(12, 89)), uneven(between(3, 24))];
+  return [`${decimal(a, 1)} \\times ${decimal(b, 1)}`, decimal(a * b, 2)];
+};
+
 /** Each group of places gets its kinds in a new order every time. */
-const PLACES: Record<Level, [number[], Kind[]][]> = {
+const PLACES: Record<TestKind, [number[], Kind[]][]> = {
   elementary: [
     [[1, 2, 3], [sum(21, 89), difference(17, 48), threeNumbers]],
     [[4, 5, 6], [byOneDigit(12, 39), divided(21, 89), byTens]],
@@ -40,6 +66,10 @@ const PLACES: Record<Level, [number[], Kind[]][]> = {
   ],
   middle: [
     [[1, 2], [sum(385, 2987), difference(187, 989)]],
+  ],
+  math: [
+    [[1, 2, 3, 4], [sum(1385, 8987), difference(1187, 4989), longProduct, longQuotient]],
+    [[6, 9], [decimalSum, decimalProduct]],
   ],
 };
 
@@ -49,8 +79,8 @@ const shuffled = <T>(items: T[], random: RandomInt) => {
 };
 
 /** The questions, by their places in the test. */
-export const makeWarmups = (level: Level, random: RandomInt): [number, Question][] =>
-  PLACES[level].flatMap(([places, kinds]) => {
+export const makeWarmups = (test: TestKind, random: RandomInt): [number, Question][] =>
+  PLACES[test].flatMap(([places, kinds]) => {
     const order = shuffled(kinds, random);
     return places.map((place, i): [number, Kind] => [place, order[i]]);
   }).map(([place, kind]) => {
@@ -60,7 +90,7 @@ export const makeWarmups = (level: Level, random: RandomInt): [number, Question]
       question: `$${question}$`,
       choices: null,
       answer: `$${answer}$`,
-      format: "number",
+      format: question.includes(".") ? "decimal" : "number",
       units: "",
       // Sums are easier from the right.
       rtl: /[+-]|times/.test(question),

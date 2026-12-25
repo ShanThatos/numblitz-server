@@ -4,6 +4,8 @@ import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
   KIND_GAP,
+  MATH_LENGTH,
+  MATH_TRICK_GAP,
   planTest,
   type Question,
   RECENT_TESTS,
@@ -12,8 +14,9 @@ import {
   type Version,
   withoutChoices,
 } from "../functions/contest/build.ts";
+import { withChoices } from "../functions/contest/choices.ts";
 import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
-import { gradeTest, isCorrectAnswer } from "../functions/contest/grade.ts";
+import { gradeTest, isCorrectAnswer, MATH_POINTS } from "../functions/contest/grade.ts";
 import {
   buildClear,
   type Code,
@@ -30,7 +33,7 @@ import {
 } from "../functions/contest/handler.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
-import { solvePlain } from "../functions/contest/plain.ts";
+import { solvePlain, stepsFor } from "../functions/contest/plain.ts";
 import {
   MOST_TRICKS,
   type Quiz,
@@ -60,6 +63,11 @@ const VERSIONS: Version[] = Array.from({ length: 45 }, (_, i) =>
     ],
   }))
 ).flat();
+
+/** The same for general math, whose tests are shorter. */
+const MATH_VERSIONS = VERSIONS.map((x) =>
+  x.version === "easy" ? { ...x, to: 28 } : { ...x, from: 22, to: MATH_LENGTH }
+);
 
 Deno.test("puts each question where it belongs, away from others like it", () => {
   const taken = new Set([1, 2, 10, 20, 30, 40, 50, 60, 70, 80]);
@@ -114,7 +122,7 @@ Deno.test("works out warm-ups and estimates", () => {
   const value = (tex: string) =>
     Number(
       tex.replaceAll("\\times", "*").replaceAll("\\div", "/").replaceAll("^2", "**2").replace(
-        /^[\d+\-*/ ]+$/,
+        /^[\d.+\-*/ ]+$/,
         (sum) => Function(`return ${sum}`)(),
       ),
     );
@@ -122,6 +130,7 @@ Deno.test("works out warm-ups and estimates", () => {
     const all = [
       ...makeWarmups("elementary", secureRandomInt),
       ...makeWarmups("middle", secureRandomInt),
+      ...makeWarmups("math", secureRandomInt),
       ...makeEstimates(secureRandomInt),
     ];
     for (const [, asked] of all) {
@@ -130,7 +139,8 @@ Deno.test("works out warm-ups and estimates", () => {
       const lines = steps.flatMap(({ math }) => math).map((line) => line.slice(1, -1));
       for (const line of lines) {
         const [left, right] = line.split("≈")[0].split(" = ");
-        if (right) same(value(left), value(right), line);
+        // Decimals such as .1 + .2 are a little off here.
+        if (right) ok(Math.abs(value(left) - value(right)) < 1e-9, line);
       }
       const last = lines.at(-1)!;
       if (asked.exact !== undefined) {
@@ -155,6 +165,82 @@ Deno.test("never makes a question multiple choice", () => {
   // The question alone doesn't say what to choose from.
   same(withoutChoices({ ...made, question: "Which is prime?", choices: ["$9$", "$7$"], answer: "B" }), null);
   same(withoutChoices(question("$4$")), question("$4$"));
+});
+
+Deno.test("gives every general math question five choices", () => {
+  const steps = new Map(VERSIONS.map(({ trick }) => [trick, STEPS]));
+  const recent: Question[][] = [];
+  for (let run = 0; run < 20; run++) {
+    const questions = buildTest(MATH_VERSIONS, "math", recent, [], secureRandomInt, steps);
+    recent.unshift(questions);
+    recent.splice(RECENT_TESTS);
+    same(questions.length, MATH_LENGTH);
+    questions.forEach((question, i) => {
+      const { choices, answer, written, name, format } = question;
+      same([choices!.length, new Set(choices).size, format], [5, 5, "multiplechoice"]);
+      same(choices!["ABCDE".indexOf(answer)], written);
+      ok(stepsFor(steps, question), "a made choice hides the steps");
+      const near = questions.slice(Math.max(0, i - MATH_TRICK_GAP), i);
+      ok(name === "warmup" || near.every((x) => x.name !== name), "the trick came back too soon");
+      ok(i === 0 || written !== questions[i - 1].written, "two answers in a row are the same");
+    });
+  }
+  // What was asked lately doesn't come back with other choices.
+  const asked = recent.flat().map(({ question }) => question);
+  same(new Set(asked).size, asked.length);
+});
+
+Deno.test("makes wrong choices that look like the answer", () => {
+  const ask = (question: string, answer: string, more: Partial<Question> = {}) =>
+    Array.from({ length: 50 }, () => {
+      const problem = {
+        name: "x",
+        question,
+        choices: null,
+        answer,
+        format: "number",
+        units: "",
+        rtl: false,
+        any_form: true,
+        ...more,
+      };
+      const made = withChoices(problem, null, secureRandomInt)!;
+      same(new Set(made.choices).size, 5);
+      same([made.format, made.any_form], ["multiplechoice", false]);
+      return { ...made, right: made.choices!["ABCDE".indexOf(made.answer)] };
+    });
+  const every = (made: ReturnType<typeof ask>, pattern: RegExp) =>
+    made.forEach(({ choices }) => choices!.forEach((x) => ok(pattern.test(x), x)));
+
+  const hours = ask("How many hours is that?", "$3$", { units: "hours" });
+  every(hours, /^\$([2-9]|[1-3]\d)\$ hours$/);
+  same(hours[0].right, "$3$ hours");
+  every(ask("$\\frac{1}{2} + \\frac{1}{3}$", "$\\frac{5}{6}$"), /^\$\\frac\{\d+\}\{\d+\}\$$/);
+  every(ask("How much?", "$2\\frac{1}{3}$"), /^\$\d+\\frac\{\d+\}\{\d+\}\$$/);
+  every(ask("How much is it?", "$12.50$", { format: "money" }), /^\\\$\$\d*\.\d\d\$$/);
+  every(ask("$1.2 + 3.4$", "$4.6$"), /^\$(\d+|\d*\.\d+)\$$/);
+  every(ask("$20$", "$24$", { units: "(base 8)" }), /^\$[0-7]+\$ \(base 8\)$/);
+  every(ask("What is the remainder of $75 \\div 9$?", "$3$"), /^\$[0-8]\$$/);
+  every(ask("What is the probability of heads?", "$\\frac{1}{4}$"), /frac/);
+  // Where the answer can be below zero, its opposite is always there.
+  const signed = ask("If $3x - 4 = -19$, what is $x$?", "$-5$");
+  ok(signed.every(({ choices }) => choices!.includes("$5$")));
+  every(ask("How many are left?", "$5$"), /^\$\d+\$$/);
+  // A number of any place can be right, not mostly the one in the middle.
+  const places = new Set(ask("How many are there?", "$52$").map(({ choices }) =>
+    choices!.map((x) => Number(x.slice(1, -1))).filter((x) => x < 52).length
+  ));
+  ok(places.size >= 4);
+  // Numbers from halfway through the work are among them.
+  const work = [{ do: "Add.", math: ["$20 + 17 = 37$"] }, { do: "Double it.", math: ["$37 \\times 2 = 74$"] }];
+  const problem = { name: "x", question: "$(20 + 17) \\times 2$", choices: null, answer: "$74$", format: "number", units: "", rtl: false, any_form: false };
+  const made = Array.from({ length: 50 }, () => withChoices(problem, work, secureRandomInt)!.choices!);
+  ok(made.filter((choices) => choices.includes("$37$")).length > 25);
+  // It keeps a problem's own choices, but only if there are five.
+  const own = { ...problem, answer: "B", choices: ["a", "b", "c", "d", "e"], format: "multiplechoice" };
+  same(withChoices(own, null, secureRandomInt), own);
+  same(withChoices({ ...own, choices: ["a", "b"] }, null, secureRandomInt), null);
+  same(withChoices({ ...problem, answer: "$x + 1$" }, null, secureRandomInt), null);
 });
 
 Deno.test("makes each test different from the latest ones", () => {
@@ -441,13 +527,13 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       Promise.resolve(void Object.assign(students.find((x) => x.id === id)!, values)),
     recentTests: () => Promise.resolve([]),
     unmade: () => Promise.resolve(made ? [] : [contest]),
-    versions: () => Promise.resolve(VERSIONS),
+    versions: (kind) => Promise.resolve(kind === "math" ? MATH_VERSIONS : VERSIONS),
     saveQuestions: (_, questions) => Promise.resolve(void (made ??= questions)),
     questions: () => Promise.resolve(structuredClone(made)),
     addEntry: (entry) => {
       const clashes = (x: Entry) =>
         x.student_id === entry.student_id && x.contest_id === entry.contest_id &&
-        (x.contest_id !== null || !x.finished_at);
+        (x.contest_id !== null || !x.finished_at && x.subject === entry.subject);
       if (entries.some(clashes)) return Promise.resolve(null);
       const row: Entry = {
         ...entry,
@@ -462,9 +548,12 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       entries.push(row);
       return Promise.resolve(structuredClone(row));
     },
-    practicesOf: (student) =>
+    practicesOf: (student, subject) =>
       Promise.resolve(
-        structuredClone(entries.filter((x) => x.student_id === student && !x.contest_id).reverse()),
+        structuredClone(
+          entries.filter((x) => x.student_id === student && !x.contest_id && x.subject === subject)
+            .reverse(),
+        ),
       ),
     forgetPractices: (ids) => {
       const kept = entries.filter((x) => !ids.includes(x.id));
@@ -597,6 +686,7 @@ Deno.test("runs a contest from start to ranking", async () => {
     title: "Practice contest",
     results_at: new Date(OPENS + 38 * HOUR).toISOString(),
     score: 45,
+    points: { right: 5, wrong: -4, skipped: -4 },
     out: false,
   });
   same((await start("ann")).status, 409);
@@ -1122,6 +1212,7 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
     to_fix: [{ trick: "times_5" }],
     tests: [],
     practice: { questions: 80, minutes: 10, running: false, tests: [] },
+    math_practice: null,
   });
 
   wait(38 * HOUR);
@@ -1172,6 +1263,43 @@ Deno.test("gives members practice tests, with the solutions right after", async 
   same(to_fix, [{ trick: questions[0].name }]);
   // It takes no part in the contest.
   same((await call("ann", "")).body.contests[0].entry, null);
+});
+
+Deno.test("gives members in grade 6 and up general math tests", async () => {
+  const { call, entries, join, students, wait } = setUp();
+  join();
+  const practice = (body: object = { subject: "math" }) => call("ann", "/practice", body);
+  const ann = students.find((x) => x.account_id === "ann")!;
+  ann.grade = 5;
+  same((await practice()).status, 403);
+  same((await call("ann", "/progress")).body.math_practice, null);
+  ann.grade = 7;
+  same((await practice({ subject: "science" })).status, 422);
+
+  const { status, body } = await practice();
+  same([status, body.milliseconds_left, body.questions.length], [200, 2_400_000, 50]);
+  for (const hidden of ["name", "answer", "written"]) ok(!(hidden in body.questions[0]));
+  // Another subject can run beside it, and each goes on by itself.
+  const other = (await practice({})).body;
+  same(other.questions.length, 80);
+  same((await practice()).body.entry, body.entry);
+  const running = (await call("ann", "/progress")).body;
+  same([running.math_practice.running, running.practice.running], [true, true]);
+
+  // Two right, one wrong and one skipped.
+  const { questions } = entries.find(({ id }) => id === body.entry)!;
+  const wrong = questions[2].answer === "A" ? "B" : "A";
+  const answers = [questions[0].answer, "", wrong, questions[3].answer];
+  wait(60_000);
+  await call("ann", "/finish", { entry: body.entry, answers });
+  const review = (await call("ann", `/review?entry=${body.entry}`)).body;
+  same([review.title, review.score, review.right, review.missed], ["General math practice", 8, 2, 2]);
+  same(review.points, MATH_POINTS);
+  same(review.marks.slice(0, 5), ["right", "skipped", "wrong", "right", "not reached"]);
+  ok(review.steps[1] && review.steps[2]);
+  const after = (await call("ann", "/progress")).body;
+  same(after.math_practice.tests.map(({ score }: Entry) => score), [8]);
+  same([after.math_practice.running, after.practice.running, after.practice.tests], [false, true, []]);
 });
 
 Deno.test("grades a practice test that was left open, and starts another", async () => {

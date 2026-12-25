@@ -12,7 +12,8 @@
 //   POST /contest/mail-stop?token=       the parent stops those two emails, and nothing else
 //   POST /contest/mail-allow?token=      the parent wants them again
 //   POST /contest/start      { contest }          starts a test, or goes on with one
-//   POST /contest/practice               for members: starts a practice test, or goes on with one
+//   POST /contest/practice   { subject }          for members: starts a practice test, or goes on
+//                                        with one. The subject is number_sense if it is left out
 //   POST /contest/save       { entry, answers }   keeps the answers so far
 //   POST /contest/finish     { entry, answers }   ends and grades the test
 //   GET  /contest/review?entry=          the score, and all the rest once results are out. A
@@ -30,12 +31,14 @@ import { secureRandomInt } from "../problems/random.ts";
 import {
   buildTest,
   type Level,
+  MATH_LENGTH,
   type Question,
   RECENT_TESTS,
   TEST_LENGTH,
+  type TestKind,
   type Version,
 } from "./build.ts";
-import { gradeTest } from "./grade.ts";
+import { gradeTest, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
 import {
   codeMail,
   confirmMail,
@@ -79,8 +82,8 @@ const HIGHEST_TESTED = 8;
 /** Older students can have an account, but there is no test for them. */
 const HIGHEST_GRADE = 12;
 /**
- * How many practice tests we keep of each student. A new one replaces the oldest, unless that one
- * is less than a day old. So this is also the most that a student can take in a day.
+ * How many practice tests of each subject we keep of each student. A new one replaces the oldest,
+ * unless that one is less than a day old. So this is also the most that a student can take in a day.
  */
 export const KEPT_PRACTICES = 10;
 /** Of each account. If this changes, change the page `/teachers` of numblitz-app too. */
@@ -171,10 +174,14 @@ export interface Code {
   grade: number | null;
 }
 
+/** What a test is about. Contests are number sense so far. */
+export type Subject = "number_sense" | "math";
+
 export interface Entry {
   id: string;
   /** Null for a practice test. */
   contest_id: string | null;
+  subject: Subject;
   student_id: string;
   questions: Question[];
   answers: string[];
@@ -269,17 +276,19 @@ export interface Store {
   ): Promise<void>;
   /** The contests that still need their questions. */
   unmade(): Promise<Pick<Contest, "id" | "level">[]>;
-  versions(level: Level): Promise<Version[]>;
+  versions(kind: TestKind): Promise<Version[]>;
   /** Changes nothing if the contest has questions. */
   /** The latest tests of a level, newest first. */
   recentTests(level: Level, count: number): Promise<Question[][]>;
   saveQuestions(contest: string, questions: Question[]): Promise<void>;
   /** What everyone in the contest is asked. */
   questions(contest: string): Promise<Question[] | null>;
-  /** Null if the student already has an entry, or has a practice test that isn't finished. */
-  addEntry(entry: Pick<Entry, "contest_id" | "student_id" | "questions" | "grade">): Promise<Entry | null>;
-  /** The practice tests of a student, newest first. */
-  practicesOf(student: string): Promise<Entry[]>;
+  /** Null if the student already has an entry, or a practice test of the subject that isn't finished. */
+  addEntry(
+    entry: Pick<Entry, "contest_id" | "subject" | "student_id" | "questions" | "grade">,
+  ): Promise<Entry | null>;
+  /** The practice tests of a student in a subject, newest first. */
+  practicesOf(student: string, subject: Subject): Promise<Entry[]>;
   forgetPractices(ids: string[]): Promise<void>;
   /** What the contests ask whose results come out after this time, hidden ones too. */
   secretQuestions(now: string): Promise<Question[]>;
@@ -358,7 +367,27 @@ type Rules = Pick<Contest, "title" | "minutes"> & {
 };
 
 /** Nobody else takes the same practice test, so its results are out at once. */
-const PRACTICE: Rules = { id: null, title: "Practice test", minutes: 10, results_at: null };
+const PRACTICE: Record<Subject, Rules & { questions: number }> = {
+  number_sense: {
+    id: null,
+    title: "Practice test",
+    questions: TEST_LENGTH,
+    minutes: 10,
+    results_at: null,
+  },
+  math: {
+    id: null,
+    title: "General math practice",
+    questions: MATH_LENGTH,
+    minutes: 40,
+    results_at: null,
+  },
+};
+
+const POINTS: Record<Subject, Points> = { number_sense: NUMBER_SENSE_POINTS, math: MATH_POINTS };
+
+const gradeEntry = ({ questions, subject }: Pick<Entry, "questions" | "subject">, answers: string[]) =>
+  gradeTest(questions, answers, POINTS[subject]);
 
 const deadlineOf = (entry: Entry, { minutes }: Rules) =>
   Date.parse(entry.started_at) + minutes * 60_000;
@@ -367,6 +396,9 @@ const canTake = ({ grade }: Student, { level }: Pick<Contest, "level">) => {
   const [lowest, highest] = GRADES[level];
   return grade >= lowest && grade <= highest;
 };
+
+/** General math tests are made like those of middle school. Older students can practice with them too. */
+const canTakeMath = ({ grade }: Pick<Student, "grade">) => grade >= GRADES.middle[0];
 
 const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
   !hidden || (user !== null && testers.includes(user));
@@ -427,7 +459,9 @@ export const createHandler = (
     const entry = await store.entry(id);
     const student = entry && (await store.student(entry.student_id));
     if (!entry || student?.account_id !== user) throw new Refusal(404, "Test not found");
-    const contest: Rules = entry.contest_id ? await contestFor(entry.contest_id, user) : PRACTICE;
+    const contest: Rules = entry.contest_id
+      ? await contestFor(entry.contest_id, user)
+      : PRACTICE[entry.subject];
     return { entry, contest };
   };
 
@@ -439,7 +473,7 @@ export const createHandler = (
     !results_at || now() >= Date.parse(results_at);
 
   const finish = async (entry: Entry, answers: string[], at: number) => {
-    const { score, right, missed } = gradeTest(entry.questions, answers);
+    const { score, right, missed } = gradeEntry(entry, answers);
     const finished_at = new Date(at).toISOString();
     await store.finish(entry.id, answers, { score, correct: right, missed, finished_at });
   };
@@ -449,7 +483,7 @@ export const createHandler = (
     entry: entry.id,
     milliseconds_left: Math.max(0, deadlineOf(entry, contest) - now()),
     answers: entry.answers,
-    questions: entry.questions.map(({ name: _, answer: __, exact, ...question }) => ({
+    questions: entry.questions.map(({ name: _, answer: __, written: ___, exact, ...question }) => ({
       ...question,
       estimate: exact !== undefined,
     })),
@@ -747,6 +781,7 @@ export const createHandler = (
       entry =
         (await store.addEntry({
           contest_id: contest.id,
+          subject: "number_sense",
           student_id: student.id,
           questions,
           grade: student.grade,
@@ -790,10 +825,10 @@ export const createHandler = (
     const { entry, contest } = await entryFor(readId(url.searchParams.get("entry")), user);
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
     const { questions, answers } = entry;
-    const { score, ...grade } = gradeTest(questions, answers);
+    const { score, ...grade } = gradeEntry(entry, answers);
     const isMiss = (i: number) => ["wrong", "skipped"].includes(grade.marks[i]);
     const { id, title, results_at } = contest;
-    const early = { contest: id, title, results_at, score };
+    const early = { contest: id, title, results_at, score, points: POINTS[entry.subject] };
     // Others may still take the same test.
     if (!isOut(contest)) return { ...early, out: false };
     const codes = await stepsCode();
@@ -843,7 +878,21 @@ export const createHandler = (
       contest && isOut(contest) ? [{ ...test, contest }] : []
     );
     const practices = tests.filter(({ contest }) => !contest);
-    const practiced = practices.filter((test) => isOver(test, PRACTICE));
+    const practiced = practices.filter((test) => isOver(test, PRACTICE[test.subject]));
+    const practiceOf = (subject: Subject) => {
+      const isSubject = (test: Entry) => test.subject === subject;
+      const { questions, minutes } = PRACTICE[subject];
+      return {
+        questions,
+        minutes,
+        running: practiced.filter(isSubject).length < practices.filter(isSubject).length,
+        tests: practiced.filter(isSubject).flatMap((test) => {
+          const { reached, score } = gradeEntry(test, test.answers);
+          // One that was only opened says nothing.
+          return reached ? [{ entry: test.id, started_at: test.started_at, score }] : [];
+        }),
+      };
+    };
     return {
       member: true,
       name: student.name,
@@ -857,21 +906,14 @@ export const createHandler = (
         (name) => names.includes(name),
         now(),
       ).map((trick) => ({ trick })),
-      tests: past.map(({ id, contest, questions, answers }) => ({
-        entry: id,
-        opens_at: contest.opens_at,
-        score: gradeTest(questions, answers).score,
+      tests: past.map((test) => ({
+        entry: test.id,
+        opens_at: test.contest.opens_at,
+        score: gradeEntry(test, test.answers).score,
       })),
-      practice: {
-        questions: TEST_LENGTH,
-        minutes: PRACTICE.minutes,
-        running: practiced.length < practices.length,
-        tests: practiced.flatMap(({ id, started_at, questions, answers }) => {
-          const { reached, score } = gradeTest(questions, answers);
-          // One that was only opened says nothing.
-          return reached ? [{ entry: id, started_at, score }] : [];
-        }),
-      },
+      practice: practiceOf("number_sense"),
+      /** Null for students who are too young for it. */
+      math_practice: canTakeMath(student) ? practiceOf("math") : null,
     };
   };
 
@@ -880,14 +922,21 @@ export const createHandler = (
     return student && isMember(await store.membership(user), app) ? student : null;
   };
 
-  const practice = async (user: string, app: string | null) => {
+  const practice = async (request: Request, user: string, app: string | null) => {
+    const { subject = "number_sense" } = await readBody(request);
+    if (subject !== "number_sense" && subject !== "math")
+      throw new Refusal(422, "There is no practice test for this");
     const student = await memberOf(user, app);
     if (!student) throw new Refusal(402, "Practice tests are for members");
-    const tests = await store.practicesOf(student.id);
+    const isMath = subject === "math";
+    if (isMath && !canTakeMath(student))
+      throw new Refusal(403, "General math tests are for grade 6 and up");
+    const rules = PRACTICE[subject];
+    const tests = await store.practicesOf(student.id, subject);
     const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];
     if (latest && !latest.finished_at) {
-      if (!isOver(latest, PRACTICE)) return running(latest, PRACTICE);
-      await finish(latest, latest.answers, deadlineOf(latest, PRACTICE));
+      if (!isOver(latest, rules)) return running(latest, rules);
+      await finish(latest, latest.answers, deadlineOf(latest, rules));
     }
     if (oldest && now() < Date.parse(oldest.started_at) + DAY_MS) {
       throw new Refusal(
@@ -897,21 +946,23 @@ export const createHandler = (
     }
 
     const level: Level = canTake(student, { level: "elementary" }) ? "elementary" : "middle";
-    const [versions, secret] = await Promise.all([
-      store.versions(level),
+    const kind = isMath ? "math" : level;
+    const [versions, secret, steps] = await Promise.all([
+      store.versions(kind),
       store.secretQuestions(new Date(now()).toISOString()),
+      isMath ? stepsCode() : undefined,
     ]);
     const recent = tests.slice(0, RECENT_TESTS).map(({ questions }) => questions);
-    const questions = buildTest(versions, level, recent, secret);
+    const questions = buildTest(versions, kind, recent, secret, secureRandomInt, steps);
     const { id: student_id, grade } = student;
-    const entry = (await store.addEntry({ contest_id: null, student_id, questions, grade })) ??
+    const entry = (await store.addEntry({ contest_id: null, subject, student_id, questions, grade })) ??
       // Two taps at once: the first one made the test.
-      (await store.practicesOf(student.id)).at(0);
+      (await store.practicesOf(student.id, subject)).at(0);
     if (!entry || entry.finished_at) throw new Error("the new practice test is missing");
     const old = tests.slice(KEPT_PRACTICES - 1).map(({ id }) => id);
     // The test can start without this, and the next one tries again.
     if (old.length) await store.forgetPractices(old).catch(console.error);
-    return running(entry, PRACTICE);
+    return running(entry, rules);
   };
 
   /** The ones made before can always be printed again. */
@@ -1001,7 +1052,7 @@ export const createHandler = (
       if (route === "POST /student") return reply(await saveStudent(request, user));
       if (route === "POST /access") return reply(await useAccessCode(request, user));
       if (route === "POST /start") return reply(await start(request, user, app));
-      if (route === "POST /practice") return reply(await practice(user, app));
+      if (route === "POST /practice") return reply(await practice(request, user, app));
       if (route === "POST /save") return reply(await save(request, user));
       if (route === "POST /finish") return reply(await end(request, user));
       if (route === "GET /review") return reply(await review(url, user));

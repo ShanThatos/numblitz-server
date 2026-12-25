@@ -167,10 +167,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     changeStudent: (id, values) => change(`tournament_students?id=eq.${id}`, values),
     unmade: () => read<Pick<Contest, "id" | "level">>("contests?select=id,level&questions=is.null&order=opens_at"),
-    async versions(level) {
+    async versions(kind) {
       const [rows, tricks] = await Promise.all([
         read<VersionRow>(
-          `trick_versions?select=trick,version,kind,parts,rules,range:${level}&${level}=not.is.null`,
+          `trick_versions?select=trick,version,kind,parts,rules,range:${kind}&${kind}=not.is.null`,
         ),
         read<Trick>("mathgen_models?select=name,code,format,units,rtl"),
       ]);
@@ -212,9 +212,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         throw error;
       }
     },
-    practicesOf: (student) =>
+    practicesOf: (student, subject) =>
       read<Entry>(
-        `tournament_entries?student_id=eq.${student}&contest_id=is.null&order=started_at.desc`,
+        `tournament_entries?student_id=eq.${student}&contest_id=is.null&subject=eq.${subject}` +
+          "&order=started_at.desc",
       ),
     forgetPractices: (ids) =>
       remove(`tournament_entries?contest_id=is.null&id=in.(${ids.join(",")})`),

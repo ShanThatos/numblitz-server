@@ -1,13 +1,15 @@
 // Puts together a test, for everyone in a contest or for one student's practice: 80 questions that
-// get harder.
+// get harder. A general math test has 50.
 //
 // The rules:
 // - Each question comes from a version of a trick, such as its easy or its hard problems, and only
 //   at a place where contests ask that kind of question.
-// - A trick comes at most twice, with at least TRICK_GAP questions between, and the harder version
+// - A trick comes at most twice, with at least TRICK_GAP questions between (MATH_TRICK_GAP in
+//   general math, which has fewer questions and wider tricks), and the harder version
 //   last. Tricks that feel alike, such as times 25 and times 75, aren't close together either.
 // - No question comes twice, whichever way it is written, and two in a row never have one answer.
-// - Nothing is multiple choice, as in real contests: "Which is larger, 1/3 or 1/4?" takes 1/3.
+// - In number sense nothing is multiple choice, as in real contests: "Which is larger, 1/3 or 1/4?"
+//   takes 1/3. In general math every question has five choices, which choices.ts makes.
 // - It differs from the latest tests of its level: no trick has the place it had in one of them, no
 //   question comes back, and some tricks of the last test sit this one out.
 // - A practice test has no question of a contest that isn't over yet.
@@ -15,12 +17,23 @@
 import { type Asked, Generator, type Problem, type Trick } from "../problems/generator.ts";
 import { equal } from "../problems/language.ts";
 import { type RandomInt, secureRandomInt } from "../problems/random.ts";
+import { withChoices } from "./choices.ts";
 import { makeEstimates } from "./estimate.ts";
+import { stepsFor } from "./plain.ts";
 import { makeWarmups } from "./warmup.ts";
 
 export const TEST_LENGTH = 80;
+export const MATH_LENGTH = 50;
 export const TRICK_GAP = 12;
+export const MATH_TRICK_GAP = 6;
 export const KIND_GAP = 2;
+/** How long a test is, and how far apart it keeps the questions of one trick. */
+interface Shape {
+  length: number;
+  trickGap: number;
+}
+const NUMBER_SENSE: Shape = { length: TEST_LENGTH, trickGap: TRICK_GAP };
+export const MATH: Shape = { length: MATH_LENGTH, trickGap: MATH_TRICK_GAP };
 const MOST_USES = 2;
 /** How many of the latest tests a new one must differ from. */
 export const RECENT_TESTS = 4;
@@ -37,11 +50,15 @@ const QUESTION_TRIES = 200;
 const TEST_TRIES = 60;
 
 export type Level = "elementary" | "middle";
+/** What a test asks: number sense for one of the levels, or general math. */
+export type TestKind = Level | "math";
 
 /** A question with its answer. It must not reach the browser before the test is graded. */
 export interface Question extends Problem {
   /** The exact answer of an estimation question, where any close number is right. */
   exact?: number;
+  /** The answer itself, where the choices were made for a test and `answer` is only a letter. */
+  written?: string;
 }
 
 /** Some of a trick's problems, all about equally hard. */
@@ -66,13 +83,13 @@ const pickByChance = <T>(items: T[], chanceOf: (item: T) => number, random: Rand
 };
 
 /** What a new test needs to know about an earlier one. */
-type Earlier = Pick<Question, "name" | "question" | "choices">[];
+type Earlier = Pick<Question, "name" | "question" | "choices" | "written">[];
 
 /** What a place in the test allows, whatever comes before it. Null where it is taken. */
 type Place = { suited: Version[]; recentTricks: Set<string> } | null;
 
-const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[]) =>
-  Array.from({ length: TEST_LENGTH }, (_, i): Place => {
+const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[], length: number) =>
+  Array.from({ length }, (_, i): Place => {
     const place = i + 1;
     if (taken.has(place)) return null;
     const around = recent.flatMap((test) => test.slice(Math.max(0, i - NEAR), place + NEAR));
@@ -84,7 +101,12 @@ const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[]) 
     };
   });
 
-const planOnce = (places: Place[], lastTricks: Set<string>, random: RandomInt) => {
+const planOnce = (
+  places: Place[],
+  trickGap: number,
+  lastTricks: Set<string>,
+  random: RandomInt,
+) => {
   const plan: (Version | null)[] = [];
   /** The versions that are planned so far, by their tricks. */
   const uses = new Map<string, Version[]>();
@@ -95,7 +117,7 @@ const planOnce = (places: Place[], lastTricks: Set<string>, random: RandomInt) =
       continue;
     }
     const near = (gap: number) => plan.slice(-gap).filter((x) => x !== null);
-    const nearTricks = near(TRICK_GAP).map(({ trick }) => trick);
+    const nearTricks = near(trickGap).map(({ trick }) => trick);
     const nearKinds = near(KIND_GAP).map(({ kind }) => kind);
     const usesOf = (name: string) => uses.get(name)?.length ?? 0;
     const free = place.suited.filter((x) =>
@@ -122,19 +144,21 @@ export const planTest = (
   taken: Set<number>,
   recent: Earlier[] = [],
   random: RandomInt = secureRandomInt,
+  { length, trickGap }: Shape = NUMBER_SENSE,
 ) => {
-  const places = readPlaces(versions, taken, recent);
+  const places = readPlaces(versions, taken, recent, length);
   const lastTricks = new Set(recent[0]?.map(({ name }) => name));
   for (let tries = 0; tries < PLAN_TRIES; tries++) {
-    const plan = planOnce(places, lastTricks, random);
+    const plan = planOnce(places, trickGap, lastTricks, random);
     if (plan) return plan;
   }
   return null;
 };
 
 /** The same for "25 × 36" and "36 × 25", "25²" and "25 × 25", or "Which is larger" and "smaller". */
-const partsOf = ({ question, choices }: Pick<Problem, "question" | "choices">) =>
-  [question, ...(choices ?? [])]
+const partsOf = ({ question, choices, written }: Pick<Question, "question" | "choices" | "written">) =>
+  // Choices that were made for a test aren't part of the problem.
+  [question, ...(written ? [] : choices ?? [])]
     .join(" ")
     .replace(/\^\{(\d+)\}/g, "^$1")
     .replace(/(\d+)\^2(?!\d)/g, "$1 \\times $1")
@@ -163,20 +187,24 @@ export const withoutChoices = (problem: Problem): Problem | null => {
   };
 };
 
+const writtenAnswer = ({ answer, written }: Question) => written ?? answer;
+
 /** Null if a version has run out of problems that are new, and then `spent` gets that version. */
 const buildOnce = (
   versions: Version[],
-  level: Level,
+  kind: TestKind,
   recent: Earlier[],
   /** The parts of the questions that mustn't come back. */
   old: Set<string>,
   spent: Set<Version>,
   random: RandomInt,
+  steps: Map<string, string>,
 ): Question[] | null => {
-  const made = new Map([...makeWarmups(level, random), ...makeEstimates(random)]);
+  const isMath = kind === "math";
+  const made = new Map([...makeWarmups(kind, random), ...(isMath ? [] : makeEstimates(random))]);
   const taken = new Set(made.keys());
   const unspent = versions.filter((x) => !spent.has(x));
-  const plan = planTest(unspent, taken, recent, random);
+  const plan = planTest(unspent, taken, recent, random, isMath ? MATH : NUMBER_SENSE);
   if (!plan) {
     if (!spent.size) throw new Error("no plan fits these versions");
     // With other luck, the spent ones may still have a problem.
@@ -189,28 +217,40 @@ const buildOnce = (
   // Also with the ones that come later.
   const parts = new Set([...old, ...[...made.values()].map(partsOf)]);
 
+  /** How the test asks a problem. Null if it can't. */
+  const ask = (problem: Question): Question | null => {
+    if (!isMath) return problem;
+    const asked = withChoices(problem, stepsFor(steps, problem), random);
+    return asked && !problem.choices ? { ...asked, written: problem.answer } : asked;
+  };
+
   const make = (version: Version): Question | null => {
     const generators = version.makers.map((maker) => new Generator(maker, random));
     for (let tries = 0; tries < QUESTION_TRIES; tries++) {
       const { problem: made, key } = pick(generators, random).generate();
-      const problem = withoutChoices(made);
+      const problem = isMath ? made : withoutChoices(made);
       if (!problem) continue;
       if (parts.has(partsOf(problem)) || key && keys.some((x) => x && equal(x, key))) continue;
-      if (questions.at(-1)?.answer === problem.answer) continue;
+      const before = questions.at(-1);
+      // Two letters in a row can be the same.
+      if (before && !problem.choices && writtenAnswer(before) === problem.answer) continue;
+      // Only the trick has a page, so its parts go by its name.
+      const question = ask({ ...problem, name: version.trick });
+      if (!question) continue;
       parts.add(partsOf(problem));
       keys.push(key);
-      // Only the trick has a page, so its parts go by its name.
-      return { ...problem, name: version.trick };
+      return question;
     }
     spent.add(version);
     return null;
   };
 
   for (const [i, version] of plan.entries()) {
-    const question = version ? make(version) : made.get(i + 1)!;
+    const question = version ? make(version) : ask(made.get(i + 1)!);
+    if (!question) return null;
     // The warm-ups and estimates are made first, so they can still match their neighbors.
-    const isSame = questions.at(-1)?.answer === question?.answer;
-    if (!question || isSame) return null;
+    const before = questions.at(-1);
+    if (!version && before && writtenAnswer(before) === writtenAnswer(question)) return null;
     questions.push(question);
   }
   return questions;
@@ -218,19 +258,21 @@ const buildOnce = (
 
 /**
  * `recent` has the latest tests of this level, newest first. The questions in `secret` aren't asked
- * either, but don't change anything else.
+ * either, but don't change anything else. `steps` has the ways to work out each trick's problems,
+ * which only general math needs, for its choices.
  */
 export const buildTest = (
   versions: Version[],
-  level: Level,
+  kind: TestKind,
   recent: Earlier[] = [],
   secret: Earlier = [],
   random: RandomInt = secureRandomInt,
+  steps: Map<string, string> = new Map(),
 ): Question[] => {
   const old = new Set([...recent.flat(), ...secret].map(partsOf));
   const spent = new Set<Version>();
   for (let tries = 0; tries < TEST_TRIES; tries++) {
-    const test = buildOnce(versions, level, recent, old, spent, random);
+    const test = buildOnce(versions, kind, recent, old, spent, random, steps);
     if (test) return test;
   }
   throw new Error("these versions have too few problems for a new test");

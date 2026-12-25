@@ -76,8 +76,36 @@ const solveQuotient = (a: number, b: number) => {
   ];
 };
 
+/** Two decimals, as whole numbers with the point put back at the end. */
+const solveDecimals = (a: string, sign: string, b: string) => {
+  const placesOf = (text: string) => text.length - 1 - text.indexOf(".");
+  const isProduct = sign === "\\times";
+  const most = Math.max(placesOf(a), placesOf(b));
+  const places = isProduct ? placesOf(a) + placesOf(b) : most;
+  const [x, y] = [a, b].map((text) =>
+    Number(text.replace(".", "")) * (isProduct ? 1 : 10 ** (most - placesOf(text)))
+  );
+  const total = isProduct ? x * y : sign === "+" ? x + y : x - y;
+  const answer = (total / 10 ** places).toFixed(places).replace(/^0/, "").replace(/\.?0+$/, "");
+  const count = `${places} decimal place${places === 1 ? "" : "s"}`;
+  return [
+    step(
+      isProduct || placesOf(a) === placesOf(b)
+        ? "Leave out the points and work with whole numbers."
+        : "Write both with as many decimal places, then leave out the points.",
+      `${x} ${sign} ${y} = ${total}`,
+    ),
+    step(
+      isProduct ? `The two numbers have ${count} together, so the answer does too.` : `Put the point back, with ${count}.`,
+      `${a} ${sign} ${b} = ${answer}`,
+    ),
+  ];
+};
+
 /** `null` for a kind that isn't known here. */
 const solveWarmup = (question: string) => {
+  const [, c, middle, d] = /^(\d*\.\d+) (\+|-|\\times) (\d*\.\d+)$/.exec(question) ?? [];
+  if (c) return solveDecimals(c, middle, d);
   const [, a, sign, b] = /^(\d+) (\\times|\\div) (\d+)$/.exec(question) ?? [];
   if (a) return sign === "\\div" ? solveQuotient(+a, +b) : solveProduct(+a, +b);
   if (!/^\d+( [+-] \d+)+$/.test(question)) return null;
@@ -234,5 +262,8 @@ export const solvePlain = (
 };
 
 /** How to work out any question of a test, or `null` where its trick has no steps for it. */
-export const stepsFor = (codes: Map<string, string>, question: Question) =>
-  solvePlain(question) ?? trySolve(codes.get(question.name), question);
+export const stepsFor = (codes: Map<string, string>, question: Question) => {
+  const { written } = question;
+  const asked = written ? { ...question, choices: null, answer: written } : question;
+  return solvePlain(asked) ?? trySolve(codes.get(asked.name), asked);
+};
