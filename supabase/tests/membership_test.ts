@@ -327,9 +327,16 @@ Deno.test("sends people back only to our own websites", async () => {
   const { call, requests } = setUp();
   await call("ann", "/checkout", ORDER, "https://numblitz.shanthatos.dev");
   await call("bob", "/checkout", ORDER, "https://evil.test");
+  await call("cat", "/checkout", ORDER, "https://numblitz--abc123.expo.app");
+  await call("dan", "/checkout", ORDER, "https://evil--numblitz--abc123.expo.app");
   same(
     requests.filter((x) => x.route === "POST checkout/sessions").map((x) => x.form.get("cancel_url")),
-    ["https://numblitz.shanthatos.dev/membership", "https://numblitz.app/membership"],
+    [
+      "https://numblitz.shanthatos.dev/membership",
+      "https://numblitz.app/membership",
+      "https://numblitz--abc123.expo.app/membership",
+      "https://numblitz.app/membership",
+    ],
   );
 });
 
