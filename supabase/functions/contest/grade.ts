@@ -1,10 +1,18 @@
-// Grades a test the way number sense contests do.
+// Grades a test the way number sense contests do, or general math contests.
 
 import type { Question } from "./build.ts";
 import { isGoodEstimate } from "./estimate.ts";
 
-const RIGHT_POINTS = 5;
-const MISS_POINTS = 4;
+/** What an answer adds to the score. */
+export interface Points {
+  right: number;
+  wrong: number;
+  skipped: number;
+}
+/** Skipping costs as much as a wrong answer. */
+export const NUMBER_SENSE_POINTS: Points = { right: 5, wrong: -4, skipped: -4 };
+/** From the TMSCA mathematics tests of 2026-27. */
+export const MATH_POINTS: Points = { right: 5, wrong: -2, skipped: 0 };
 
 export type Mark = "right" | "wrong" | "skipped" | "not reached";
 
@@ -67,8 +75,12 @@ const isRight = (given: string, question: Question) => {
   return !!whole && isGoodEstimate(Number(whole[1]), exact);
 };
 
-/** Skipping costs as much as a wrong answer, but questions after the last answer cost nothing. */
-export const gradeTest = (questions: Question[], answers: string[]): Grade => {
+/** Questions after the last answer cost nothing. */
+export const gradeTest = (
+  questions: Question[],
+  answers: string[],
+  points: Points = NUMBER_SENSE_POINTS,
+): Grade => {
   const reached = questions.findLastIndex((_, i) => isAnswered(answers[i])) + 1;
   const marks = questions.map((question, i): Mark => {
     if (i >= reached) return "not reached";
@@ -76,7 +88,8 @@ export const gradeTest = (questions: Question[], answers: string[]): Grade => {
     if (!isAnswered(given)) return "skipped";
     return isRight(given, question) ? "right" : "wrong";
   });
-  const right = marks.filter((mark) => mark === "right").length;
-  const missed = reached - right;
-  return { score: right * RIGHT_POINTS - missed * MISS_POINTS, right, missed, reached, marks };
+  const count = (kind: Mark) => marks.filter((mark) => mark === kind).length;
+  const [right, wrong, skipped] = [count("right"), count("wrong"), count("skipped")];
+  const score = right * points.right + wrong * points.wrong + skipped * points.skipped;
+  return { score, right, missed: wrong + skipped, reached, marks };
 };
