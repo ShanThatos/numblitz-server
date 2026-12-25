@@ -24,6 +24,13 @@ import {
 } from "../functions/contest/handler.ts";
 import type { Mail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
+import {
+  type Answered,
+  answeredInQuiz,
+  findMistakes,
+  type Practice,
+  type Quiz,
+} from "../functions/contest/progress.ts";
 import { secureRandomInt } from "../functions/problems/random.ts";
 import { makeWarmups } from "../functions/contest/warmup.ts";
 
@@ -270,6 +277,8 @@ const setUp = (changes: Partial<Contest> = {}) => {
   const mails: Mail[] = [];
   const cancelled: string[] = [];
   const entries: Entry[] = [];
+  const quizzes: Quiz[] = [];
+  const practices: (Practice & { student: string; started_at: string })[] = [];
   let made: Question[] | null = null;
   const find = <T extends { id: string }>(list: T[], id: string) =>
     Promise.resolve(structuredClone(list.find((x) => x.id === id) ?? null));
@@ -359,6 +368,17 @@ const setUp = (changes: Partial<Contest> = {}) => {
           student: students.find((s) => s.id === x.student_id)!,
         })),
       ),
+    testsOf: (student) =>
+      Promise.resolve(
+        entries.filter((x) => x.student_id === student).map((x) => ({ ...x, contest })),
+      ),
+    quizzesOf: (user) => Promise.resolve(user === "ann" ? quizzes : []),
+    practicesOf: (student) => Promise.resolve(practices.filter((x) => x.student === student)),
+    addPractice: (student, started_at, marks) => {
+      if (!practices.some((x) => x.student === student && x.started_at === started_at))
+        practices.push({ student, started_at, marks, saved_at: new Date(time).toISOString() });
+      return Promise.resolve();
+    },
   };
   const handle = createHandler(
     store,
@@ -387,6 +407,8 @@ const setUp = (changes: Partial<Contest> = {}) => {
     students,
     mails,
     cancelled,
+    practices,
+    quizzes,
     wait: (milliseconds: number) => time += milliseconds,
     join: () => member = true,
     start: async (user: string) => {
@@ -658,6 +680,83 @@ Deno.test("stops guesses of access codes for a day", async () => {
   same(await use("7KQ4XWPD"), 429);
   wait(24 * HOUR);
   same(await use("7KQ4XWPD"), 200);
+});
+
+Deno.test("keeps a trick on the list until it was right three times in a row", () => {
+  const list = (...sets: Answered[]) =>
+    // Given newest first, as the database does.
+    findMistakes(
+      sets.map((answered, i) => ({ at: new Date(OPENS + i * HOUR).toISOString(), answered }))
+        .reverse(),
+    );
+  same(list([["a", true], ["b", true]]), { to_fix: [], fixed: [] });
+  same(list([["a", false], ["a", true], ["b", false], ["c", false]], [["a", true]]), {
+    to_fix: [{ trick: "a", streak: 2 }, { trick: "c", streak: 0 }, { trick: "b", streak: 0 }],
+    fixed: [],
+  });
+  const fixed: Answered = [["a", false], ["a", true], ["a", true], ["a", true]];
+  same(list(fixed, [["a", true]]), { to_fix: [], fixed: ["a"] });
+  // A miss starts it again.
+  same(list(fixed, [["a", false], ["a", true]]), { to_fix: [{ trick: "a", streak: 1 }], fixed: [] });
+  same(list([["a", false], ["a", true], ["a", true], ["a", false]]).to_fix, [{ trick: "a", streak: 0 }]);
+});
+
+const quizOf = (answers: string[], any_form: boolean | undefined = false): Quiz => ({
+  trick: "times_5",
+  created_at: new Date(OPENS).toISOString(),
+  problems: ["$1$", "$2$", "$3$"].map((answer) => ({ answer, any_form }) as Quiz["problems"][0]),
+  answers,
+});
+
+Deno.test("counts only the quiz questions that the student got to", () => {
+  same(answeredInQuiz(quizOf(["$$", "$2$"])), [["times_5", false], ["times_5", true]]);
+  const old = quizOf(["$9$"]);
+  same(answeredInQuiz({ ...old, problems: [{ answer: "$1$" } as Quiz["problems"][0]] }), []);
+});
+
+Deno.test("shows members their mistakes, but none of a contest before its results", async () => {
+  const { call, entries, join, practices, quizzes, start, wait } = setUp();
+  same((await call(null, "/progress")).status, 401);
+  quizzes.push(quizOf(["$1$", "$5$"]));
+  const { entry } = (await start("ann")).body;
+  await call("ann", "/finish", { entry, answers: ["$1.5$"] });
+
+  same((await call("ann", "/progress")).body, { member: false });
+  const marks = [["times_5", true], ["times_5", true], ["times_5", true]];
+  const started_at = new Date(OPENS + HOUR).toISOString();
+  same((await call("ann", "/practice", { started_at, marks })).status, 402);
+  join();
+  same((await call("cat", "/progress")).body, { member: false });
+  const timesFive = (streak: number) => ({ trick: "times_5", streak });
+  same((await call("ann", "/progress")).body, {
+    member: true,
+    name: "Maya Patel",
+    to_fix: [timesFive(0)],
+    fixed: [],
+    tests: [],
+  });
+
+  for (let i = 0; i < 2; i++) {
+    const { to_fix, fixed } = (await call("ann", "/practice", { started_at, marks: marks.slice(1) })).body;
+    same([to_fix, fixed], [[timesFive(2)], []]);
+  }
+  same(practices.length, 1);
+  wait(38 * HOUR);
+  const later = (await call("ann", "/practice", { started_at: new Date(OPENS + 38 * HOUR).toISOString(), marks })).body;
+  same(later.fixed, ["times_5"]);
+  same(later.to_fix, [{ trick: entries[0].questions[0].name, streak: 0 }]);
+  same(later.tests, [{ entry, opens_at: new Date(OPENS).toISOString(), score: -4 }]);
+  same((await call("bob", "/progress")).body.to_fix, []);
+
+  for (
+    const bad of [
+      { marks },
+      { started_at, marks: [] },
+      { started_at, marks: [["a b", true]] },
+      { started_at, marks: [["a", 1]] },
+      { started_at, marks: Array(51).fill(["a", true]) },
+    ]
+  ) same((await call("ann", "/practice", bad)).status, 422);
 });
 
 Deno.test("shows others a first name and an initial", () => {

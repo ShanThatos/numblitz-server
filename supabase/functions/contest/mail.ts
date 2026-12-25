@@ -54,8 +54,8 @@ const write = (
 });
 
 const kept = (name: string) =>
-  "We save this name, the grade, your email, the sign-in email and the test results, only to run " +
-  `the competitions. Others see "${publicName(name)}", the grade and the score.`;
+  "We save this name, the grade, your email, the sign-in email and the test and practice results, " +
+  `only to run the competitions and practice. Others see "${publicName(name)}", the grade and the score.`;
 
 interface SignUp {
   name: string;
