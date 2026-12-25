@@ -54,6 +54,10 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 - Others see only "Maya P.", the grade and the score. Showing a full name would need a stronger proof that the parent agreed.
 - `RESEND_API_KEY` is a key of Resend, which sends the emails from `numblitz.shanthatos.dev`.
 
+## Emails to the owner
+
+`supabase/functions/tell-owner` emails the owner and nobody else, at most once a day. It takes only the id of a row in the private table `owner_mail`, so it is deployed with `verify_jwt` off. The migration `add_owner_mail` in `numblitz-app` says how to send one. The address is the Vault secret `owner_email`: never put it in git.
+
 ## The old Raspberry Pi server
 
 Until December 2026 a Raspberry Pi in a remote location ran `src/` as the backup, through [`pictrl`](https://github.com/ShanThatos/pictrl). The app no longer uses it, and the owner will unplug it in January 2027. If it stops answering, that is not an outage.
