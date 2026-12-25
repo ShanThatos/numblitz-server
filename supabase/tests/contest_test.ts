@@ -10,6 +10,7 @@ import {
   TEST_LENGTH,
   TRICK_GAP,
   type Version,
+  withoutChoices,
 } from "../functions/contest/build.ts";
 import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
 import { gradeTest, isCorrectAnswer } from "../functions/contest/grade.ts";
@@ -29,6 +30,7 @@ import {
 } from "../functions/contest/handler.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
+import { solvePlain } from "../functions/contest/plain.ts";
 import {
   MOST_TRICKS,
   type Quiz,
@@ -106,6 +108,53 @@ Deno.test("never asks the same question twice, however it is written", () => {
     () => buildTest(VERSIONS.map((x) => ({ ...x, makers: [oneProblem] })), "middle"),
     /too few problems/,
   );
+});
+
+Deno.test("works out warm-ups and estimates", () => {
+  const value = (tex: string) =>
+    Number(
+      tex.replaceAll("\\times", "*").replaceAll("\\div", "/").replaceAll("^2", "**2").replace(
+        /^[\d+\-*/ ]+$/,
+        (sum) => Function(`return ${sum}`)(),
+      ),
+    );
+  for (let run = 0; run < 500; run++) {
+    const all = [
+      ...makeWarmups("elementary", secureRandomInt),
+      ...makeWarmups("middle", secureRandomInt),
+      ...makeEstimates(secureRandomInt),
+    ];
+    for (const [, asked] of all) {
+      const steps = solvePlain(asked);
+      ok(steps, `no steps for ${asked.question}`);
+      const lines = steps.flatMap(({ math }) => math).map((line) => line.slice(1, -1));
+      for (const line of lines) {
+        const [left, right] = line.split("≈")[0].split(" = ");
+        if (right) same(value(left), value(right), line);
+      }
+      const last = lines.at(-1)!;
+      if (asked.exact !== undefined) {
+        ok(isGoodEstimate(Number(last.split(/ [=≈] /)[1]), asked.exact), `${asked.question}: ${last}`);
+      } else ok(last.split(" ").includes(asked.answer.slice(1, -1)), `${asked.question}: ${last}`);
+    }
+  }
+  same(solvePlain(question("$4$")), null);
+});
+
+Deno.test("never makes a question multiple choice", () => {
+  const made = { ...question("A"), format: "multiplechoice", any_form: true };
+  const thirds = { ...made, question: "Which is larger, $\\frac{1}{4}$ or $\\frac{2}{3}$?", choices: ["$\\frac{1}{4}$", "$\\frac{2}{3}$"], answer: "B" };
+  same(withoutChoices(thirds), {
+    ...thirds,
+    choices: null,
+    answer: "$\\frac{2}{3}$",
+    format: "fraction",
+    units: "(fraction)",
+    any_form: false,
+  });
+  // The question alone doesn't say what to choose from.
+  same(withoutChoices({ ...made, question: "Which is prime?", choices: ["$9$", "$7$"], answer: "B" }), null);
+  same(withoutChoices(question("$4$")), question("$4$"));
 });
 
 Deno.test("makes each test different from the latest ones", () => {
@@ -585,7 +634,12 @@ Deno.test("works out the missed questions, but only once results are out", async
     const { steps, out } = (await call("ann", `/review?entry=${entry}`)).body;
     same([out, steps.length], [true, 80]);
     for (const [i, { name, question }] of questions.entries()) {
-      const isWorkedOut = !stepsFail && i < last && name.startsWith("trick_");
+      // These need nothing from the database.
+      if (["warmup", "estimate"].includes(name) && i < last) {
+        ok(steps[i].length);
+        continue;
+      }
+      const isWorkedOut = !stepsFail && i < last;
       same(steps[i]?.[0].math, isWorkedOut ? [question.replace(/\$$/, ` = ${questions[i].answer.slice(1)}`)] : undefined);
     }
   }
@@ -1177,7 +1231,12 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
     left: MOST_PRINTS_A_MONTH - 1,
   });
   // It stays the same test, and nobody else's.
-  same((await call("ann", `/prints?id=${id}`)).body, test);
+  const { steps, ...again } = (await call("ann", `/prints?id=${id}`)).body;
+  same(again, test);
+  same(steps.length, TEST_LENGTH);
+  test.questions.forEach(({ name }: Question, i: number) => {
+    ok(["warmup", "estimate"].includes(name) ? steps[i].length : steps[i] === null || steps[i]);
+  });
   same((await call("bob", `/prints?id=${id}`)).status, 404);
   same((await call("ann", "/prints?id=1")).status, 422);
 

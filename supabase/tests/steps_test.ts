@@ -88,3 +88,18 @@ Deno.test("a mistake in the steps gives none", () => {
     same(trySolve(`@match times(a, b)\n@answer {a * b}\n${line}`, problem("$7 \\times 12$", "$84$")), null);
   console.error = error;
 });
+
+Deno.test("a multiple choice question is worked out to the choice itself", () => {
+  const way = String.raw`
+    @match times(a, b)
+    @answer {a * b}
+    @step Multiply. {len(choices)} choices.
+    @math ${"$"}{a} \times {b} = {a * b}$
+  `;
+  const asked = { question: "$7 \\times 12$", units: "", choices: ["$74$", "$84$"] };
+  const steps = [{ do: "Multiply. 2 choices.", math: ["$7 \\times 12 = 84$"] }];
+  same(solve(way, { ...asked, answer: "B" }), steps);
+  for (const answer of ["A", "C", "", "$84$"]) same(solve(way, { ...asked, answer }), null);
+  // Without choices the answer is never a letter.
+  same(solve(way, { ...asked, choices: null, answer: "B" }), null);
+});
