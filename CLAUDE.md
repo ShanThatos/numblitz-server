@@ -19,7 +19,7 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 
 `supabase/functions/contest` runs them: it makes the tests, keeps the clock and grades. They are still hidden. Sign-ups open only while a contest is shown to the account, and only with the function secret `RESEND_API_KEY`.
 
-- Its tables are `contests`, `tournament_students` and `tournament_entries`, from the migrations in `numblitz-app`. Only this function can read the last two, because they hold children's names and the answers. `students` and `contest_entries` are older, empty and unused.
+- Its tables are `contests`, `tournament_students` and `tournament_entries`, from the migrations in `numblitz-app`. Only this function can read the last two, because they hold children's names and the answers.
 - A contest's `plan` lists the trick for each of the 80 questions. `deno run supabase/plan_contest.ts middle` (or `elementary`) prints a new one. The places of the tricks are in `sections.ts`: add new tricks there.
 - Every student gets the same plan with different numbers.
 - `grade.ts` must accept the same answers as `lib/answers.ts` in `numblitz-app`.
