@@ -4,11 +4,12 @@ import type { Trick } from "../problems/generator.ts";
 import { retry } from "../problems/retry.ts";
 import type { Question, Version } from "./build.ts";
 import type {
-  AccessCode,
   Code,
+  CodeUse,
   Contest,
   Entry,
   EntrySummary,
+  Membership,
   News,
   PastEntry,
   Print,
@@ -18,26 +19,15 @@ import type {
   Student,
 } from "./handler.ts";
 import type { Quiz } from "./progress.ts";
+import { createRest, RequestError } from "./rest.ts";
 
-const STUDENTS = "tournament_students?select=*,access:access_codes(free_until)";
+const STUDENTS = "tournament_students?select=*";
 
 const MOST_SETS = 500;
 /** Enough for the page. It must stay above the number that an account can make in a month. */
 const MOST_PRINTS = 50;
 /** How many printed tests a new contest keeps clear of. With more, it would run out of problems. */
 const MOST_PRINTED = 10;
-
-class RequestError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
-
-interface Options {
-  method?: string;
-  body?: unknown;
-  prefer?: string;
-}
 
 /** Without the questions, which are long and have the answers. */
 const CONTEST =
@@ -52,62 +42,10 @@ type VersionRow = Pick<Version, "trick" | "version" | "kind"> & {
 };
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const send = async (path: string, { method = "GET", body, prefer }: Options = {}) => {
-    const response = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
-      method,
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-        "Content-Type": "application/json",
-        ...(prefer && { Prefer: prefer }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok)
-      throw new RequestError(
-        response.status,
-        `${method} ${path.split("?")[0]}: ${response.status} ${await response.text()}`,
-      );
-    return response;
-  };
-  const read = <Row>(path: string) =>
-    retry(async () => (await (await send(path)).json()) as Row[]);
-  const readOne = async <Row>(path: string) => (await read<Row>(path)).at(0) ?? null;
-  /** Safe to repeat, because it sets the same values again. */
-  const change = (path: string, body: unknown) =>
-    retry(async () => void (await send(path, { method: "PATCH", body })));
-
-  const remove = (path: string) =>
-    retry(async () => void (await send(path, { method: "DELETE" })));
-  const auth = (path: string, body?: unknown, method = body ? "POST" : "GET") =>
-    fetch(`${supabaseUrl}/auth/v1/${path}`, {
-      method,
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-        "Content-Type": "application/json",
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(5000),
-    });
+  const { send, read, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
 
   return {
-    async userId(request) {
-      const authorization = request.headers.get("Authorization");
-      if (!authorization) return null;
-      const response = await retry(async () => {
-        const answer = await fetch(`${supabaseUrl}/auth/v1/user`, {
-          headers: { apikey: serviceKey, Authorization: authorization },
-          signal: AbortSignal.timeout(5000),
-        });
-        if (answer.status >= 500) throw new Error(`sign-in answered ${answer.status}`);
-        return answer;
-      });
-      if (!response.ok) return null;
-      const { id } = (await response.json()) as { id?: string };
-      return id ?? null;
-    },
+    userId,
     contest: (id) => readOne<Contest>(`contests?select=${CONTEST}&id=eq.${id}`),
     contests: () => read<Contest>(`contests?select=${CONTEST}&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),
@@ -214,13 +152,18 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     entry: (id) => readOne<Entry>(`tournament_entries?id=eq.${id}`),
     entryOf: (contest, student) =>
       readOne<Entry>(`tournament_entries?contest_id=eq.${contest}&student_id=eq.${student}`),
-    // Nobody can pay yet.
-    isMember: () => Promise.resolve(false),
-    async accessCode(code) {
-      const row = await readOne<Omit<AccessCode, "used"> & { students: [{ count: number }] }>(
-        `access_codes?select=code,free_until,places,off,students:tournament_students(count)&code=eq.${code}`,
+    membership: async (user) => {
+      const response = await retry(() =>
+        send("rpc/membership_of", { method: "POST", body: { account: user } })
       );
-      return row && { ...row, used: row.students[0].count };
+      return ((await response.json()) as Membership[])[0];
+    },
+    async useAccessCode(user, code) {
+      const response = await send("rpc/use_access_code", {
+        method: "POST",
+        body: { account: user, given: code },
+      });
+      return (await response.json()) as CodeUse;
     },
     changeStudent: (id, values) => change(`tournament_students?id=eq.${id}`, values),
     unmade: () => read<Pick<Contest, "id" | "level">>("contests?select=id,level&questions=is.null&order=opens_at"),

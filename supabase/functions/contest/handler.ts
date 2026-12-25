@@ -6,7 +6,7 @@
 //   POST /contest/enter  { id, code }             takes the code: the parent's yes, or a sign-in
 //   POST /contest/student { name, grade }         saves who uses the account
 //   GET  /contest/permission?token=      whom the parent's email is about
-//   POST /contest/access { code }        gives the student the membership for free, until a date
+//   POST /contest/access { code }        gives the account the membership for free, until a date
 //   POST /contest/forget     { token }   the parent deletes the student and the account
 //   POST /contest/mail                   sends the reminders and results emails that are due
 //   POST /contest/mail-stop?token=       the parent stops those two emails, and nothing else
@@ -67,7 +67,12 @@ const CONFIRMS_AT_ONCE = 10;
 const NEWS_AT_ONCE = 50;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
-const MOST_ACCESS_TRIES_A_DAY = 10;
+const CODE_REFUSALS: Record<Exclude<CodeUse, "used">, [status: number, message: string]> = {
+  wrong: [422, "That code doesn't work. Check the letters and numbers"],
+  ended: [410, "That code has ended"],
+  full: [409, "That code was already used by as many people as it allows"],
+  wait: [429, "Too many tries. Try again tomorrow"],
+};
 /** The grades that can take each level. The database function `claim_competition_mail` has the same. */
 const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6, 8] };
 const HIGHEST_TESTED = 8;
@@ -112,14 +117,6 @@ export interface Student {
   agreed_at: string;
   /** The id of the second email, which goes out a day after the yes. */
   confirm_mail: string | null;
-  /** Free access given to this student alone. */
-  free_until: string | null;
-  /** The access code that was used, and until when it gives free access. */
-  access_code: string | null;
-  access: { free_until: string } | null;
-  /** Wrong access codes since `tried_at`. */
-  code_tries: number;
-  tried_at: string | null;
 }
 
 export type NewStudent = Pick<
@@ -138,15 +135,27 @@ export interface News extends Pick<Contest, "opens_at" | "closes_at" | "minutes"
   mail_token: string;
 }
 
-/** Gives the membership to a number of students, until a date. */
-export interface AccessCode {
-  code: string;
-  free_until: string;
-  places: number;
-  off: boolean;
-  /** How many students use it. */
-  used: number;
+/**
+ * What an account may do. The database function `membership_of` works it out: see the migration
+ * `add_memberships` in numblitz-app.
+ */
+export interface Membership {
+  /** When free access ends. Null without free access. */
+  free_until: string | null;
+  /** Until when a payment counts. Null for those who don't pay. */
+  paid_until: string | null;
+  /** Whether this account sees the membership. While it is off, only testers do. */
+  is_on: boolean;
+  /** Whether everyone does, so that people can really pay. */
+  is_live: boolean;
+  /** Whether it can give others free access. */
+  is_owner: boolean;
+  /** Whether only members can make tests to print. */
+  prints_locked: boolean;
 }
+
+/** What came of using an access code. "wait" is for too many wrong ones in a day. */
+export type CodeUse = "used" | "wrong" | "ended" | "full" | "wait";
 
 /** A code that we emailed. Kept for a day at most. */
 export interface Code {
@@ -252,12 +261,11 @@ export interface Store {
   student(id: string): Promise<Student | null>;
   entry(id: string): Promise<Entry | null>;
   entryOf(contest: string, student: string): Promise<Entry | null>;
-  /** Whether the account pays. */
-  isMember(user: string): Promise<boolean>;
-  accessCode(code: string): Promise<AccessCode | null>;
+  membership(user: string): Promise<Membership>;
+  useAccessCode(user: string, code: string): Promise<CodeUse>;
   changeStudent(
     id: string,
-    values: Partial<Pick<Student, "access_code" | "code_tries" | "tried_at" | "confirm_mail">>,
+    values: Pick<Student, "confirm_mail">,
   ): Promise<void>;
   /** The contests that still need their questions. */
   unmade(): Promise<Pick<Contest, "id" | "level">[]>;
@@ -312,7 +320,7 @@ class Refusal extends Error {
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-numblitz-app",
   "Cache-Control": "no-store",
 };
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
@@ -329,6 +337,13 @@ const readAnswers = (value: unknown) => {
     throw new Refusal(422, "The answers can't be read");
   return value;
 };
+
+/**
+ * What people paid for on the website doesn't count in the iPhone app: Apple allows that only if the
+ * app sells it too (App Review Guideline 3.1.3(b)). Free access counts everywhere.
+ */
+const isMember = ({ free_until, paid_until }: Membership, app: string | null) =>
+  !!free_until || (!!paid_until && app !== "ios");
 
 const readBody = async (request: Request): Promise<Record<string, unknown>> => {
   const body: unknown = await request.json().catch(() => null);
@@ -446,12 +461,6 @@ export const createHandler = (
         isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
     );
 
-  /** When the student's free access ends, unless it already has. */
-  const freeUntil = ({ free_until, access }: Student) =>
-    [free_until, access?.free_until]
-      .filter((end) => !!end && Date.parse(end) > now())
-      .sort((a, b) => Date.parse(b!) - Date.parse(a!))[0] ?? null;
-
   const isAnyOpen = (contests: Contest[]) =>
     contests.some(({ closes_at }) => now() < Date.parse(closes_at));
 
@@ -537,18 +546,18 @@ export const createHandler = (
   };
 
   /** Works without signing in too, so that anyone can see what is coming. */
-  const list = async (user: string | null) => {
+  const list = async (user: string | null, app: string | null) => {
     await forgetCodes().catch(console.error);
     await sendConfirms().catch(console.error);
     await makeTests().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
     const entries = student ? await testsOf(student, contests) : [];
-    const free_until = student ? freeUntil(student) : null;
+    const membership = user && (await store.membership(user));
     return {
-      member: !!free_until || (user !== null && (await store.isMember(user))),
+      member: !!membership && isMember(membership, app),
       /** When free access ends. Null without free access. */
-      free_until,
+      free_until: membership ? membership.free_until : null,
       open: !!mailer && isAnyOpen(contests),
       student: student
         ? {
@@ -705,32 +714,13 @@ export const createHandler = (
 
   const useAccessCode = async (request: Request, user: string) => {
     const given = (await readBody(request)).code;
-    const student = await store.studentOf(user);
-    if (!student) throw new Refusal(403, "Sign up first");
-    const isNewDay = !student.tried_at || now() >= Date.parse(student.tried_at) + DAY_MS;
-    const tries = isNewDay ? 0 : student.code_tries;
-    if (tries >= MOST_ACCESS_TRIES_A_DAY)
-      throw new Refusal(429, "Too many tries. Try again tomorrow");
-
-    const text = typeof given === "string" ? given.toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
-    const code = text.length === 8 ? await store.accessCode(text) : null;
-    if (!code || code.off) {
-      await store.changeStudent(student.id, {
-        code_tries: tries + 1,
-        ...(isNewDay && { tried_at: new Date(now()).toISOString() }),
-      });
-      throw new Refusal(422, "That code doesn't work. Check the letters and numbers");
-    }
-    if (Date.parse(code.free_until) <= now()) throw new Refusal(410, "That code has ended");
-    if (student.access_code !== code.code) {
-      if (code.used >= code.places)
-        throw new Refusal(409, "That code was already used by as many students as it allows");
-      await store.changeStudent(student.id, { access_code: code.code });
-    }
-    return { free_until: code.free_until };
+    const code = typeof given === "string" ? given.toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
+    const use = await store.useAccessCode(user, code);
+    if (use !== "used") throw new Refusal(...CODE_REFUSALS[use]);
+    return { free_until: (await store.membership(user)).free_until };
   };
 
-  const start = async (request: Request, user: string) => {
+  const start = async (request: Request, user: string, app: string | null) => {
     const body = await readBody(request);
     const contest = await contestFor(readId(body.contest), user);
     const student = await store.studentOf(user);
@@ -741,7 +731,7 @@ export const createHandler = (
     if (!entry) {
       if (now() < Date.parse(contest.opens_at)) throw new Refusal(403, "This contest isn't open yet");
       if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "This contest has closed");
-      if (contest.members_only && !freeUntil(student) && !(await store.isMember(user)))
+      if (contest.members_only && !isMember(await store.membership(user), app))
         throw new Refusal(402, "This contest is for members");
       // Changing the grade must not give a second test.
       const others = (await store.contests())
@@ -885,13 +875,13 @@ export const createHandler = (
     };
   };
 
-  const memberOf = async (user: string) => {
+  const memberOf = async (user: string, app: string | null) => {
     const student = await store.studentOf(user);
-    return student && (freeUntil(student) || (await store.isMember(user))) ? student : null;
+    return student && isMember(await store.membership(user), app) ? student : null;
   };
 
-  const practice = async (user: string) => {
-    const student = await memberOf(user);
+  const practice = async (user: string, app: string | null) => {
+    const student = await memberOf(user, app);
     if (!student) throw new Refusal(402, "Practice tests are for members");
     const tests = await store.practicesOf(student.id);
     const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];
@@ -924,6 +914,10 @@ export const createHandler = (
     return running(entry, PRACTICE);
   };
 
+  /** The ones made before can always be printed again. */
+  const isPrintLocked = (membership: Membership) =>
+    membership.prints_locked && !isMember(membership, null);
+
   /** How many more tests the account can make to print this month. */
   const printsLeft = (tests: PrintSummary[]) => {
     const month = monthOf(now());
@@ -944,8 +938,8 @@ export const createHandler = (
   const prints = async (url: URL, user: string) => {
     const id = url.searchParams.get("id");
     if (id === null) {
-      const tests = await store.printsOf(user);
-      return { tests, left: printsLeft(tests) };
+      const [tests, membership] = await Promise.all([store.printsOf(user), store.membership(user)]);
+      return { tests, left: printsLeft(tests), locked: isPrintLocked(membership) };
     }
     const print = await store.print(readId(id));
     if (print?.account_id !== user) throw new Refusal(404, "Test not found");
@@ -960,6 +954,8 @@ export const createHandler = (
   const makePrint = async (request: Request, user: string) => {
     const { level } = await readBody(request);
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
+    if (isPrintLocked(await store.membership(user)))
+      throw new Refusal(402, "Tests to print are for members");
     if (!printsLeft(await store.printsOf(user))) {
       throw new Refusal(
         429,
@@ -976,8 +972,8 @@ export const createHandler = (
     return showPrint(await store.addPrint({ account_id: user, level, questions }));
   };
 
-  const progress = async (user: string) => {
-    const student = await memberOf(user);
+  const progress = async (user: string, app: string | null) => {
+    const student = await memberOf(user, app);
     return student ? await progressOf(student) : { member: false };
   };
 
@@ -997,19 +993,20 @@ export const createHandler = (
         return reply(await setNews(url, new Date(now()).toISOString()));
       if (route === "POST /mail-allow") return reply(await setNews(url, null));
       const user = await store.userId(request);
-      if (route === "GET ") return reply(await list(user));
+      const app = request.headers.get("x-numblitz-app");
+      if (route === "GET ") return reply(await list(user, app));
       if (route === "POST /code") return reply(await sendCode(request, user));
       if (route === "POST /enter") return reply(await enter(request, user));
       if (!user) throw new Refusal(401, "Sign in first");
       if (route === "POST /student") return reply(await saveStudent(request, user));
       if (route === "POST /access") return reply(await useAccessCode(request, user));
-      if (route === "POST /start") return reply(await start(request, user));
-      if (route === "POST /practice") return reply(await practice(user));
+      if (route === "POST /start") return reply(await start(request, user, app));
+      if (route === "POST /practice") return reply(await practice(user, app));
       if (route === "POST /save") return reply(await save(request, user));
       if (route === "POST /finish") return reply(await end(request, user));
       if (route === "GET /review") return reply(await review(url, user));
       if (route === "GET /ranking") return reply(await ranking(url, user));
-      if (route === "GET /progress") return reply(await progress(user));
+      if (route === "GET /progress") return reply(await progress(user, app));
       if (route === "GET /prints") return reply(await prints(url, user));
       if (route === "POST /prints") return reply(await makePrint(request, user));
       throw new Refusal(404, "Not Found");

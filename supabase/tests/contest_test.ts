@@ -15,9 +15,9 @@ import {
 import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
 import { gradeTest, isCorrectAnswer } from "../functions/contest/grade.ts";
 import {
-  type AccessCode,
   buildClear,
   type Code,
+  type CodeUse,
   type Contest,
   createHandler,
   type Entry,
@@ -305,19 +305,14 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const HOUR = 3_600_000;
 const OPENS = Date.parse("2027-02-20T13:00:00Z");
 
-const NO_ACCESS = {
-  free_until: null,
-  access_code: null,
-  access: null,
-  code_tries: 0,
-  tried_at: null,
-};
-
 const STEPS = "@match plus(a, b)\n@answer {a + b}\n@step Add {a} and {b}.\n@math ${a} + {b} = {a + b}$";
 
 const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   let time = OPENS;
-  let member = false;
+  /** Who pays, when free access ends, and what a code gives. */
+  const paying = new Set<string>();
+  const free = new Map<string, string>();
+  const access = { locksPrints: false, use: "used" as CodeUse, given: "" };
   const contest: Contest = {
     id: id(1),
     title: "Practice contest",
@@ -340,14 +335,12 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     token: id(n + 50),
     agreed_at: contest.opens_at,
     confirm_mail: "mail 0",
-    ...NO_ACCESS,
   });
   const students = [student(11, "ann", "Maya Patel"), student(12, "bob", "Leo")];
   const accounts = new Map([["ann@example.com", "ann"], ["bob@example.com", "bob"]]);
   /** Who uses each account, in a competition or not. */
   const names = new Map<string, Pick<Student, "name" | "grade">>();
   const codes: Code[] = [];
-  const accessCodes: AccessCode[] = [];
   const mails: Mail[] = [];
   /** How many emails went out today. */
   const mailbox = { today: 0, isFull: false, refuses: "" };
@@ -377,7 +370,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       Promise.resolve(structuredClone(students.find((x) => x.token === token) ?? null)),
     addStudent: (values) => {
       if (students.some((x) => x.account_id === values.account_id)) return Promise.resolve(null);
-      const added = { ...values, ...NO_ACCESS, confirm_mail: null, id: id(20 + students.length) };
+      const added = { ...values, confirm_mail: null, id: id(20 + students.length) };
       students.push(added);
       return Promise.resolve(added);
     },
@@ -430,18 +423,22 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
           entries.find((x) => x.contest_id === contest && x.student_id === student) ?? null,
         ),
       ),
-    isMember: () => Promise.resolve(member),
-    accessCode: (code) => {
-      const found = accessCodes.find((x) => x.code === code);
-      const used = students.filter((x) => x.access_code === code).length;
-      return Promise.resolve(found ? { ...found, used } : null);
+    membership: (user) =>
+      Promise.resolve({
+        free_until: free.get(user) ?? null,
+        paid_until: paying.has(user) ? contest.results_at : null,
+        is_on: true,
+        is_live: true,
+        is_owner: false,
+        prints_locked: access.locksPrints,
+      }),
+    useAccessCode: (user, code) => {
+      access.given = code;
+      if (access.use === "used") free.set(user, contest.results_at);
+      return Promise.resolve(access.use);
     },
-    changeStudent: (id, values) => {
-      const student = students.find((x) => x.id === id)!;
-      Object.assign(student, values);
-      student.access = accessCodes.find((x) => x.code === student.access_code) ?? null;
-      return Promise.resolve();
-    },
+    changeStudent: (id, values) =>
+      Promise.resolve(void Object.assign(students.find((x) => x.id === id)!, values)),
     recentTests: () => Promise.resolve([]),
     unmade: () => Promise.resolve(made ? [] : [contest]),
     versions: () => Promise.resolve(VERSIONS),
@@ -533,23 +530,24 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     },
     () => time,
   );
-  const call = async (user: string | null, path: string, body?: unknown) => {
+  const call = async (user: string | null, path: string, body?: unknown, app?: string) => {
     const response = await handle(
       new Request(`https://x.test/functions/v1/contest${path}`, {
         method: body ? "POST" : "GET",
-        headers: user ? { Authorization: user } : {},
+        headers: { ...(user && { Authorization: user }), ...(app && { "X-NumBlitz-App": app }) },
         body: body ? JSON.stringify(body) : undefined,
       }),
     );
     return { status: response.status, body: await response.json() };
   };
   return {
-    accessCodes,
+    access,
     accounts,
     call,
     codes,
     contest,
     entries,
+    free,
     names,
     others,
     students,
@@ -560,7 +558,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     stopped,
     quizzes,
     wait: (milliseconds: number) => time += milliseconds,
-    join: () => member = true,
+    join: () => ["ann", "bob"].forEach((user) => paying.add(user)),
     start: async (user: string) => {
       // The page lists the contests first, which also makes the questions.
       await call(user, "");
@@ -998,54 +996,49 @@ Deno.test("takes sign-ups only with a name, a grade and an email, for a tourname
   same((await hidden.call(null, "/code", { ...good, email: "cat@b.co" })).status, 200);
 });
 
-Deno.test("gives the membership for free with an access code", async () => {
-  const { accessCodes, call, start, students, wait } = setUp({ members_only: true });
-  const code: AccessCode = {
-    code: "7KQ4XWPD",
-    free_until: new Date(OPENS + 20 * HOUR).toISOString(),
-    places: 1,
-    off: false,
-    used: 0,
-  };
-  accessCodes.push(code, { ...code, code: "ZZZZ2222", off: true });
-  const use = async (user: string | null, text: unknown) =>
-    (await call(user, "/access", { code: text })).status;
-  same([await use(null, code.code), await use("cat", code.code)], [401, 403]);
-  same((await start("ann")).status, 402);
-  same([await use("ann", "ZZZZ2222"), await use("ann", 5)], [422, 422]);
-  same((await start("ann")).status, 402);
-  for (let i = 0; i < 2; i++) same(await use("ann", " 7kq4-xwpd "), 200);
-  const { member, free_until } = (await call("ann", "")).body;
-  same([member, free_until], [true, code.free_until]);
+Deno.test("gives the membership for free with an access code, without a student too", async () => {
+  const { access, call, start } = setUp({ members_only: true });
+  const use = async (user: string | null, code: unknown) =>
+    (await call(user, "/access", { code })).status;
+  same([await use(null, "7KQ4XWPD"), (await start("ann")).status], [401, 402]);
+  for (const [answer, status] of [["wrong", 422], ["ended", 410], ["full", 409], ["wait", 429]] as const) {
+    access.use = answer;
+    same([await use("ann", "7KQ4XWPD"), (await start("ann")).status], [status, 402]);
+  }
+  same([await use("ann", 5), access.given], [429, ""]);
+  access.use = "used";
+  same([await use("ann", " 7kq4-xwpd "), access.given], [200, "7KQ4XWPD"]);
+  same((await call("ann", "")).body.member, true);
   same((await start("ann")).status, 200);
-
-  // Only one place. Bob then gets access of his own.
-  same([await use("bob", code.code), (await start("bob")).status], [409, 402]);
-  students[1].free_until = new Date(OPENS + 30 * HOUR).toISOString();
-  same((await start("bob")).status, 200);
-  wait(20 * HOUR);
-  same((await call("ann", "")).body.member, false);
-  same((await call("bob", "")).body.member, true);
-  same(await use("bob", code.code), 410);
+  same([await use("cat", "7KQ4XWPD"), (await call("cat", "")).body.member], [200, true]);
 });
 
-Deno.test("stops guesses of access codes for a day", async () => {
-  const { accessCodes, call, wait } = setUp();
-  accessCodes.push({
-    code: "7KQ4XWPD",
-    free_until: new Date(OPENS + 99 * HOUR).toISOString(),
-    places: 9,
-    off: false,
-    used: 0,
-  });
-  const use = async (code: string) => (await call("ann", "/access", { code })).status;
-  for (let i = 0; i < 10; i++) {
-    same(await use("AAAAAAAA"), 422);
-    wait(60_000);
-  }
-  same(await use("7KQ4XWPD"), 429);
-  wait(24 * HOUR);
-  same(await use("7KQ4XWPD"), 200);
+Deno.test("counts what was paid on the website only there, and free access in the iPhone app too", async () => {
+  const { call, free, join } = setUp({ members_only: true });
+  const isMember = async (app?: string) => {
+    const [list, progress] = [await call("ann", "", undefined, app), await call("ann", "/progress", undefined, app)];
+    same(list.body.member, progress.body.member);
+    return list.body.member;
+  };
+  same([await isMember(), await isMember("ios")], [false, false]);
+  join();
+  same([await isMember(), await isMember("ios")], [true, false]);
+  same((await call("ann", "/start", { contest: id(1) }, "ios")).status, 402);
+  same((await call("ann", "/practice", {}, "ios")).status, 402);
+  free.set("ann", new Date(OPENS + HOUR).toISOString());
+  same(await isMember("ios"), true);
+});
+
+Deno.test("can keep new tests to print for members, but never the ones already made", async () => {
+  const { access, call, join } = setUp();
+  const make = () => call("ann", "/prints", { level: "middle" });
+  const { id } = (await make()).body;
+  access.locksPrints = true;
+  same((await make()).status, 402);
+  const { locked, tests } = (await call("ann", "/prints")).body;
+  same([locked, tests.length, (await call("ann", `/prints?id=${id}`)).status], [true, 1, 200]);
+  join();
+  same([(await call("ann", "/prints")).body.locked, (await make()).status], [false, 200]);
 });
 
 const DAY = 24 * HOUR;
@@ -1219,7 +1212,7 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   const { call, wait } = setUp();
   const make = (user: string | null, level: string) => call(user, "/prints", { level });
   same([(await make(null, "middle")).status, (await call(null, "/prints")).status], [401, 401]);
-  same((await call("ann", "/prints")).body, { tests: [], left: MOST_PRINTS_A_MONTH });
+  same((await call("ann", "/prints")).body, { tests: [], left: MOST_PRINTS_A_MONTH, locked: false });
   same((await make("ann", "high")).status, 422);
 
   const { status, body: test } = await make("ann", "middle");
@@ -1229,6 +1222,7 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   same((await call("ann", "/prints")).body, {
     tests: [{ id, level, created_at }],
     left: MOST_PRINTS_A_MONTH - 1,
+    locked: false,
   });
   // It stays the same test, and nobody else's.
   const { steps, ...again } = (await call("ann", `/prints?id=${id}`)).body;

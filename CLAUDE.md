@@ -62,10 +62,23 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 - Resend's free plan sends 100 emails a day, until midnight UTC, and 10 a second. The second emails stop at 60 a day, so that codes can still go out.
 - One internet connection can sign in 30 times at once, then once every 10 seconds (Supabase's `/auth/v1/verify`). The app waits for its turn by itself (`lib/patientFetch.ts`). Don't raise that limit: it also keeps people from guessing codes.
 - A code and the name with it are deleted after a day, whenever the function is asked for the list, which `contest-chores` does.
-- Nobody can pay yet: charging waits until the owner is confident in the system. Until then, access is free through a row in `access_codes` (students, end date) or `free_until` on one student. Its migration explains how to extend or stop access. Codes must be random, and never in git.
+- Members get their access from the function `membership`, below. `contest` only asks the database function `membership_of`.
 - To families these are virtual number sense competitions. Students compete or take a test; they don't "play".
 - Others see only "Maya P.", the grade and the score. Showing a full name would need a stronger proof that the parent agreed.
 - `RESEND_API_KEY` is a key of Resend, which sends the emails from `numblitz.shanthatos.dev`.
+
+## The membership
+
+`supabase/functions/membership` takes $10 a month for one student through Stripe, and gives free access. **Nobody can pay until the owner says yes.** The switches are in `private.membership_switch`, which no Edge Function can change. The migration `add_memberships` in `numblitz-app` explains them.
+
+- Deploy it with `verify_jwt` off, because Stripe and the hourly job `membership-chores` send no key. It imports files of `contest` and `problems`, so deploy it after changing `contest/rest.ts` or `problems/retry.ts`.
+- `STRIPE_SECRET_KEY` is a function secret. Only the owner enters it. With a test key no money moves, and only the `testers` can pay. With a real key only the switch lets people pay. The function makes the price, the page to cancel and the webhook at Stripe by itself, once for each key.
+- What Stripe sends is only a hint. We always ask Stripe itself before we change anything, so there is no webhook secret.
+- Families pay, change the card and cancel on Stripe's pages. We save no card number.
+- A paid month counts 3 more days while a renewal is pending, and 7 days after a payment that failed. Canceling keeps the paid month. A deleted account and a dispute at the bank end the payments at once.
+- Whoever pays has agreed to the terms first. We save when, and which version.
+- Free access is a row in `membership_gifts` (by email, also before there is an account) or a code in `access_codes`. The owner gives both on `/membership/give`. Codes must be random, and never in git.
+- Another plan, such as a yearly one, is one more line in `PLANS`. Changing the price keeps the old one for those who pay already, and the terms promise an email 30 days before.
 
 ## Emails to the owner
 
