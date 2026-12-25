@@ -28,7 +28,15 @@ import {
   type Version,
 } from "./build.ts";
 import { gradeTest } from "./grade.ts";
-import { codeMail, confirmMail, MINUTES_TO_ENTER, type Mailer, signInMail } from "./mail.ts";
+import {
+  codeMail,
+  confirmMail,
+  type Mail,
+  type Mailer,
+  MINUTES_TO_ENTER,
+  OutOfMail,
+  signInMail,
+} from "./mail.ts";
 import { publicName, readName } from "./names.ts";
 import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
 
@@ -40,6 +48,10 @@ const DAY_MS = 24 * 3_600_000;
 /** So that nobody can fill a stranger's inbox. */
 const MOST_CODES_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
+/** The free plan of our mail service sends 100 emails a day. Above this, the codes come first. */
+const BUSY_MAIL_DAY = 60;
+/** So that whoever opens the page doesn't wait long. */
+const CONFIRMS_AT_ONCE = 10;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
 const MOST_ACCESS_TRIES_A_DAY = 10;
@@ -78,8 +90,8 @@ export interface Student {
   token: string;
   /** When the parent said yes. */
   agreed_at: string;
-  /** The second email, which goes out a day after the yes. */
-  confirm_mail: string;
+  /** The id of the second email, which goes out a day after the yes. */
+  confirm_mail: string | null;
   /** Free access given to this student alone. */
   free_until: string | null;
   /** The access code that was used, and until when it gives free access. */
@@ -92,7 +104,7 @@ export interface Student {
 
 export type NewStudent = Pick<
   Student,
-  "account_id" | "name" | "grade" | "parent_email" | "token" | "agreed_at" | "confirm_mail"
+  "account_id" | "name" | "grade" | "parent_email" | "token" | "agreed_at"
 >;
 
 /** Gives the membership to a number of students, until a date. */
@@ -171,8 +183,12 @@ export interface Store {
   codesFor(email: string): Promise<Pick<Code, "sent_at">[]>;
   /** Counts one more try. False if another try came in between. */
   countTry(code: Code): Promise<boolean>;
+  /** For a code that couldn't be sent. */
+  forgetCode(id: string): Promise<void>;
   /** Deletes the codes sent before this time, with the names in them. */
   forgetCodes(before: string): Promise<void>;
+  /** Students whose parent agreed before this time and has no second email yet, oldest first. */
+  unconfirmed(before: string, count: number): Promise<Student[]>;
   entriesOf(student: string): Promise<EntrySummary[]>;
   student(id: string): Promise<Student | null>;
   entry(id: string): Promise<Entry | null>;
@@ -182,7 +198,7 @@ export interface Store {
   accessCode(code: string): Promise<AccessCode | null>;
   changeStudent(
     id: string,
-    values: Partial<Pick<Student, "access_code" | "code_tries" | "tried_at">>,
+    values: Partial<Pick<Student, "access_code" | "code_tries" | "tried_at" | "confirm_mail">>,
   ): Promise<void>;
   /** The contests that still need their questions. */
   unmade(): Promise<Pick<Contest, "id" | "level">[]>;
@@ -350,6 +366,26 @@ export const createHandler = (
   const forgetCodes = () => store.forgetCodes(new Date(now() - DAY_MS).toISOString());
 
   /**
+   * The law wants a second email to the parent, some time after the yes. An hourly job asks for the
+   * list, so that these go out even when nobody opens the page.
+   */
+  const sendConfirms = async () => {
+    if (!mailer) return;
+    const before = new Date(now() - DAY_MS).toISOString();
+    for (const student of await store.unconfirmed(before, CONFIRMS_AT_ONCE)) {
+      try {
+        const { id, today } = await mailer.send(confirmMail(student));
+        await store.changeStudent(student.id, { confirm_mail: id });
+        if (today >= BUSY_MAIL_DAY) return;
+      } catch (error) {
+        // One address that doesn't work must not hold up the others.
+        console.error(error);
+        if (error instanceof OutOfMail) return;
+      }
+    }
+  };
+
+  /**
    * Makes the test of each new contest once, so that everyone gets the same questions. A contest
    * must stay hidden until someone has read them.
    */
@@ -377,6 +413,7 @@ export const createHandler = (
   /** Works without signing in too, so that anyone can see what is coming. */
   const list = async (user: string | null) => {
     await forgetCodes().catch(console.error);
+    await sendConfirms().catch(console.error);
     await makeTests().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
@@ -423,6 +460,18 @@ export const createHandler = (
     return { name, grade };
   };
 
+  const sendMail = async (to: Mailer, mail: Mail) => {
+    try {
+      await to.send(mail);
+    } catch (error) {
+      if (!(error instanceof OutOfMail)) throw error;
+      console.error(error.message);
+      const midnight = new Date(Math.ceil(now() / DAY_MS) * DAY_MS);
+      const hour = midnight.toLocaleTimeString("en-US", { timeZone: "America/Chicago", hour: "numeric" });
+      throw new Refusal(429, `We can't send more emails today. Try again after ${hour} Texas time`);
+    }
+  };
+
   const sendCode = async (request: Request, user: string | null) => {
     const body = await readBody(request);
     const student = body.name === undefined ? null : readStudent(body);
@@ -458,7 +507,16 @@ export const createHandler = (
       name: student?.name ?? null,
       grade: student?.grade ?? null,
     });
-    await mailer.send(student ? codeMail({ ...student, email }, code) : signInMail(email, code));
+    try {
+      await sendMail(
+        mailer,
+        student ? codeMail({ ...student, email }, { id, code }) : signInMail(email, { id, code }),
+      );
+    } catch (error) {
+      // Or else asking again would have to wait for a code that never comes.
+      await store.forgetCode(id).catch(console.error);
+      throw error;
+    }
     return { id };
   };
 
@@ -481,21 +539,15 @@ export const createHandler = (
     let student = await store.studentOf(account);
     if (!student && code.name !== null && code.grade !== null) {
       if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
-      const agreed = {
+      const added = await store.addStudent({
         account_id: account,
         name: code.name,
         grade: code.grade,
         parent_email: code.email,
         token: crypto.randomUUID(),
-      };
-      // First the email, because the law wants it for every yes.
-      const confirm_mail = await mailer.send(confirmMail(agreed, new Date(now() + DAY_MS)));
-      const agreed_at = new Date(now()).toISOString();
-      student = await store.addStudent({ ...agreed, agreed_at, confirm_mail });
-      if (!student) {
-        await mailer.cancel(confirm_mail);
-        student = await store.studentOf(account);
-      }
+        agreed_at: new Date(now()).toISOString(),
+      });
+      student = added ?? (await store.studentOf(account));
     }
     return { token, student: student?.name ?? null };
   };
@@ -514,8 +566,6 @@ export const createHandler = (
   const forget = async (request: Request) => {
     const student = await studentWith((await readBody(request)).token);
     await store.forget(student);
-    // Everything is deleted by now, so this must not look like a failure.
-    await mailer?.cancel(student.confirm_mail).catch(console.error);
     return { forgotten: true };
   };
 

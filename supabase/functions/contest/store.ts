@@ -158,7 +158,12 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       });
       return ((await response.json()) as Code[]).length > 0;
     },
+    forgetCode: (id) => remove(`tournament_codes?id=eq.${id}`),
     forgetCodes: (before) => remove(`tournament_codes?sent_at=lt.${before}`),
+    unconfirmed: (before, count) =>
+      read<Student>(
+        `${STUDENTS}&confirm_mail=is.null&agreed_at=lt.${before}&order=agreed_at&limit=${count}`,
+      ),
     entriesOf: (student) =>
       read<EntrySummary>(
         `tournament_entries?select=id,contest_id,student_id,finished_at,score&student_id=eq.${student}`,
