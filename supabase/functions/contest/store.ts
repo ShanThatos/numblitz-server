@@ -3,7 +3,7 @@
 import type { Trick } from "../problems/generator.ts";
 import { retry } from "../problems/retry.ts";
 import type { Question, Version } from "./build.ts";
-import type { Contest, Entry, EntrySummary, RankedEntry, Store, Student } from "./handler.ts";
+import type { Code, Contest, Entry, EntrySummary, RankedEntry, Store, Student } from "./handler.ts";
 
 interface Options {
   method?: string;
@@ -47,6 +47,20 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   const change = (path: string, body: unknown) =>
     retry(async () => void (await send(path, { method: "PATCH", body })));
 
+  const remove = (path: string) =>
+    retry(async () => void (await send(path, { method: "DELETE" })));
+  const auth = (path: string, body?: unknown) =>
+    fetch(`${supabaseUrl}/auth/v1/${path}`, {
+      method: body ? "POST" : "GET",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "Content-Type": "application/json",
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(5000),
+    });
+
   return {
     async userId(request) {
       const authorization = request.headers.get("Authorization");
@@ -67,43 +81,52 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     contests: () => read<Contest>(`contests?select=${CONTEST}&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`tournament_students?account_id=eq.${user}`),
     studentWith: (token) => readOne<Student>(`tournament_students?token=eq.${token}`),
-    async signUp(student) {
-      const changed = await send(
-        `tournament_students?account_id=eq.${student.account_id}&agreed_at=is.null`,
-        // A new token, so that an email to a mistyped address stops working.
-        {
-          method: "PATCH",
-          body: {
-            ...student,
-            token: crypto.randomUUID(),
-            asked_at: null,
-            signed_up_at: new Date().toISOString(),
-          },
-          prefer: "return=representation",
-        },
-      );
-      const [old] = (await changed.json()) as Student[];
-      if (old) return old;
-      const added = await send("tournament_students?on_conflict=account_id", {
+    async addStudent(student) {
+      const response = await send("tournament_students?on_conflict=account_id", {
         method: "POST",
         body: student,
         prefer: "return=representation,resolution=ignore-duplicates",
       });
-      return ((await added.json()) as Student[]).at(0) ?? null;
+      return ((await response.json()) as Student[]).at(0) ?? null;
     },
-    asked: (student, asks, asked_at) => change(`tournament_students?id=eq.${student}`, { asks, asked_at }),
-    agree: (student, agreed_at, confirm_mail) =>
-      change(`tournament_students?id=eq.${student}&agreed_at=is.null`, { agreed_at, confirm_mail }),
-    forget: (student) =>
-      retry(async () => void (await send(`tournament_students?id=eq.${student}`, { method: "DELETE" }))),
-    forgetUnanswered: (before) =>
-      retry(async () =>
-        void (await send(
-          "tournament_students?agreed_at=is.null" +
-            `&or=(asked_at.lt.${before},and(asked_at.is.null,signed_up_at.lt.${before}))`,
-          { method: "DELETE" },
-        ))
+    async forget({ id, parent_email }) {
+      await remove(`tournament_codes?email=eq.${encodeURIComponent(parent_email)}`);
+      await remove(`tournament_students?id=eq.${id}`);
+    },
+    async accountWith(email) {
+      // The filter also finds longer addresses that contain this one.
+      const { users } = await retry(async () => {
+        const answer = await auth(`admin/users?per_page=1000&filter=${encodeURIComponent(email)}`);
+        if (!answer.ok) throw new Error(`looking up an account: ${answer.status}`);
+        return (await answer.json()) as { users: { id: string; email?: string }[] };
+      });
+      return users.find((user) => user.email?.toLowerCase() === email)?.id ?? null;
+    },
+    async signIn(email) {
+      // The code has shown that the address is theirs. An address that has an account is refused.
+      const made = await auth("admin/users", { email, email_confirm: true });
+      if (!made.ok && made.status !== 422) throw new Error(`making an account: ${made.status}`);
+      await made.body?.cancel();
+      const link = await auth("admin/generate_link", { type: "magiclink", email });
+      if (!link.ok) throw new Error(`signing in: ${link.status}`);
+      const { id, hashed_token } = (await link.json()) as { id: string; hashed_token: string };
+      return { account: id, token: hashed_token };
+    },
+    addCode: async (code) => void (await send("tournament_codes", { method: "POST", body: code })),
+    code: (id) => readOne<Code>(`tournament_codes?id=eq.${id}`),
+    codesFor: (email) =>
+      read<Pick<Code, "sent_at">>(
+        `tournament_codes?select=sent_at&email=eq.${encodeURIComponent(email)}&order=sent_at.desc`,
       ),
+    async countTry({ id, tries }) {
+      const response = await send(`tournament_codes?id=eq.${id}&tries=eq.${tries}`, {
+        method: "PATCH",
+        body: { tries: tries + 1 },
+        prefer: "return=representation",
+      });
+      return ((await response.json()) as Code[]).length > 0;
+    },
+    forgetCodes: (before) => remove(`tournament_codes?sent_at=lt.${before}`),
     entriesOf: (student) =>
       read<EntrySummary>(
         `tournament_entries?select=id,contest_id,student_id,finished_at,score&student_id=eq.${student}`,
