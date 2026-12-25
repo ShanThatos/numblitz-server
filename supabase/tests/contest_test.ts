@@ -402,6 +402,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const contest: Contest = {
     id: id(1),
     title: "Practice contest",
+    subject: "number_sense",
     level: "elementary",
     minutes: 10,
     opens_at: new Date(OPENS).toISOString(),
@@ -577,6 +578,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
         entries.filter((x) => x.finished_at).map((x) => ({
           score: x.score!,
           missed: x.missed!,
+          correct: x.correct!,
           grade: x.grade,
           student: students.find((s) => s.id === x.student_id)!,
         })),
@@ -1031,8 +1033,7 @@ const newsFor = (n: number, kind: News["kind"]): News => ({
   parent_email: `parent${n}@example.com`,
   mail_token: id(90),
   opens_at: "2027-02-20T15:00:00+00:00",
-  closes_at: "2027-02-20T22:50:00+00:00",
-  minutes: 10,
+  tests: [{ subject: "number_sense", closes_at: "2027-02-20T22:50:00+00:00", minutes: 10 }],
 });
 
 Deno.test("reminds a parent, and says when results are out, without telling them", async () => {
@@ -1049,6 +1050,22 @@ Deno.test("reminds a parent, and says when results are out, without telling them
     ok(mail.headers!["List-Unsubscribe"].endsWith(`/contest/mail-stop?token=${id(90)}>`));
   }
   ok(reminder.key !== results.key);
+});
+
+Deno.test("names each test of the competition in the reminder", async () => {
+  const { call, mails, news } = setUp();
+  const reminder = newsFor(11, "reminder");
+  const math = { subject: "math" as const, closes_at: "2027-02-20T22:20:00+00:00", minutes: 40 };
+  news.push({ ...reminder, tests: [...reminder.tests, math] }, { ...reminder, tests: [math] });
+  await call(null, "/mail", {});
+  same(mails.map(({ subject }) => subject), [
+    "Number sense and general math competition on Saturday, February 20",
+    "General math competition on Saturday, February 20",
+  ]);
+  ok(mails[0].text.includes(
+    "Number sense takes 10 minutes: start by 4:50 PM. General math takes 40 minutes: start by 4:20 PM.",
+  ));
+  ok(mails[1].text.includes("from 9 AM to 4:20 PM Texas time. The test takes 40 minutes."));
 });
 
 Deno.test("leaves emails for codes, and tries only what can still arrive again", async () => {
@@ -1253,6 +1270,7 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
     name: "Maya Patel",
     to_fix: [{ trick: "times_5" }],
     tests: [],
+    math_tests: [],
     practice: { questions: 80, minutes: 10, running: false, tests: [] },
     math_practice: null,
   });
@@ -1268,6 +1286,60 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
   same(later.to_fix, [{ trick: entries[0].questions[0].name }]);
   same(later.tests, [{ entry, opens_at: new Date(OPENS).toISOString(), score: -4 }]);
   same((await call("bob", "/progress")).body.to_fix, []);
+});
+
+Deno.test("runs a general math contest beside number sense", async () => {
+  const { call, contest, entries, join, others, start, students, wait } = setUp({
+    subject: "math",
+    level: "middle",
+    minutes: 40,
+  });
+  for (const student of students) student.grade = 7;
+  others.push({ ...contest, id: id(2), subject: "number_sense", minutes: 10 });
+  const { status, body } = await start("ann");
+  same(
+    [status, body.milliseconds_left, body.questions.length, body.points],
+    [200, 2_400_000, 50, MATH_POINTS],
+  );
+  for (const hidden of ["name", "answer", "written"]) ok(!(hidden in body.questions[0]));
+  // The other subject has its own test, for the same student.
+  same((await call("ann", "/start", { contest: id(2) })).status, 200);
+  entries.pop();
+
+  type Listed = { id: string; questions: number; suits: boolean };
+  const { contests, math_contests } = (await call("ann", "")).body;
+  same(contests.map((x: Listed) => [x.id, x.questions]), [[id(2), 80]]);
+  same(math_contests.map((x: Listed) => [x.id, x.questions, x.suits]), [[id(1), 50, true]]);
+
+  // Both get 10 points. Bob had none wrong, and what he skipped doesn't matter.
+  const { questions } = entries[0];
+  const right = (i: number) => questions[i].answer;
+  const wrong = (i: number) => right(i) === "A" ? "B" : "A";
+  await call("ann", "/save", { entry: body.entry, changes: { 0: wrong(0) } });
+  await call("ann", "/finish", {
+    entry: body.entry,
+    answers: [...[0, 1, 2, 3].map(right), ...[4, 5, 6, 7, 8].map(wrong)],
+  });
+  const { entry } = (await start("bob")).body;
+  same(entries[1].questions, questions);
+  await call("bob", "/finish", { entry, changes: { 10: right(10), 11: right(11) } });
+  same((await call("ann", `/review?entry=${body.entry}`)).body.out, false);
+
+  wait(38 * HOUR);
+  const ranking = (await call("ann", `/ranking?contest=${id(1)}`)).body;
+  type Ranked = { name: string; score: number; missed: number };
+  same(ranking.entries.map((x: Ranked) => [x.name, x.score, x.missed]), [["Leo", 10, 0], ["Maya P.", 10, 5]]);
+  const review = (await call("ann", `/review?entry=${body.entry}`)).body;
+  same([review.score, review.points], [10, MATH_POINTS]);
+  ok(review.steps[4]);
+  join();
+  const progress = (await call("ann", "/progress")).body;
+  same([progress.tests, progress.math_tests.map(({ score }: Ranked) => score)], [[], [10]]);
+});
+
+Deno.test("keeps general math contests to grade 6 and up", async () => {
+  const { start } = setUp({ subject: "math", level: "middle", minutes: 40 });
+  same((await start("ann")).status, 403);
 });
 
 Deno.test("gives members practice tests, with the solutions right after", async () => {

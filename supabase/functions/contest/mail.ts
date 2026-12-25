@@ -2,7 +2,7 @@
 // the first email, typed on the website, and a second email later that says how to take it back.
 
 import { retry } from "../problems/retry.ts";
-import type { News, Student } from "./handler.ts";
+import type { News, Student, Subject } from "./handler.ts";
 import { publicName } from "./names.ts";
 
 export interface Mail {
@@ -134,9 +134,26 @@ const inTexas = (iso: string, options: Intl.DateTimeFormatOptions) =>
 const hourOf = (iso: string) =>
   inTexas(iso, { hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(/\s/g, " ");
 
+const SUBJECTS: Record<Subject, string> = { number_sense: "number sense", math: "general math" };
+const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/** When each test can start, and how long it takes. */
+const planOf = ({ opens_at, tests }: Pick<News, "opens_at" | "tests">) => {
+  const [first] = tests;
+  const from = hourOf(opens_at);
+  if (tests.length === 1) {
+    return `Start any time from ${from} to ${hourOf(first.closes_at)} Texas time. ` +
+      `The test takes ${first.minutes} minutes.`;
+  }
+  const each = tests.map(({ subject, closes_at, minutes }) =>
+    `${capital(SUBJECTS[subject])} takes ${minutes} minutes: start by ${hourOf(closes_at)}.`
+  );
+  return `There are ${tests.length} tests, to take one or both, from ${from} Texas time. ${each.join(" ")}`;
+};
+
 /** The two emails that a parent can stop. No score, place or full name: those stay on the website. */
 export const newsMail = (
-  { kind, student_id, contest_id, name, parent_email, mail_token, opens_at, closes_at, minutes }: News,
+  { kind, student_id, contest_id, name, parent_email, mail_token, opens_at, tests }: News,
 ): Mail => {
   const [firstName] = name.split(" ");
   const day = inTexas(opens_at, { weekday: "long", month: "long", day: "numeric" });
@@ -151,10 +168,9 @@ export const newsMail = (
     },
     ...(kind === "reminder"
       ? {
-        subject: `Number sense competition on ${day}`,
+        subject: `${capital(tests.map(({ subject }) => SUBJECTS[subject]).join(" and "))} competition on ${day}`,
         paragraphs: [
-          `${firstName} can compete on ${day}. Start any time from ${hourOf(opens_at)} to ` +
-          `${hourOf(closes_at)} Texas time. The test takes ${minutes} minutes.`,
+          `${firstName} can compete on ${day}. ${planOf({ opens_at, tests })}`,
         ],
       }
       : {

@@ -31,7 +31,7 @@ const MOST_PRINTED = 10;
 
 /** Without the questions, which are long and have the answers. */
 const CONTEST =
-  "id,title,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
+  "id,title,subject:event,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
 
 type VersionRow = Pick<Version, "trick" | "version" | "kind"> & {
   /** The names of the tricks that make the problems. Without any, `rules` is all of the code. */
@@ -166,7 +166,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       return (await response.json()) as CodeUse;
     },
     changeStudent: (id, values) => change(`tournament_students?id=eq.${id}`, values),
-    unmade: () => read<Pick<Contest, "id" | "level">>("contests?select=id,level&questions=is.null&order=opens_at"),
+    unmade: () =>
+      read<Pick<Contest, "id" | "subject" | "level">>(
+        "contests?select=id,subject:event,level&questions=is.null&order=opens_at",
+      ),
     async versions(kind) {
       const [rows, tricks] = await Promise.all([
         read<VersionRow>(
@@ -189,9 +192,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           : [{ ...find(row.trick), code: rules }],
       }));
     },
-    recentTests: async (level, count) =>
+    recentTests: async (subject, level, count) =>
       (await read<{ questions: Question[] }>(
-        `contests?select=questions&level=eq.${level}&questions=not.is.null&order=opens_at.desc&limit=${count}`,
+        `contests?select=questions&event=eq.${subject}&level=eq.${level}&questions=not.is.null` +
+          `&order=opens_at.desc&limit=${count}`,
       )).map(({ questions }) => questions),
     saveQuestions: (contest, questions) =>
       change(`contests?id=eq.${contest}&questions=is.null`, { questions }),
@@ -237,7 +241,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       read<Entry>(`tournament_entries?contest_id=eq.${contest}&finished_at=is.null`),
     ranked: (contest) =>
       read<RankedEntry>(
-        "tournament_entries?select=score,missed,grade,student:tournament_students(account_id,name,grade)" +
+        "tournament_entries?select=score,missed,correct,grade,student:tournament_students(account_id,name,grade)" +
           `&contest_id=eq.${contest}&finished_at=not.is.null`,
       ),
     testsOf: (student) =>
