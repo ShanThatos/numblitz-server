@@ -523,6 +523,18 @@ Deno.test("doesn't count answers sent after time is up", async () => {
   same(entries[0].score, 10);
 });
 
+Deno.test("grades a test that was left open once its time is over", async () => {
+  const { call, entries, start, wait } = setUp();
+  const { entry } = (await start("ann")).body;
+  await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 4) });
+  const listed = async () => (await call("ann", "")).body.contests[0].entry;
+  wait(600_000);
+  same(await listed(), { id: entry, finished: false, score: null });
+  wait(11_000);
+  same(await listed(), { id: entry, finished: true, score: 20 });
+  same(entries[0].finished_at, new Date(Date.parse(entries[0].started_at) + 600_000).toISOString());
+});
+
 Deno.test("keeps the answers of the device that is ahead", async () => {
   const { call, entries, start } = setUp();
   const { entry } = (await start("ann")).body;
