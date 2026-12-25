@@ -295,6 +295,8 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   });
   const students = [student(11, "ann", "Maya Patel"), student(12, "bob", "Leo")];
   const accounts = new Map([["ann@example.com", "ann"], ["bob@example.com", "bob"]]);
+  /** Who uses each account, in a competition or not. */
+  const names = new Map<string, Pick<Student, "name" | "grade">>();
   const codes: Code[] = [];
   const accessCodes: AccessCode[] = [];
   const mails: Mail[] = [];
@@ -305,6 +307,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const prints: Print[] = [];
   const stopped = new Map<string, string | null>([[id(90), null]]);
   const entries: Entry[] = [];
+  const others: Contest[] = [];
   const quizzes: Quiz[] = [];
   let made: Question[] | null = null;
   let added = 0;
@@ -317,8 +320,8 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   };
   const store: Store = {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
-    contest: (id) => find([contest], id),
-    contests: () => Promise.resolve([contest]),
+    contest: (id) => find([contest, ...others], id),
+    contests: () => Promise.resolve([contest, ...others]),
     studentOf: (user) =>
       Promise.resolve(structuredClone(students.find((x) => x.account_id === user) ?? null)),
     studentWith: (token) =>
@@ -328,6 +331,16 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       const added = { ...values, ...NO_ACCESS, confirm_mail: null, id: id(20 + students.length) };
       students.push(added);
       return Promise.resolve(added);
+    },
+    saveStudent: (user, { name, grade }) => {
+      names.set(user, { name, grade });
+      Object.assign(students.find((x) => x.account_id === user) ?? {}, { name, grade });
+      return Promise.resolve();
+    },
+    childEmail: (parentEmail) => {
+      const children = students.filter((x) => x.parent_email === parentEmail);
+      const [email] = [...accounts].find(([, account]) => account === children[0]?.account_id) ?? [];
+      return Promise.resolve(children.length === 1 && email ? email : null);
     },
     forget: ({ id, account_id, parent_email }) => {
       students.splice(students.findIndex((x) => x.id === id), 1);
@@ -424,6 +437,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
         entries.filter((x) => x.finished_at).map((x) => ({
           score: x.score!,
           missed: x.missed!,
+          grade: x.grade,
           student: students.find((s) => s.id === x.student_id)!,
         })),
       ),
@@ -486,7 +500,10 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     accounts,
     call,
     codes,
+    contest,
     entries,
+    names,
+    others,
     students,
     mails,
     mailbox,
@@ -653,7 +670,7 @@ Deno.test("keeps older students out of an easier test", async () => {
 const codeIn = (mail: Mail) => /code is (\d{6})/.exec(mail.text)![1];
 
 Deno.test("signs a student up with a code from the parent's email", async () => {
-  const { accounts, call, codes, mails, start, students, wait } = setUp();
+  const { accounts, call, codes, mails, names, start, students, wait } = setUp();
   const signUp = { name: " Mary Ann  Smith ", grade: 4, email: "Dana@Example.com" };
   const { status, body: { id } } = await call(null, "/code", signUp);
   same([status, mails[0].to], [200, "dana@example.com"]);
@@ -670,6 +687,7 @@ Deno.test("signs a student up with a code from the parent's email", async () => 
       { token: "sign in dana", student: "Mary Ann Smith" },
     );
   same((await call("dana", "")).body.student, { name: "Mary Ann Smith", grade: 4 });
+  same(names.get("dana"), { name: "Mary Ann Smith", grade: 4 });
   same((await start("dana")).status, 200);
   same((await call("dana", "/code", signUp)).status, 409);
 
@@ -694,22 +712,70 @@ Deno.test("keeps the account of someone who signed in before signing up", async 
   same([students[2].account_id, students[2].parent_email], ["cat", "dana@b.co"]);
 });
 
-Deno.test("signs in with a code, but makes no account that way", async () => {
+Deno.test("signs in with a code, also for the first time", async () => {
   const { accounts, call, mails, students } = setUp();
   const { id } = (await call(null, "/code", { email: "ann@example.com" })).body;
   same(
     (await call(null, "/enter", { id, code: codeIn(mails[0]) })).body,
     { token: "sign in ann", student: "Maya Patel" },
   );
-  const unknown = await call(null, "/code", { email: "new@example.com" });
-  same([unknown.status, Object.keys(unknown.body)], [200, ["id"]]);
-  same([mails.length, accounts.size, students.length], [1, 2, 2]);
+  const first = (await call(null, "/code", { email: "new@example.com" })).body;
+  same(accounts.size, 2);
+  same(
+    (await call(null, "/enter", { id: first.id, code: codeIn(mails[1]) })).body,
+    { token: "sign in new", student: null },
+  );
+  same([accounts.size, students.length], [3, 2]);
 
   // One student for each account: the second child isn't added.
   const other = setUp();
   const again = (await other.call(null, "/code", { name: "Zoe", grade: 2, email: "ann@example.com" })).body;
   const entered = await other.call(null, "/enter", { id: again.id, code: codeIn(other.mails[0]) });
   same([entered.body.student, other.students.length, other.mails.length], ["Maya Patel", 2, 1]);
+});
+
+Deno.test("signs a parent in to the account of their child, unless there are two", async () => {
+  const { accounts, call, mails, students } = setUp();
+  const signIn = async () => {
+    const { id } = (await call(null, "/code", { email: "dana@b.co" })).body;
+    return (await call(null, "/enter", { id, code: codeIn(mails.at(-1)!) })).body.token;
+  };
+  students[0].parent_email = "dana@b.co";
+  same([await signIn(), accounts.size], ["sign in ann", 2]);
+
+  const two = setUp();
+  for (const student of two.students) student.parent_email = "dana@b.co";
+  const { id } = (await two.call(null, "/code", { email: "dana@b.co" })).body;
+  same(
+    (await two.call(null, "/enter", { id, code: codeIn(two.mails[0]) })).body,
+    { token: "sign in dana", student: null },
+  );
+});
+
+Deno.test("changes the name and grade, but not in tests already taken", async () => {
+  const { call, contest, entries, names, others, start, students, wait } = setUp();
+  const { entry } = (await start("ann")).body;
+  await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 2) });
+  same(
+    (await call("ann", "/student", { name: " Maya  Lee", grade: 6 })).body,
+    { name: "Maya Lee", grade: 6 },
+  );
+  same([students[0].name, students[0].grade], ["Maya Lee", 6]);
+
+  // The new grade gives no second test on the same day.
+  others.push({ ...contest, id: id(2), level: "middle" });
+  same((await call("ann", "/start", { contest: id(2) })).status, 409);
+
+  wait(38 * HOUR);
+  const { body } = await call("ann", `/ranking?contest=${id(1)}`);
+  same([body.entries[0].name, body.entries[0].grade], ["Maya L.", 5]);
+
+  // Without competitions, and for older students too.
+  same((await call("cat", "/student", { name: "Zoe", grade: 11 })).status, 200);
+  same(names.get("cat"), { name: "Zoe", grade: 11 });
+  same((await call("cat", "/student", { name: "Zoe", grade: 13 })).status, 422);
+  same((await call("cat", "/student", { name: "7", grade: 3 })).status, 422);
+  same((await call(null, "/student", { name: "Zoe", grade: 3 })).status, 401);
 });
 
 Deno.test("says when no more emails can go out today, and doesn't count that code", async () => {

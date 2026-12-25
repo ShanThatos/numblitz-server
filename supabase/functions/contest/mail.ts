@@ -102,9 +102,10 @@ export const signInMail = (email: string, { id, code }: SentCode): Mail =>
     subject: `Your NumBlitz code is ${code}`,
     code,
     paragraphs: [
-      `It signs you in to NumBlitz and works for ${MINUTES_TO_ENTER} minutes. Not you? Do nothing.`,
+      `It signs you in to NumBlitz and works for ${MINUTES_TO_ENTER} minutes. If you are new, it also ` +
+      "makes your account. Not you? Do nothing.",
     ],
-    links: [],
+    links: [["Privacy policy", PRIVACY]],
   });
 
 export const confirmMail = (
