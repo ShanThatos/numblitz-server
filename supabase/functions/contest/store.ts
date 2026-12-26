@@ -271,12 +271,13 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
     printsOf: (user) =>
       read<PrintSummary>(
-        `printed_tests?select=id,level,created_at&account_id=eq.${user}&order=created_at.desc&limit=${MOST_PRINTS}`,
+        `printed_tests?select=id,subject,level,created_at&account_id=eq.${user}&order=created_at.desc&limit=${MOST_PRINTS}`,
       ),
     print: (id) => readOne<Print>(`printed_tests?id=eq.${id}`),
-    recentPrints: async (user, level, count) =>
+    recentPrints: async (user, { subject, level }, count) =>
       (await read<{ questions: Question[] }>(
-        `printed_tests?select=questions&account_id=eq.${user}&level=eq.${level}&order=created_at.desc&limit=${count}`,
+        `printed_tests?select=questions&account_id=eq.${user}&subject=eq.${subject}&level=eq.${level}` +
+          `&order=created_at.desc&limit=${count}`,
       )).map(({ questions }) => questions),
     printedQuestions: async (since) =>
       (await read<{ questions: Question[] }>(

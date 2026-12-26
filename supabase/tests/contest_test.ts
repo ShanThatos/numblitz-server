@@ -708,12 +708,12 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     printsOf: (user) =>
       Promise.resolve(
         prints.filter((x) => x.account_id === user)
-          .map(({ id, level, created_at }) => ({ id, level, created_at })),
+          .map(({ id, subject, level, created_at }) => ({ id, subject, level, created_at })),
       ),
     print: (id) => find(prints, id),
-    recentPrints: (user, level, count) =>
+    recentPrints: (user, { subject, level }, count) =>
       Promise.resolve(
-        prints.filter((x) => x.account_id === user && x.level === level).slice(0, count)
+        prints.filter((x) => x.account_id === user && x.subject === subject && x.level === level).slice(0, count)
           .map(({ questions }) => questions),
       ),
     printedQuestions: (since) =>
@@ -1581,11 +1581,11 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   same((await make("ann", "high")).status, 422);
 
   const { status, body: test } = await make("ann", "middle");
-  same([status, test.level, test.questions.length], [200, "middle", TEST_LENGTH]);
+  same([status, test.subject, test.level, test.questions.length], [200, "number_sense", "middle", TEST_LENGTH]);
   ok(test.questions.every(({ answer }: Question) => answer));
-  const { id, level, created_at } = test;
+  const { id, subject, level, created_at } = test;
   same((await call("ann", "/prints")).body, {
-    tests: [{ id, level, created_at }],
+    tests: [{ id, subject, level, created_at }],
     left: MOST_PRINTS_A_MONTH - 1,
     locked: false,
   });
@@ -1606,6 +1606,22 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   same([(await make("ann", "middle")).status, (await call("ann", "/prints")).body.left], [429, 0]);
   wait(1);
   same([(await make("ann", "middle")).status, (await call("ann", "/prints")).body.left], [200, 9]);
+});
+
+Deno.test("makes general math tests to print, which count toward the same ten", async () => {
+  const { call } = setUp();
+  const make = (body: object) => call("ann", "/prints", body);
+  same((await make({ subject: "science" })).status, 422);
+  await make({ level: "middle" });
+  const { status, body: test } = await make({ subject: "math" });
+  same([status, test.subject, test.level, test.questions.length], [200, "math", "middle", MATH_LENGTH]);
+  ok(test.questions.every(({ choices, answer }: Question) => choices?.length === 5 && /^[A-E]$/.test(answer)));
+  const { tests, left } = (await call("ann", "/prints")).body;
+  same([tests.map((x: Print) => x.subject), left], [["math", "number_sense"], MOST_PRINTS_A_MONTH - 2]);
+  const { steps, ...again } = (await call("ann", `/prints?id=${test.id}`)).body;
+  same(again, test);
+  same(steps.length, MATH_LENGTH);
+  ok(steps.some(Boolean));
 });
 
 Deno.test("shares no question between a contest and a printed test", async () => {
