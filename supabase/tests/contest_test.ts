@@ -134,7 +134,7 @@ Deno.test("asks plain fractions and decimals, and works them out", () => {
   const value = (tex: string) => {
     const sum = tex
       .replace(/(\d+)\\text\{ R\}\d+/g, "$1")
-      .replace(/(\d*)\\frac\{(\d+)\}\{(\d+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / ${b})`)
+      .replace(/(\d*)\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / (${b}))`)
       .replace(/\\times/g, "*")
       .replace(/\\div/g, "/");
     ok(/^[\d.+*/() -]+$/.test(sum), tex);
@@ -160,7 +160,7 @@ Deno.test("asks plain fractions and decimals, and works them out", () => {
       same(asked.format, format);
       same(asked.any_form, format === "fraction");
 
-      const lines = solvePlain(asked)!.flatMap(({ math }) => math).map(inner);
+      const lines = solvePlain(asked, "choices")!.flatMap(({ math }) => math).map(inner);
       for (const line of lines.filter((x) => !x.includes("text"))) {
         const [left, right] = line.split(" = ");
         ok(near(value(left), value(right)), line);
@@ -199,13 +199,16 @@ Deno.test("never asks the same question twice, however it is written", () => {
 });
 
 Deno.test("works out warm-ups and estimates", () => {
-  const value = (tex: string) =>
-    Number(
-      tex.replaceAll("\\times", "*").replaceAll("\\div", "/").replaceAll("^2", "**2").replace(
-        /^[\d.+\-*/ ]+$/,
-        (sum) => Function(`return ${sum}`)(),
-      ),
-    );
+  const value = (tex: string) => {
+    const sum = tex
+      .replace(/\\sqrt\{(\d+)\}/g, "$1 ** .5")
+      .replace(/(\d*)\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / (${b}))`)
+      .replaceAll("\\times", "*")
+      .replaceAll("\\div", "/")
+      .replace(/\^(\d)/g, "**$1");
+    ok(/^[\d.+\-*/() ]+$/.test(sum), tex);
+    return Function(`return ${sum}`)() as number;
+  };
   for (let run = 0; run < 500; run++) {
     const all = [
       ...makeWarmups("elementary", secureRandomInt),
@@ -214,13 +217,14 @@ Deno.test("works out warm-ups and estimates", () => {
       ...makeEstimates(secureRandomInt),
     ];
     for (const [, asked] of all) {
-      const steps = solvePlain(asked);
+      const steps = solvePlain(asked, "choices");
       ok(steps, `no steps for ${asked.question}`);
+      ok(steps.length <= 4, `too many steps for ${asked.question}`);
       const lines = steps.flatMap(({ math }) => math).map((line) => line.slice(1, -1));
       for (const line of lines) {
-        const [left, right] = line.split("≈")[0].split(" = ");
+        const [left, ...others] = line.split("≈")[0].split(" = ");
         // Decimals such as .1 + .2 are a little off here.
-        if (right) ok(Math.abs(value(left) - value(right)) < 1e-9, line);
+        for (const other of others) ok(Math.abs(value(left) - value(other)) < 1e-9, line);
       }
       const last = lines.at(-1)!;
       if (asked.exact !== undefined) {
@@ -229,6 +233,34 @@ Deno.test("works out warm-ups and estimates", () => {
     }
   }
   same(solvePlain(question("$4$")), null);
+});
+
+Deno.test("gives plain schoolwork only its answer", () => {
+  const warmup = (text: string) => ({ ...question("$1$"), name: "warmup", question: `$${text}$` });
+  const shortcuts = ["36 \\times 25", "186 \\times 5", "735 \\div 15", "60 \\div 2.5", "57 + 98", "82 - 39"];
+  const plain = ["57 + 62", "684 \\div 9", "36 \\times 7", "17 \\div 5", "\\frac{3}{4} \\times \\frac{8}{9}"];
+  for (const text of shortcuts) {
+    ok(solvePlain(warmup(text)), text);
+    // On paper these are plain too.
+    same(solvePlain(warmup(text), "general math"), null);
+  }
+  for (const text of plain) {
+    same(solvePlain(warmup(text)), null);
+    ok(solvePlain(warmup(text), "choices"), text);
+  }
+  const estimate = (text: string, exact: number) => ({ ...warmup(text), name: "estimate", exact });
+  same(solvePlain(estimate("4332 + 1528 - 681", 5179)), null);
+  ok(solvePlain(estimate("349^2", 349 ** 2)));
+
+  // The ways of a trick can tell the tests apart. The wrong choices come from the first way.
+  const codes = new Map([["sum", [
+    "@match plus(a, b)\n@condition test == \"choices\"\n@answer {a + b}\n@step Hidden.\n@math ${a} + {b} = {a + b}$",
+    "@match plus(a, b)\n@condition test == \"general math\"\n@answer {a + b}\n@step Add.\n@math ${a} + {b} = {a + b}$",
+  ].join("\n\n")]]);
+  const sum = { ...question("$5$"), name: "sum", question: "$2 + 3$" };
+  same(stepsFor(codes, sum), null);
+  same(stepsFor(codes, { ...sum, written: "$5$" })?.[0].do, "Add.");
+  same(stepsFor(codes, sum, "choices")?.[0].do, "Hidden.");
 });
 
 Deno.test("never makes a question multiple choice", () => {
@@ -279,7 +311,8 @@ Deno.test("gives every general math question five choices", () => {
       const { choices, answer, written, name, format } = question;
       same([choices!.length, new Set(choices).size, format], [5, 5, "multiplechoice"]);
       same(choices!["ABCDE".indexOf(answer)], written);
-      ok(stepsFor(steps, question), "a made choice hides the steps");
+      ok(stepsFor(steps, question, "choices"), "a made choice hides the steps");
+      same(stepsFor(steps, question) === null, name === "warmup");
       const near = questions.slice(Math.max(0, i - MATH_TRICK_GAP), i);
       ok(name === "warmup" || near.every((x) => x.name !== name), "the trick came back too soon");
       ok(i === 0 || written !== questions[i - 1].written, "two answers in a row are the same");
@@ -534,6 +567,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   /** The emails that are due, and when a parent stopped them. */
   const news: News[] = [];
   const prints: Print[] = [];
+  const printFiles: Record<string, string> = {};
   const stopped = new Map<string, string | null>([[id(90), null]]);
   const entries: Entry[] = [];
   const practiceScores: (PracticeScore & { student: string })[] = [];
@@ -718,6 +752,11 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       ),
     printedQuestions: (since) =>
       Promise.resolve(prints.filter((x) => x.created_at > since).flatMap(({ questions }) => questions)),
+    printFile: (id, file) => Promise.resolve(printFiles[id + file] ?? null),
+    addPrintFiles: (id, files) => {
+      for (const [file, pdf] of Object.entries(files)) printFiles[id + file] ??= pdf;
+      return Promise.resolve();
+    },
     addPrint: (print) => {
       const row = { ...print, id: id(500 + prints.length), created_at: new Date(time).toISOString() };
       prints.unshift(row);
@@ -840,9 +879,9 @@ Deno.test("works out the missed questions, but only once results are out", async
     const { steps, out } = (await call("ann", `/review?entry=${entry}`)).body;
     same([out, steps.length], [true, 80]);
     for (const [i, { name, question }] of questions.entries()) {
-      // These need nothing from the database.
+      // These need nothing from the database, and plain ones have no steps.
       if (["warmup", "estimate"].includes(name) && i < last) {
-        ok(steps[i].length);
+        same(steps[i], solvePlain(questions[i]));
         continue;
       }
       const isWorkedOut = !stepsFail && i < last;
@@ -1530,7 +1569,8 @@ Deno.test("gives members in grades 6 to 8 general math tests", async () => {
   same([review.title, review.score, review.right, review.missed], ["General math practice test", 8, 2, 2]);
   same(review.points, MATH_POINTS);
   same(review.marks.slice(0, 5), ["right", "skipped", "wrong", "right", "not reached"]);
-  ok(review.steps[1] && review.steps[2]);
+  // These are warm-ups, which show only their answer here.
+  same(review.steps.slice(0, 4), [null, null, null, null]);
   const after = (await call("ann", "/progress")).body;
   same(after.math_practice.tests.map(({ score }: Entry) => score), [8]);
   same([after.math_practice.running, after.practice.running, after.practice.tests], [false, true, []]);
@@ -1596,7 +1636,7 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   same(again, test);
   same(steps.length, TEST_LENGTH);
   test.questions.forEach(({ name }: Question, i: number) => {
-    ok(["warmup", "estimate"].includes(name) ? steps[i].length : steps[i] === null || steps[i]);
+    if (["warmup", "estimate"].includes(name)) same(steps[i], solvePlain(test.questions[i]));
   });
   same((await call("bob", `/prints?id=${id}`)).status, 404);
   same((await call("ann", "/prints?id=1")).status, 422);
@@ -1624,6 +1664,27 @@ Deno.test("makes general math tests to print, which count toward the same ten", 
   same(again, test);
   same(steps.length, MATH_LENGTH);
   ok(steps.some(Boolean));
+});
+
+Deno.test("stores the PDFs of a printed test for its owner only", async () => {
+  const { call } = setUp();
+  const { id } = (await call("ann", "/prints", { level: "middle" })).body;
+  const get = async (user: string, file: string) => {
+    const { status, body } = await call(user, `/prints?id=${id}&file=${file}`);
+    return status === 200 ? body.pdf : status;
+  };
+  const put = async (user: string | null, files: unknown) =>
+    (await call(user, "/prints/files", { id, files })).status;
+  same([await get("ann", "test"), await get("ann", "other")], [null, 422]);
+  same([await put(null, { test: "H4sIAA==" }), await put("bob", { test: "H4sIAA==" })], [401, 404]);
+  for (const files of [{ other: "H4sIAA==" }, { test: "<html>" }, { test: 5 }, { test: "H4sI" + "A".repeat(500_000) }])
+    same(await put("ann", files), 422);
+  same(await get("ann", "test"), null);
+  same(await put("ann", { test: "H4sIAA==", key: "H4sIBB==" }), 200);
+  // The first one stays.
+  same(await put("ann", { test: "H4sICC==", all: "H4sIDD==" }), 200);
+  same([await get("ann", "test"), await get("ann", "key"), await get("ann", "all")], ["H4sIAA==", "H4sIBB==", "H4sIDD=="]);
+  same(await get("bob", "test"), 404);
 });
 
 Deno.test("shares no question between a contest and a printed test", async () => {
