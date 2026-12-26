@@ -23,6 +23,8 @@
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
 //   GET  /contest/prints                 the tests that the account made to print
 //   GET  /contest/prints?id=             one of them, with its questions, answers and steps
+//   GET  /contest/prints?id=&file=       its stored PDF, or null: "test", "key" or "all"
+//   POST /contest/prints/files { id, files }  stores the PDFs, which the browser draws
 //   POST /contest/prints     { level }   makes another, or { subject: "math" } for general math
 //
 // The first four and those with `mail` need no sign-in: only the parent's emails have the code and
@@ -230,6 +232,12 @@ export interface Print {
   created_at: string;
 }
 
+/** The PDFs of a printed test: the test, the key with the solutions, and both. */
+export const PRINT_FILES = ["test", "key", "all"] as const;
+export type PrintFile = (typeof PRINT_FILES)[number];
+/** As zipped base64. Real ones have about 100,000 characters or fewer. */
+const MOST_FILE_LENGTH = 400_000;
+
 export type PrintSummary = Pick<Print, "id" | "subject" | "level" | "created_at">;
 
 export interface RankedEntry {
@@ -338,6 +346,9 @@ export interface Store {
   recentPrints(user: string, test: Pick<Print, "subject" | "level">, count: number): Promise<Question[][]>;
   /** What the latest tests made after this time ask, whoever made them. */
   printedQuestions(since: string): Promise<Question[]>;
+  printFile(id: string, file: PrintFile): Promise<string | null>;
+  /** Keeps the ones that are stored already. */
+  addPrintFiles(id: string, files: Partial<Record<PrintFile, string>>): Promise<void>;
   addPrint(print: Pick<Print, "account_id" | "subject" | "level" | "questions">): Promise<Print>;
 }
 
@@ -1074,14 +1085,43 @@ export const createHandler = (
   const showPrint = ({ id, subject, level, created_at, questions }: Print) =>
     ({ id, subject, level, created_at, questions });
 
+  const printOf = async (id: unknown, user: string) => {
+    const print = await store.print(readId(id));
+    if (print?.account_id !== user) throw new Refusal(404, "Test not found");
+    return print;
+  };
+
+  const readPrintFile = (value: string) => {
+    const file = PRINT_FILES.find((x) => x === value);
+    if (!file) throw new Refusal(422, "There is no such file");
+    return file;
+  };
+
+  /** Only the account that sent the files ever gets them back. */
+  const savePrintFiles = async (request: Request, user: string) => {
+    const { id, files } = await readBody(request);
+    const print = await printOf(id, user);
+    const stored: Partial<Record<PrintFile, string>> = {};
+    for (const [name, pdf] of Object.entries(files ?? {})) {
+      const file = readPrintFile(name);
+      // Every zipped file starts like this.
+      if (typeof pdf !== "string" || pdf.length > MOST_FILE_LENGTH || !/^H4sI[\w+/]+=*$/.test(pdf))
+        throw new Refusal(422, "This isn't a PDF of a test");
+      stored[file] = pdf;
+    }
+    if (Object.keys(stored).length) await store.addPrintFiles(print.id, stored);
+    return { done: true };
+  };
+
   const prints = async (url: URL, user: string) => {
     const id = url.searchParams.get("id");
     if (id === null) {
       const [tests, membership] = await Promise.all([store.printsOf(user), store.membership(user)]);
       return { tests, left: printsLeft(tests), locked: isPrintLocked(membership) };
     }
-    const print = await store.print(readId(id));
-    if (print?.account_id !== user) throw new Refusal(404, "Test not found");
+    const print = await printOf(id, user);
+    const file = url.searchParams.get("file");
+    if (file !== null) return { pdf: await store.printFile(print.id, readPrintFile(file)) };
     const codes = await stepsCode();
     return {
       ...showPrint(print),
@@ -1153,6 +1193,7 @@ export const createHandler = (
       if (route === "GET /ranking") return reply(await ranking(url, user));
       if (route === "GET /progress") return reply(await progress(user, app));
       if (route === "GET /prints") return reply(await prints(url, user));
+      if (route === "POST /prints/files") return reply(await savePrintFiles(request, user));
       if (route === "POST /prints") return reply(await makePrint(request, user));
       throw new Refusal(404, "Not Found");
     } catch (error) {
