@@ -1122,7 +1122,8 @@ export const createHandler = (
     const print = await printOf(id, user);
     const file = url.searchParams.get("file");
     if (file !== null) return { pdf: await store.printFile(print.id, readPrintFile(file)) };
-    const codes = await stepsCode();
+    // Without the steps this must fail, because the website stores the solutions that it draws.
+    const codes = await store.stepsCode();
     return {
       ...showPrint(print),
       /** For each question, how to work it out, or null without steps. */
