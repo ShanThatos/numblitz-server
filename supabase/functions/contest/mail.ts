@@ -61,10 +61,11 @@ const COMPETITIONS = "NumBlitz virtual competitions in number sense and general 
 
 const kept = (name: string) =>
   "We save this name, the grade, your email, the sign-in email and the test and practice results, " +
-  `only to run the competitions and practice. Others see "${publicName(name)}", the grade and the score.`;
+  "only to run the competitions and practice. " +
+  `Others see only "${publicName(name)}", the grade and the score.`;
 
-const NEWS = "We may email you before a competition and when its results are out. Those emails have a " +
-  "link that stops them.";
+const NEWS = "We may email you before a competition and when its results are out. Each of those emails " +
+  "has a link that stops them.";
 
 interface SentCode {
   /** Of the row in the database. */
@@ -86,14 +87,14 @@ export const codeMail = ({ name, grade, email }: SignUp, { id, code }: SentCode)
     subject: `Your NumBlitz code is ${code}`,
     code,
     paragraphs: [
-      `It signs up ${name}, grade ${grade}, for ${COMPETITIONS}. ` +
-      `Entering it on our website says that you are the parent or guardian and that ${name} may compete.`,
-      `${kept(name)} You can take this back and delete it at any time.`,
+      `We need your permission to sign up ${name}, grade ${grade}, for ${COMPETITIONS}. ` +
+      `To give it, enter the code on our website within ${MINUTES_TO_ENTER} minutes. By entering it, ` +
+      `you confirm that you are the parent or guardian and that ${name} may compete.`,
+      `${kept(name)} You can take back your permission and delete everything at any time.`,
       NEWS,
-      `We need your permission for this. The code works for ${MINUTES_TO_ENTER} minutes. Not you, or ` +
-      "don't agree? Do nothing. Without the code nobody is signed up, we collect nothing more, and " +
-      "we delete the name and your email within 2 days. Our email service deletes its copy of this " +
-      "email after 30 days.",
+      "If this wasn't you, or you don't agree, do nothing. Without the code, nobody is signed up, we " +
+      "collect nothing more, and we delete the name and your email within 2 days. Our email service " +
+      "deletes its copy of this email after 30 days.",
     ],
     links: [["Privacy policy", PRIVACY]],
   });
@@ -122,11 +123,11 @@ export const confirmMail = (
       `You gave permission for ${name} to take part in ${COMPETITIONS}. ` +
       "You don't need to do anything.",
       kept(name),
-      "Wasn't you, or changed your mind? You can take it back at any time. That deletes the " +
-      "account and everything in it, quiz scores too.",
+      "If this wasn't you, or you changed your mind, you can take back your permission at any time by " +
+      "deleting the account. That deletes everything in it, quiz scores too.",
     ],
     links: [
-      ["Take back and delete", `${SITE}/tournament/permission?token=${token}`],
+      [`Delete ${name.split(" ")[0]}'s account`, `${SITE}/tournament/permission?token=${token}`],
       ["Privacy policy", PRIVACY],
     ],
   });
@@ -140,18 +141,22 @@ const hourOf = (iso: string) =>
 const SUBJECTS: Record<Subject, string> = { number_sense: "number sense", math: "general math" };
 const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
-/** When each test can start, and how long it takes. */
-const planOf = ({ opens_at, tests }: Pick<News, "opens_at" | "tests">) => {
+/** When each test can start, and how long it takes, in paragraphs. */
+const planOf = (name: string, day: string, { opens_at, tests }: Pick<News, "opens_at" | "tests">) => {
   const [first] = tests;
   const from = hourOf(opens_at);
   if (tests.length === 1) {
-    return `Start any time from ${from} to ${hourOf(first.closes_at)} Texas time. ` +
-      `The test takes ${first.minutes} minutes.`;
+    return [
+      `${name} can compete on ${day}. Start any time from ${from} to ${hourOf(first.closes_at)} ` +
+      `Texas time. The test takes ${first.minutes} minutes.`,
+    ];
   }
-  const each = tests.map(({ subject, closes_at, minutes }) =>
-    `${capital(SUBJECTS[subject])} takes ${minutes} minutes: start by ${hourOf(closes_at)}.`
-  );
-  return `There are ${tests.length} tests, to take one or both, from ${from} Texas time. ${each.join(" ")}`;
+  return [
+    `${name} can compete on ${day}, and can take one test or both. They open at ${from} Texas time.`,
+    ...tests.map(({ subject, closes_at, minutes }) =>
+      `${capital(SUBJECTS[subject])}: ${minutes} minutes, start by ${hourOf(closes_at)}.`
+    ),
+  ];
 };
 
 /** The two emails that a parent can stop. No score, place or full name: those stay on the website. */
@@ -172,14 +177,12 @@ export const newsMail = (
     ...(kind === "reminder"
       ? {
         subject: `${capital(tests.map(({ subject }) => SUBJECTS[subject]).join(" and "))} competition on ${day}`,
-        paragraphs: [
-          `${firstName} can compete on ${day}. ${planOf({ opens_at, tests })}`,
-        ],
+        paragraphs: planOf(firstName, day, { opens_at, tests }),
       }
       : {
         subject: "The competition results are out",
         paragraphs: [
-          `Sign in to see how ${firstName} did on ${day}, with the solutions.`,
+          `Sign in to see how ${firstName} did on ${day}, and go over the solutions.`,
         ],
       }),
     links: [

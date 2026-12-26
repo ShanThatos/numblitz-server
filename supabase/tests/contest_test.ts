@@ -1030,6 +1030,7 @@ Deno.test("signs a student up with a code from the parent's email", async () => 
   wait(24 * HOUR + 1);
   for (let i = 0; i < 2; i++) await call(null, "");
   same([mails.length, mails[1].to], [2, "dana@example.com"]);
+  ok(mails[1].text.includes("Delete Mary's account: "));
   const token = /token=([\w-]+)/.exec(mails[1].text)![1];
   same((await call(null, `/permission?token=${token}`)).body, { name: "Mary Ann Smith", grade: 4 });
   same((await call(null, "/forget", { token })).status, 200);
@@ -1214,8 +1215,9 @@ Deno.test("names each test of the competition in the reminder", async () => {
     "Number sense and general math competition on Saturday, February 20",
     "General math competition on Saturday, February 20",
   ]);
-  ok(mails[0].text.includes(
-    "Number sense takes 10 minutes: start by 4:50 PM. General math takes 40 minutes: start by 4:20 PM.",
+  ok(mails[0].text.startsWith(
+    "Maya can compete on Saturday, February 20, and can take one test or both. They open at 9 AM Texas time.\n\n" +
+      "Number sense: 10 minutes, start by 4:50 PM.\n\nGeneral math: 40 minutes, start by 4:20 PM.\n\n",
   ));
   ok(mails[1].text.includes("from 9 AM to 4:20 PM Texas time. The test takes 40 minutes."));
 });
@@ -1564,7 +1566,7 @@ Deno.test("gives members in grades 6 to 8 general math tests", async () => {
   wait(60_000);
   await call("ann", "/finish", { entry: body.entry, answers });
   const review = (await call("ann", `/review?entry=${body.entry}`)).body;
-  same([review.title, review.score, review.right, review.missed], ["General math practice", 8, 2, 2]);
+  same([review.title, review.score, review.right, review.missed], ["General math practice test", 8, 2, 2]);
   same(review.points, MATH_POINTS);
   same(review.marks.slice(0, 5), ["right", "skipped", "wrong", "right", "not reached"]);
   // These are warm-ups, which show only their answer here.
