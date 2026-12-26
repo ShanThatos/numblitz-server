@@ -74,9 +74,9 @@ const NEWS_AT_ONCE = 50;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
 const CODE_REFUSALS: Record<Exclude<CodeUse, "used">, [status: number, message: string]> = {
-  wrong: [422, "That code doesn't work. Check the letters and numbers"],
-  ended: [410, "That code has ended"],
-  full: [409, "That code was already used by as many people as it allows"],
+  wrong: [422, "This code doesn't work. Check the letters and numbers"],
+  ended: [410, "This code has expired"],
+  full: [409, "This code has been used by as many people as it allows"],
   wait: [429, "Too many tries. Try again tomorrow"],
 };
 /**
@@ -422,14 +422,14 @@ type Rules = Pick<Contest, "title" | "minutes"> & {
 const PRACTICE: Record<Subject, Rules & { questions: number }> = {
   number_sense: {
     id: null,
-    title: "Practice test",
+    title: "Number sense practice test",
     questions: TEST_LENGTH,
     minutes: 10,
     results_at: null,
   },
   math: {
     id: null,
-    title: "General math practice",
+    title: "General math practice test",
     questions: MATH_LENGTH,
     minutes: 40,
     results_at: null,
@@ -513,14 +513,14 @@ export const createHandler = (
   const contestFor = async (id: string, user: string) => {
     const contest = await store.contest(id);
     if (!contest || !isVisible(contest, user))
-      throw new Refusal(404, "Contest not found");
+      throw new Refusal(404, "We can't find this competition");
     return contest;
   };
 
   const entryFor = async (id: string, user: string) => {
     const entry = await store.entry(id);
     const student = entry && (await store.student(entry.student_id));
-    if (!entry || student?.account_id !== user) throw new Refusal(404, "Test not found");
+    if (!entry || student?.account_id !== user) throw new Refusal(404, "We can't find this test");
     const contest: Rules = entry.contest_id
       ? await contestFor(entry.contest_id, user)
       : PRACTICE[entry.subject];
@@ -694,7 +694,7 @@ export const createHandler = (
 
   const readStudent = ({ name: given, grade }: Record<string, unknown>) => {
     const name = readName(given);
-    if (!name) throw new Refusal(422, "Check the name");
+    if (!name) throw new Refusal(422, "Check the name. It needs 2 to 40 letters, without numbers");
     const [lowest, highest] = [GRADES.elementary[0], GRADES.middle[1]];
     // iPhone apps up to 1.3.0 offer other grades too, and show this message.
     if (typeof grade !== "number" || !Number.isInteger(grade) || grade < lowest || grade > highest)
@@ -725,7 +725,7 @@ export const createHandler = (
       const account = user ?? (await store.accountWith(email));
       if (!isAnyOpen(await visibleContests(account))) throw new Refusal(403, "Sign-ups aren't open yet");
       if (user && (await store.studentOf(user)))
-        throw new Refusal(409, "This account already has a student");
+        throw new Refusal(409, "This account already has a student. Each student needs a separate account");
     }
 
     const sent = await store.codesFor(email);
@@ -768,11 +768,11 @@ export const createHandler = (
     const body = await readBody(request);
     const code = await store.code(readId(body.id));
     if (!code || now() >= Date.parse(code.sent_at) + MINUTES_TO_ENTER * 60_000)
-      throw new Refusal(410, "This code is too old. Ask for a new one");
+      throw new Refusal(410, "This code has expired. Ask for a new one");
     if (code.tries >= MOST_TRIES) throw new Refusal(429, "Too many tries. Ask for a new code");
     if (!(await store.countTry(code))) throw new Refusal(409, "Try again");
     if (typeof body.code !== "string" || (await hashOf(code.id, body.code)) !== code.hash)
-      throw new Refusal(422, "That isn't the code. Check the newest email from us");
+      throw new Refusal(422, "That's not the right code. Check our latest email");
     if (code.account_id && code.account_id !== user) throw new Refusal(403, "Sign in again first");
 
     // Who was signed in when asking keeps that account.
@@ -832,14 +832,14 @@ export const createHandler = (
     const contest = await contestFor(readId(body.contest), user);
     const student = await store.studentOf(user);
     if (!student) throw new Refusal(403, "Sign up first");
-    if (!canTake(student, contest)) throw new Refusal(403, "This contest is for other grades");
+    if (!canTake(student, contest)) throw new Refusal(403, "This test is for other grades");
 
     let entry = await store.entryOf(contest.id, student.id);
     if (!entry) {
-      if (now() < Date.parse(contest.opens_at)) throw new Refusal(403, "This contest isn't open yet");
-      if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "This contest has closed");
+      if (now() < Date.parse(contest.opens_at)) throw new Refusal(403, "This competition isn't open yet");
+      if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "It's too late to start this test");
       if (contest.members_only && !isMember(await store.membership(user), app))
-        throw new Refusal(402, "This contest is for members");
+        throw new Refusal(402, "This competition is for members");
       // Changing the grade must not give a second test.
       const others = (await store.contests())
         .filter(({ id, subject, opens_at }) =>
@@ -851,7 +851,7 @@ export const createHandler = (
       if (entries.some(({ contest_id }) => contest_id !== null && others.includes(contest_id)))
         throw new Refusal(409, "You already took the test for another grade in this competition");
       const questions = await store.questions(contest.id);
-      if (!questions) throw new Refusal(403, "This contest isn't ready yet");
+      if (!questions) throw new Refusal(403, "This test isn't ready yet. Try again later");
       entry =
         (await store.addEntry({
           contest_id: contest.id,
@@ -864,7 +864,7 @@ export const createHandler = (
         (await store.entryOf(contest.id, student.id));
       if (!entry) throw new Error("the new entry is missing");
     }
-    if (entry.finished_at) throw new Refusal(409, "This student already took the test");
+    if (entry.finished_at) throw new Refusal(409, "You already took this test");
     return running(entry, contest);
   };
 
@@ -1081,7 +1081,7 @@ export const createHandler = (
       return { tests, left: printsLeft(tests), locked: isPrintLocked(membership) };
     }
     const print = await store.print(readId(id));
-    if (print?.account_id !== user) throw new Refusal(404, "Test not found");
+    if (print?.account_id !== user) throw new Refusal(404, "We can't find this test");
     const codes = await stepsCode();
     return {
       ...showPrint(print),

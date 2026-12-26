@@ -245,8 +245,8 @@ export const createHandler = (
     if (typeof plan !== "string" || !Object.hasOwn(PLANS, plan)) throw new Refusal(422, "Pick a plan");
     if (typeof terms !== "string" || !TERMS.test(terms)) throw new Refusal(422, "Agree to the terms first");
     const membership = await store.membership(user);
-    if (!stripe || !canPay(membership)) throw new Refusal(403, "Memberships aren't open yet");
-    if (membership.free_until) throw new Refusal(409, "You already have the membership for free");
+    if (!stripe || !canPay(membership)) throw new Refusal(403, "Memberships aren't available yet");
+    if (membership.free_until) throw new Refusal(409, "You already have a free membership");
 
     let payment = await store.addPayment(user);
     if (payment.customer) payment = await refresh(stripe, payment);
@@ -286,7 +286,7 @@ export const createHandler = (
   const manage = async (request: Request, user: string) => {
     const { cancel } = await readBody(request);
     const payment = await store.payment(user);
-    if (!stripe || !payment?.customer) throw new Refusal(404, "You have no payments");
+    if (!stripe || !payment?.customer) throw new Refusal(404, "There are no payments on this account");
     const { portal } = await setupFor(stripe);
     const isEnding = !isRunning(payment) || payment.ends_at !== null;
     return {
@@ -384,7 +384,7 @@ export const createHandler = (
     if (!name) throw new Refusal(422, "Say who the code is for");
     const count = readNumber(places, MOST_PLACES, "people");
     if ((await given()).codes.some((code) => code.note === name))
-      throw new Refusal(409, "There is a code with this name already");
+      throw new Refusal(409, "There is already a code with this name");
     const code = Array.from({ length: 8 }, () => CODE_LETTERS[secureRandomInt(CODE_LETTERS.length)]);
     await store.addCode({ code: code.join(""), note: name, places: count, free_until });
     return given();
