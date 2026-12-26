@@ -56,6 +56,9 @@ const write = (
     `</div>`,
 });
 
+/** What a parent says yes to, so another subject belongs here before a child can take it. */
+const COMPETITIONS = "NumBlitz virtual competitions in number sense and general math";
+
 const kept = (name: string) =>
   "We save this name, the grade, your email, the sign-in email and the test and practice results, " +
   `only to run the competitions and practice. Others see "${publicName(name)}", the grade and the score.`;
@@ -83,7 +86,7 @@ export const codeMail = ({ name, grade, email }: SignUp, { id, code }: SentCode)
     subject: `Your NumBlitz code is ${code}`,
     code,
     paragraphs: [
-      `It signs up ${name}, grade ${grade}, for NumBlitz virtual number sense competitions. ` +
+      `It signs up ${name}, grade ${grade}, for ${COMPETITIONS}. ` +
       `Entering it on our website says that you are the parent or guardian and that ${name} may compete.`,
       `${kept(name)} You can take this back and delete it at any time.`,
       NEWS,
@@ -116,8 +119,8 @@ export const confirmMail = (
     to: parent_email,
     subject: `${name} can compete on NumBlitz`,
     paragraphs: [
-      `You gave permission for ${name} to take part in NumBlitz virtual number sense ` +
-      "competitions. You don't need to do anything.",
+      `You gave permission for ${name} to take part in ${COMPETITIONS}. ` +
+      "You don't need to do anything.",
       kept(name),
       "Wasn't you, or changed your mind? You can take it back at any time. That deletes the " +
       "account and everything in it, quiz scores too.",
