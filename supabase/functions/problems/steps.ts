@@ -16,6 +16,12 @@
 // the kind of question leaves out: `question`, `units`, and `numbers`, the whole numbers in the
 // question from left to right, without their signs. `choices` are the answers of a multiple choice
 // question, and its @answer is the right one of them, not its letter.
+//
+// `test` is where the steps are for. Paper makes other ways better in "general math" than in
+// "number sense", and plain schoolwork gets no steps. "choices" is for the wrong choices of a
+// general math question, which nobody sees as steps: a way only for it has this condition:
+//
+//   @condition test == "choices"
 
 import {
   compileExpression,
@@ -45,6 +51,8 @@ export interface Step {
   math: string[];
   soFar?: string;
 }
+
+export type Test = "number sense" | "general math" | "choices";
 
 interface Draft {
   answer: string;
@@ -141,7 +149,11 @@ const answerOf = ({ answer, choices }: Solved) =>
   choices ? choices["ABCDE".indexOf(answer)] : answer;
 
 /** `null` when no way fits, or when it doesn't lead to the answer. */
-export const solve = (code: string, problem: Solved): Step[] | null => {
+export const solve = (
+  code: string,
+  problem: Solved,
+  test: Test = "number sense",
+): Step[] | null => {
   const reading = readQuestion(withUnits(problem));
   if (!reading) return null;
   const { question, units, choices } = problem;
@@ -149,7 +161,11 @@ export const solve = (code: string, problem: Solved): Step[] | null => {
   for (const { pattern, lines } of waysOf(code))
     for (const names of matches(pattern, reading.question, {})) {
       const scope: Scope = {
-        vars: Object.assign(newVars(GLOBALS), { question, units, numbers, choices: choices ?? [] }, names),
+        vars: Object.assign(
+          newVars(GLOBALS),
+          { question, units, numbers, choices: choices ?? [], test },
+          names,
+        ),
         random: () => {
           throw new Error("steps can't be random");
         },
@@ -165,10 +181,14 @@ export const solve = (code: string, problem: Solved): Step[] | null => {
 };
 
 /** Steps only help, so a mistake in them must not stop anything else. */
-export const trySolve = (code: string | undefined, problem: Solved): Step[] | null => {
+export const trySolve = (
+  code: string | undefined,
+  problem: Solved,
+  test?: Test,
+): Step[] | null => {
   if (!code) return null;
   try {
-    return solve(code, problem);
+    return solve(code, problem, test);
   } catch (error) {
     console.error(`no steps for ${problem.question}`, error);
     return null;
