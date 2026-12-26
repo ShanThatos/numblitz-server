@@ -134,7 +134,7 @@ Deno.test("asks plain fractions and decimals, and works them out", () => {
   const value = (tex: string) => {
     const sum = tex
       .replace(/(\d+)\\text\{ R\}\d+/g, "$1")
-      .replace(/(\d*)\\frac\{(\d+)\}\{(\d+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / ${b})`)
+      .replace(/(\d*)\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / (${b}))`)
       .replace(/\\times/g, "*")
       .replace(/\\div/g, "/");
     ok(/^[\d.+*/() -]+$/.test(sum), tex);
@@ -199,13 +199,16 @@ Deno.test("never asks the same question twice, however it is written", () => {
 });
 
 Deno.test("works out warm-ups and estimates", () => {
-  const value = (tex: string) =>
-    Number(
-      tex.replaceAll("\\times", "*").replaceAll("\\div", "/").replaceAll("^2", "**2").replace(
-        /^[\d.+\-*/ ]+$/,
-        (sum) => Function(`return ${sum}`)(),
-      ),
-    );
+  const value = (tex: string) => {
+    const sum = tex
+      .replace(/\\sqrt\{(\d+)\}/g, "$1 ** .5")
+      .replace(/(\d*)\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / (${b}))`)
+      .replaceAll("\\times", "*")
+      .replaceAll("\\div", "/")
+      .replace(/\^(\d)/g, "**$1");
+    ok(/^[\d.+\-*/() ]+$/.test(sum), tex);
+    return Function(`return ${sum}`)() as number;
+  };
   for (let run = 0; run < 500; run++) {
     const all = [
       ...makeWarmups("elementary", secureRandomInt),
@@ -216,11 +219,12 @@ Deno.test("works out warm-ups and estimates", () => {
     for (const [, asked] of all) {
       const steps = solvePlain(asked);
       ok(steps, `no steps for ${asked.question}`);
+      ok(steps.length <= 4, `too many steps for ${asked.question}`);
       const lines = steps.flatMap(({ math }) => math).map((line) => line.slice(1, -1));
       for (const line of lines) {
-        const [left, right] = line.split("≈")[0].split(" = ");
+        const [left, ...others] = line.split("≈")[0].split(" = ");
         // Decimals such as .1 + .2 are a little off here.
-        if (right) ok(Math.abs(value(left) - value(right)) < 1e-9, line);
+        for (const other of others) ok(Math.abs(value(left) - value(other)) < 1e-9, line);
       }
       const last = lines.at(-1)!;
       if (asked.exact !== undefined) {
