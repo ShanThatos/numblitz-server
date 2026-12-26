@@ -245,6 +245,26 @@ Deno.test("never makes a question multiple choice", () => {
   // The question alone doesn't say what to choose from.
   same(withoutChoices({ ...made, question: "Which is prime?", choices: ["$9$", "$7$"], answer: "B" }), null);
   same(withoutChoices(question("$4$")), question("$4$"));
+
+  // A whole test, from tricks that are multiple choice in quizzes.
+  const compare = "@var a = rand(2, 90)\n@textquestion Which is larger, $\\frac{{{a}}}{{97}}$ or $\\frac{{{a + 1}}}{{97}}$?\n" +
+    "@answer \\frac{{{a + 1}}}{{97}}\n@choices [f\"\\\\frac{{{x}}}{{97}}\" for x in [a, a + 1]]\n@numchoices 2";
+  const pick = "@var a = rand(2, 90)\n@textquestion Which is {a}?\n@answer {a}\n@choices [a + 1, a + 2]\n@numchoices 2";
+  const versions = [
+    { ...VERSIONS[0], trick: "compare", kind: "compare", to: 80, makers: [compare, pick].map((code) => ({ ...maker("compare", code), format: "multiplechoice" })) },
+    ...VERSIONS,
+  ];
+  let compared = 0;
+  for (let run = 0; run < 20; run++) {
+    for (const { name, choices, format, answer } of buildTest(versions, "middle")) {
+      same(choices, null);
+      ok(format !== "multiplechoice");
+      if (name !== "compare") continue;
+      compared++;
+      ok(/^\$\\frac\{\d+\}\{97\}\$$/.test(answer), answer);
+    }
+  }
+  ok(compared > 0, "the trick should suit the test");
 });
 
 Deno.test("gives every general math question five choices", () => {
