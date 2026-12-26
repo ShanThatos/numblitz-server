@@ -171,9 +171,11 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         "contests?select=id,subject:event,level&questions=is.null&order=opens_at",
       ),
     async versions(kind) {
+      // General math asks all of them about equally.
+      const chance = kind === "math" ? "" : `,chance:${kind}_chance`;
       const [rows, tricks] = await Promise.all([
         read<VersionRow>(
-          `trick_versions?select=trick,version,kind,parts,rules,range:${kind}&${kind}=not.is.null`,
+          `trick_versions?select=trick,version,kind,parts,rules,range:${kind}${chance}&${kind}=not.is.null`,
         ),
         read<Trick>("mathgen_models?select=name,code,format,units,rtl"),
       ]);
