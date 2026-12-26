@@ -79,11 +79,11 @@ const CODE_REFUSALS: Record<Exclude<CodeUse, "used">, [status: number, message: 
   full: [409, "That code was already used by as many people as it allows"],
   wait: [429, "Too many tries. Try again tomorrow"],
 };
-/** The grades that can take each level. The database function `claim_competition_mail` has the same. */
-const GRADES: Record<Level, [number, number]> = { elementary: [1, 5], middle: [6, 8] };
-const HIGHEST_TESTED = 8;
-/** Older students can have an account, but there is no test for them. */
-const HIGHEST_GRADE = 12;
+/**
+ * The grades that can take each level. NumBlitz is for no others. The database has the same: the
+ * function `private.can_compete`, and a check on each column `grade`.
+ */
+const GRADES: Record<Level, [number, number]> = { elementary: [3, 5], middle: [6, 8] };
 /**
  * How many practice tests of each subject we keep of each student. A new one replaces the oldest,
  * unless that one is less than a day old. So this is also the most that a student can take in a day.
@@ -439,13 +439,13 @@ const accuracyOf = ({ correct, missed }: Pick<RankedEntry, "correct" | "missed">
 const deadlineOf = (entry: Entry, { minutes }: Rules) =>
   Date.parse(entry.started_at) + minutes * 60_000;
 
-const canTake = ({ grade }: Student, { level }: Pick<Contest, "level">) => {
+const canTake = ({ grade }: Pick<Student, "grade">, { level }: Pick<Contest, "level">) => {
   const [lowest, highest] = GRADES[level];
   return grade >= lowest && grade <= highest;
 };
 
-/** General math tests are made like those of middle school. Older students can practice with them too. */
-const canTakeMath = ({ grade }: Pick<Student, "grade">) => grade >= GRADES.middle[0];
+/** General math tests are made like those of middle school. */
+const canTakeMath = (student: Pick<Student, "grade">) => canTake(student, { level: "middle" });
 
 const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
   !hidden || (user !== null && testers.includes(user));
@@ -679,11 +679,13 @@ export const createHandler = (
     };
   };
 
-  const readStudent = ({ name: given, grade }: Record<string, unknown>, highest: number) => {
+  const readStudent = ({ name: given, grade }: Record<string, unknown>) => {
     const name = readName(given);
     if (!name) throw new Refusal(422, "Check the name");
-    if (typeof grade !== "number" || !Number.isInteger(grade) || grade < 1 || grade > highest)
-      throw new Refusal(422, `Pick a grade from 1 to ${highest}`);
+    const [lowest, highest] = [GRADES.elementary[0], GRADES.middle[1]];
+    // iPhone apps up to 1.3.0 offer other grades too, and show this message.
+    if (typeof grade !== "number" || !Number.isInteger(grade) || grade < lowest || grade > highest)
+      throw new Refusal(422, `NumBlitz is for grades ${lowest} to ${highest}`);
     return { name, grade };
   };
 
@@ -701,7 +703,7 @@ export const createHandler = (
 
   const sendCode = async (request: Request, user: string | null) => {
     const body = await readBody(request);
-    const student = body.name === undefined ? null : readStudent(body, HIGHEST_TESTED);
+    const student = body.name === undefined ? null : readStudent(body);
     const email = readEmail(body.email);
     if (!email) throw new Refusal(422, "Check the email address");
     if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
@@ -782,7 +784,7 @@ export const createHandler = (
   };
 
   const saveStudent = async (request: Request, user: string) => {
-    const student = readStudent(await readBody(request), HIGHEST_GRADE);
+    const student = readStudent(await readBody(request));
     await store.saveStudent(user, student);
     return student;
   };
@@ -1000,7 +1002,7 @@ export const createHandler = (
     if (!student) throw new Refusal(402, "Practice tests are for members");
     const isMath = subject === "math";
     if (isMath && !canTakeMath(student))
-      throw new Refusal(403, "General math tests are for grade 6 and up");
+      throw new Refusal(403, "General math tests are for grades 6 to 8");
     const rules = PRACTICE[subject];
     const tests = await store.practicesOf(student.id, subject);
     const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];

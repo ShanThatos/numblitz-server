@@ -993,7 +993,7 @@ Deno.test("signs in with a code, also for the first time", async () => {
 
   // One student for each account: the second child isn't added.
   const other = setUp();
-  const again = (await other.call(null, "/code", { name: "Zoe", grade: 2, email: "ann@example.com" })).body;
+  const again = (await other.call(null, "/code", { name: "Zoe", grade: 3, email: "ann@example.com" })).body;
   const entered = await other.call(null, "/enter", { id: again.id, code: codeIn(other.mails[0]) });
   same([entered.body.student, other.students.length, other.mails.length], ["Maya Patel", 2, 1]);
 });
@@ -1034,10 +1034,13 @@ Deno.test("changes the name and grade, but not in tests already taken", async ()
   const { body } = await call("ann", `/ranking?contest=${id(1)}`);
   same([body.entries[0].name, body.entries[0].grade], ["Maya L.", 5]);
 
-  // Without competitions, and for older students too.
-  same((await call("cat", "/student", { name: "Zoe", grade: 11 })).status, 200);
-  same(names.get("cat"), { name: "Zoe", grade: 11 });
-  same((await call("cat", "/student", { name: "Zoe", grade: 13 })).status, 422);
+  // Without competitions too.
+  for (const grade of [3, 8]) {
+    same((await call("cat", "/student", { name: "Zoe", grade })).status, 200);
+    same(names.get("cat"), { name: "Zoe", grade });
+  }
+  for (const grade of [2, 9])
+    same((await call("cat", "/student", { name: "Zoe", grade })).status, 422);
   same((await call("cat", "/student", { name: "7", grade: 3 })).status, 422);
   same((await call(null, "/student", { name: "Zoe", grade: 3 })).status, 401);
 });
@@ -1207,6 +1210,7 @@ Deno.test("takes sign-ups only with a name, a grade and an email, for a tourname
     { name: "x".repeat(41) },
     { name: "<b>Al</b>" },
     { name: null },
+    { grade: 2 },
     { grade: 9 },
     { grade: "5" },
     { email: "a@b" },
@@ -1416,7 +1420,7 @@ Deno.test("runs a general math contest beside number sense", async () => {
   same([progress.tests, progress.math_tests.map(({ score }: Ranked) => score)], [[], [10]]);
 });
 
-Deno.test("keeps general math contests to grade 6 and up", async () => {
+Deno.test("keeps general math contests to grades 6 to 8", async () => {
   const { start } = setUp({ subject: "math", level: "middle", minutes: 40 });
   same((await start("ann")).status, 403);
 });
@@ -1458,7 +1462,7 @@ Deno.test("gives members practice tests, with the solutions right after", async 
   same((await call("ann", "")).body.contests[0].entry, null);
 });
 
-Deno.test("gives members in grade 6 and up general math tests", async () => {
+Deno.test("gives members in grades 6 to 8 general math tests", async () => {
   const { call, entries, join, students, wait } = setUp();
   join();
   const practice = (body: object = { subject: "math" }) => call("ann", "/practice", body);
