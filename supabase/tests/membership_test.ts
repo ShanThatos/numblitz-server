@@ -9,7 +9,7 @@ import {
   type Payment,
   type Store,
 } from "../functions/membership/handler.ts";
-import { type Checkout, createStripe, type Setup, toForm } from "../functions/membership/stripe.ts";
+import { type Checkout, createStripe, EVENTS, isSigned, type Setup, toForm } from "../functions/membership/stripe.ts";
 
 const DAY = 24 * 3_600_000;
 const START = Date.parse("2027-01-16T15:00:00Z");
@@ -33,7 +33,7 @@ const fakeStripe = (now: () => number) => {
   const subscriptions = new Map<string, FakeSubscription>();
   const prices = new Map<string, string>();
   const portals: { id: string; name: string }[] = [];
-  const hooks: { url: string }[] = [];
+  const hooks: { id: string; url: string; status: string; secret: string }[] = [];
   const answers = new Map<string, unknown>();
   const state = { isDown: false, disputes: "" };
   let made = 0;
@@ -49,9 +49,17 @@ const fakeStripe = (now: () => number) => {
       return { id: `price_${made}` };
     }
     if (kind === "webhook_endpoints") {
-      if (method === "GET") return { data: hooks };
-      hooks.push({ url: form.get("url")! });
-      return {};
+      // Stripe tells the secret only when it is made.
+      if (method === "GET") return { data: hooks.map(({ secret: _, ...hook }) => hook) };
+      if (method === "DELETE") return hooks.splice(hooks.findIndex((hook) => hook.id === id), 1)[0];
+      hooks.push({
+        id: `we_${++made}`,
+        url: form.get("url")!,
+        status: "enabled",
+        secret: `whsec_${made}`,
+        ...{ api_version: form.get("api_version"), enabled_events: EVENTS },
+      });
+      return hooks.at(-1);
     }
     if (path === "billing_portal/configurations") {
       if (method === "GET") return { data: portals };
@@ -216,6 +224,24 @@ const setUp = ({ key = "sk_test_1", is_live = false } = {}) => {
       Promise.resolve(void Object.assign(codes.find((x) => x.code === code) ?? {}, { free_until })),
   };
   const handle = createHandler(store, key ? createStripe(key, fake.send) : null, HOOK, now);
+  /** As Stripe writes it: https://docs.stripe.com/webhooks#verify-manually */
+  const sign = async (body: string, secret: string, at = time) => {
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const algorithm = { name: "HMAC", hash: "SHA-256" };
+    const key = await crypto.subtle.importKey("raw", encode(secret), algorithm, false, ["sign"]);
+    const seconds = Math.floor(at / 1000);
+    const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, encode(`${seconds}.${body}`)));
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `t=${seconds},v1=${"0".repeat(64)},v1=${hex},v0=${hex},payload=1`;
+  };
+  /** A message from Stripe. */
+  const tell = async (object: unknown, signature?: string) => {
+    const body = JSON.stringify({ data: { object } });
+    const headers = {
+      "Stripe-Signature": signature ?? await sign(body, setup?.setup.hook?.secret ?? "none"),
+    };
+    return (await handle(new Request(HOOK, { method: "POST", headers, body }))).status;
+  };
   const call = async (user: string | null, path: string, body?: unknown, origin?: string) => {
     const response = await handle(
       new Request(`https://x.test/functions/v1/membership${path}`, {
@@ -232,6 +258,9 @@ const setUp = ({ key = "sk_test_1", is_live = false } = {}) => {
     call,
     checkout,
     codes,
+    sign,
+    tell,
+    forgetHook: () => setup!.setup.hook = null,
     flags,
     free,
     gifts,
@@ -275,7 +304,7 @@ Deno.test("takes a payment and gives the membership", async () => {
   const { url } = (await checkout("ann")).body;
   // Another tap gives the same page.
   same((await checkout("ann")).body.url, url);
-  same([customers.size, hooks, portals.length], [1, [{ url: HOOK }], 1]);
+  same([customers.size, hooks.map((hook) => hook.url), portals.length], [1, [HOOK], 1]);
   same([...customers.values()][0].get("email"), "ann@example.com");
 
   const { form } = requests.find((x) => x.route === "POST checkout/sessions")!;
@@ -359,14 +388,14 @@ Deno.test("charges nobody until the switch is on, and never mixes test and real 
 });
 
 Deno.test("renews, and ends when nobody pays", async () => {
-  const { call, join, member, payments, wait } = setUp();
+  const { call, join, member, payments, tell, wait } = setUp();
   const subscription = await join("ann");
   const { customer } = subscription;
   // Stripe takes the payment within hours. Nobody is locked out until then.
   wait(32);
   same(await member("ann"), true);
   Object.assign(subscription, { start: subscription.end, end: subscription.end + 28 * DAY });
-  await call(null, "/stripe", { data: { object: { customer } } });
+  await tell({ customer });
   same(payments[0].renews_at, new Date(START + 59 * DAY).toISOString());
 
   // The next payment fails. The new month has begun, but it isn't free.
@@ -376,14 +405,19 @@ Deno.test("renews, and ends when nobody pays", async () => {
     end: subscription.end + 31 * DAY,
     status: "past_due",
   });
-  await call(null, "/stripe", { data: { object: { customer } } });
+  await tell({ customer });
   same((await call("ann", "")).body.payment.failed, true);
   same(await member("ann"), true);
   same((await call("ann", "/checkout", ORDER)).status, 409);
   wait(6);
   same(await member("ann"), false);
+  // If Stripe is set to keep trying, another unpaid month gives no other week.
+  wait(26);
+  Object.assign(subscription, { start: subscription.end, end: subscription.end + 30 * DAY });
+  await tell({ customer });
+  same(await member("ann"), false);
   subscription.status = "canceled";
-  await call(null, "/stripe", { data: { object: { customer } } });
+  await tell({ customer });
   same((await call("ann", "")).body.payment, null);
   // Then she can come back, as the same customer.
   same((await call("ann", "/checkout", ORDER)).status, 200);
@@ -402,14 +436,14 @@ Deno.test("keeps what was paid for after canceling", async () => {
 });
 
 Deno.test("believes nothing that a stranger says about a payment", async () => {
-  const { call, checkout, member, requests } = setUp();
+  const { call, checkout, member, requests, tell } = setUp();
   await checkout("ann");
   const before = requests.length;
   for (const object of [{ customer: "cus_999" }, { customer: "cus_1&x=1" }, { customer: 5 }, {}])
-    same((await call(null, "/stripe", { data: { object } })).status, 200);
+    same(await tell(object), 200);
   same(requests.length, before);
   const [customer] = setUpCustomer(requests);
-  await call(null, "/stripe", { data: { object: { customer, status: "active" } } });
+  await tell({ customer, status: "active" });
   same(await member("ann"), false);
 });
 
@@ -435,25 +469,25 @@ Deno.test("stops the payments of a deleted account", async () => {
 });
 
 Deno.test("ends a membership when the bank is asked for the money back", async () => {
-  const { call, join, member, state } = setUp();
+  const { join, member, state, tell } = setUp();
   const [ann, bob] = [await join("ann"), await join("bob")];
   state.disputes = ann.customer;
   // Only Stripe says whose payment it is.
-  await call(null, "/stripe", { data: { object: { id: "dp_1", customer: bob.customer } } });
+  await tell({ id: "dp_1", customer: bob.customer });
   same([ann.status, bob.status], ["canceled", "active"]);
   same([await member("ann"), await member("bob")], [false, true]);
-  await quietly(() => call(null, "/stripe", { data: { object: { id: "dp_2" } } }));
+  await quietly(() => tell({ id: "dp_2" }));
   same(bob.status, "active");
 });
 
 Deno.test("ends it too when the bank's news comes before the payment's", async () => {
-  const { call, checkout, member, pay, payments, state } = setUp();
+  const { checkout, member, pay, payments, state, tell } = setUp();
   const { body } = await checkout("ann");
   state.disputes = payments[0].customer!;
   // Nobody has paid yet, so Stripe has to tell us again.
-  same((await quietly(() => call(null, "/stripe", { data: { object: { id: "dp_1" } } }))).status, 500);
+  same(await quietly(() => tell({ id: "dp_1" })), 500);
   const subscription = pay(body.url);
-  same((await call(null, "/stripe", { data: { object: { id: "dp_1" } } })).status, 200);
+  same(await tell({ id: "dp_1" }), 200);
   same([subscription.status, payments[0].status], ["canceled", "canceled"]);
   same(await member("ann"), false);
 });
@@ -482,6 +516,56 @@ Deno.test("sets Stripe up once, and again for another key", async () => {
   for (let i = 0; i < 3; i++) await call(null, "/chores", {});
   same([hooks.length, portals.length], [1, 1]);
   same(requests.filter((x) => x.route === "POST prices").length, 1);
+});
+
+Deno.test("listens only to what Stripe signed", async () => {
+  const { hooks, join, member, sign, tell } = setUp();
+  const subscription = await join("ann");
+  subscription.status = "canceled";
+  const object = { customer: subscription.customer };
+  const body = JSON.stringify({ data: { object } });
+  const [{ secret }] = hooks;
+  const old = await sign(body, secret, START - 6 * 60_000);
+  for (const signature of ["", "t=1,v1=", old, await sign(body, "whsec_other"), await sign("{}", secret)])
+    same(await tell(object, signature), 400);
+  same(await member("ann"), true);
+  same(await tell(object), 200);
+  same(await member("ann"), false);
+  // Made with OpenSSL, not with this code.
+  const known = "t=1798765432,v1=51c7c18311f7b5dd9892e78d46e9e0b165479beb1c96fc16aeb60fd1bd076463";
+  same(await isSigned('{"id":"evt_1"}', known, "whsec_test", 1_798_765_432_000), true);
+  same(await isSigned('{"id":"evt_2"}', known, "whsec_test", 1_798_765_432_000), false);
+});
+
+Deno.test("mends Stripe's messages when they are off or not ours", async () => {
+  const { call, forgetHook, hooks, tell, wait } = setUp();
+  await call(null, "/chores", {});
+  const [first] = hooks;
+  hooks.push({ ...first, id: "we_other", url: "https://other.test" });
+  first.status = "disabled";
+  wait(1);
+  await call(null, "/chores", {});
+  same(hooks.map((hook) => hook.id === "we_other" || hook.status === "enabled"), [true, true]);
+  same([hooks.length, hooks.includes(first), await tell({})], [2, false, 200]);
+  // A setup from before we saved the secret.
+  forgetHook();
+  same(await tell({}), 400);
+  wait(1);
+  await call(null, "/chores", {});
+  same([hooks.length, await tell({})], [2, 200]);
+});
+
+Deno.test("asks again only when that can help", async () => {
+  const { call, requests, state } = setUp();
+  const stripe = createStripe("sk_test_1", (() => {
+    requests.push({ route: "refused", form: new URLSearchParams(), once: null });
+    return Promise.resolve(Response.json({ error: { type: "card_error" } }, { status: 402 }));
+  }) as typeof fetch);
+  same(await stripe.subscription("sub_1").catch(() => "refused"), "refused");
+  same(requests.length, 1);
+  state.isDown = true;
+  same((await quietly(() => call("ann", "/checkout", ORDER))).status, 500);
+  same(requests.length, 4);
 });
 
 Deno.test("lets only the owner give free access", async () => {
