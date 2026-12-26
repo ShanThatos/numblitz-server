@@ -97,6 +97,8 @@ const PRINT_REST_MS = 30 * DAY_MS;
 export interface Contest {
   id: string;
   title: string;
+  subject: Subject;
+  /** General math has one test, which counts as middle school. */
   level: Level;
   minutes: number;
   opens_at: string;
@@ -131,7 +133,7 @@ export type NewStudent = Pick<
 >;
 
 /** An email about a competition that is due: a reminder before it, or a note once results are out. */
-export interface News extends Pick<Contest, "opens_at" | "closes_at" | "minutes"> {
+export interface News extends Pick<Contest, "opens_at"> {
   student_id: string;
   contest_id: string;
   kind: "reminder" | "results";
@@ -139,6 +141,8 @@ export interface News extends Pick<Contest, "opens_at" | "closes_at" | "minutes"
   parent_email: string;
   /** Can only stop or allow these emails. */
   mail_token: string;
+  /** The tests of the competition for this student, number sense first. */
+  tests: Pick<Contest, "subject" | "closes_at" | "minutes">[];
 }
 
 /**
@@ -177,7 +181,7 @@ export interface Code {
   grade: number | null;
 }
 
-/** What a test is about. Contests are number sense so far. */
+/** What a test is about. A competition is all the contests that open at the same time. */
 export type Subject = "number_sense" | "math";
 
 export interface Entry {
@@ -221,6 +225,7 @@ export type PrintSummary = Pick<Print, "id" | "level" | "created_at">;
 export interface RankedEntry {
   score: number;
   missed: number;
+  correct: number;
   /** At the time of the test. */
   grade: number | null;
   student: Pick<Student, "account_id" | "name" | "grade">;
@@ -278,11 +283,11 @@ export interface Store {
     values: Pick<Student, "confirm_mail">,
   ): Promise<void>;
   /** The contests that still need their questions. */
-  unmade(): Promise<Pick<Contest, "id" | "level">[]>;
+  unmade(): Promise<Pick<Contest, "id" | "subject" | "level">[]>;
   versions(kind: TestKind): Promise<Version[]>;
+  /** The latest tests of a subject and level, newest first. */
+  recentTests(subject: Subject, level: Level, count: number): Promise<Question[][]>;
   /** Changes nothing if the contest has questions. */
-  /** The latest tests of a level, newest first. */
-  recentTests(level: Level, count: number): Promise<Question[][]>;
   saveQuestions(contest: string, questions: Question[]): Promise<void>;
   /** What everyone in the contest is asked. */
   questions(contest: string): Promise<Question[] | null>;
@@ -423,6 +428,14 @@ const POINTS: Record<Subject, Points> = { number_sense: NUMBER_SENSE_POINTS, mat
 const gradeEntry = ({ questions, subject }: Pick<Entry, "questions" | "subject">, answers: string[]) =>
   gradeTest(questions, answers, POINTS[subject]);
 
+/** In general math, where only right and wrong answers change the score. */
+const wrongOf = ({ score, correct }: Pick<RankedEntry, "score" | "correct">) =>
+  (correct * MATH_POINTS.right - score) / -MATH_POINTS.wrong;
+
+/** The part of the answers that are right, which breaks ties in TMSCA's general math contests. */
+const accuracyOf = ({ correct, missed }: Pick<RankedEntry, "correct" | "missed">) =>
+  correct ? correct / (correct + missed) : 0;
+
 const deadlineOf = (entry: Entry, { minutes }: Rules) =>
   Date.parse(entry.started_at) + minutes * 60_000;
 
@@ -456,16 +469,18 @@ const readEmail = (value: unknown) =>
  */
 export const buildClear = (
   versions: Version[],
-  level: Level,
+  kind: TestKind,
   recent: Question[][],
   secret: Question[],
   avoided: Question[],
+  steps?: Map<string, string>,
 ) => {
+  const build = (old: Question[]) => buildTest(versions, kind, recent, old, secureRandomInt, steps);
   try {
-    return buildTest(versions, level, recent, [...secret, ...avoided]);
+    return build([...secret, ...avoided]);
   } catch (error) {
     console.error(error);
-    return buildTest(versions, level, recent, secret);
+    return build(secret);
   }
 };
 
@@ -589,14 +604,17 @@ export const createHandler = (
    * must stay hidden until someone has read them.
    */
   const makeTests = async () => {
-    for (const { id, level } of await store.unmade()) {
-      const [versions, recent, printed] = await Promise.all([
-        store.versions(level),
-        store.recentTests(level, RECENT_TESTS),
+    for (const { id, subject, level } of await store.unmade()) {
+      const kind = subject === "math" ? "math" : level;
+      const [versions, steps, recent, printed] = await Promise.all([
+        store.versions(kind),
+        // Not `stepsCode`: this can wait until the steps can be read, and the choices need them.
+        subject === "math" ? store.stepsCode() : undefined,
+        store.recentTests(subject, level, RECENT_TESTS),
         // A whole class may have seen these, with their answers.
         store.printedQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
       ]);
-      await store.saveQuestions(id, buildClear(versions, level, recent, [], printed));
+      await store.saveQuestions(id, buildClear(versions, kind, recent, [], printed, steps));
     }
   };
 
@@ -623,24 +641,15 @@ export const createHandler = (
     const student = user && (await store.studentOf(user));
     const entries = student ? await testsOf(student, contests) : [];
     const membership = user && (await store.membership(user));
-    return {
-      member: !!membership && isMember(membership, app),
-      /** When free access ends. Null without free access. */
-      free_until: membership ? membership.free_until : null,
-      open: !!mailer && isAnyOpen(contests),
-      student: student
-        ? {
-          name: student.name,
-          grade: student.grade,
-        }
-        : null,
-      contests: contests.map((contest) => {
+    const listed = (subject: Subject) =>
+      contests.filter((contest) => contest.subject === subject).map((contest) => {
         const entry = entries.find(({ contest_id }) => contest_id === contest.id);
         return {
           id: contest.id,
           title: contest.title,
+          subject,
           level: contest.level,
-          questions: TEST_LENGTH,
+          questions: PRACTICE[subject].questions,
           minutes: contest.minutes,
           opens_at: contest.opens_at,
           closes_at: contest.closes_at,
@@ -652,7 +661,21 @@ export const createHandler = (
             ? { id: entry.id, finished: !!entry.finished_at, score: entry.score }
             : null,
         };
-      }),
+      });
+    return {
+      member: !!membership && isMember(membership, app),
+      /** When free access ends. Null without free access. */
+      free_until: membership ? membership.free_until : null,
+      open: !!mailer && isAnyOpen(contests),
+      student: student
+        ? {
+          name: student.name,
+          grade: student.grade,
+        }
+        : null,
+      contests: listed("number_sense"),
+      // Apart, because iPhone apps from before 2027 show one test for each competition.
+      math_contests: listed("math"),
     };
   };
 
@@ -804,8 +827,9 @@ export const createHandler = (
         throw new Refusal(402, "This contest is for members");
       // Changing the grade must not give a second test.
       const others = (await store.contests())
-        .filter(({ id, opens_at }) =>
-          id !== contest.id && Date.parse(opens_at) === Date.parse(contest.opens_at)
+        .filter(({ id, subject, opens_at }) =>
+          id !== contest.id && subject === contest.subject &&
+          Date.parse(opens_at) === Date.parse(contest.opens_at)
         )
         .map(({ id }) => id);
       const entries = await store.entriesOf(student.id);
@@ -816,7 +840,7 @@ export const createHandler = (
       entry =
         (await store.addEntry({
           contest_id: contest.id,
-          subject: "number_sense",
+          subject: contest.subject,
           student_id: student.id,
           questions,
           grade: student.grade,
@@ -886,12 +910,20 @@ export const createHandler = (
     // Tests that were left open still count, with the answers saved in time.
     for (const entry of await store.unfinished(contest.id))
       await finish(entry, entry.answers, deadlineOf(entry, contest));
-    const entries = await store.ranked(contest.id);
+    const isMath = contest.subject === "math";
+    const entries = (await store.ranked(contest.id)).map((entry) => ({
+      ...entry,
+      // Skipping is free in general math, so only wrong answers break a tie.
+      missed: isMath ? wrongOf(entry) : entry.missed,
+    }));
     return {
       title: contest.title,
+      subject: contest.subject,
       level: contest.level,
       entries: entries
-        .sort((a, b) => b.score - a.score || a.missed - b.missed)
+        .sort((a, b) =>
+          b.score - a.score || (isMath ? accuracyOf(b) - accuracyOf(a) : a.missed - b.missed)
+        )
         .map(({ score, missed, grade, student }) => ({
           name: publicName(student.name),
           grade: grade ?? student.grade,
@@ -912,6 +944,12 @@ export const createHandler = (
     const past = tests.flatMap(({ contest, ...test }) =>
       contest && isOut(contest) ? [{ ...test, contest }] : []
     );
+    const pastOf = (subject: Subject) =>
+      past.filter((test) => test.subject === subject).map((test) => ({
+        entry: test.id,
+        opens_at: test.contest.opens_at,
+        score: gradeEntry(test, test.answers).score,
+      }));
     const practices = tests.filter(({ contest }) => !contest);
     const practiced = practices.filter((test) => isOver(test, PRACTICE[test.subject]));
     const practiceOf = (subject: Subject) => {
@@ -941,11 +979,8 @@ export const createHandler = (
         (name) => names.includes(name),
         now(),
       ).map((trick) => ({ trick })),
-      tests: past.map((test) => ({
-        entry: test.id,
-        opens_at: test.contest.opens_at,
-        score: gradeEntry(test, test.answers).score,
-      })),
+      tests: pastOf("number_sense"),
+      math_tests: pastOf("math"),
       practice: practiceOf("number_sense"),
       /** Null for students who are too young for it. */
       math_practice: canTakeMath(student) ? practiceOf("math") : null,
