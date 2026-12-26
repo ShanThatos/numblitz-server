@@ -4,6 +4,7 @@
 import { type Step, trySolve } from "../problems/steps.ts";
 import type { Question } from "./build.ts";
 import { isGoodEstimate } from "./estimate.ts";
+import { commonDivisor, frac } from "./fractions.ts";
 
 const step = (words: string, ...math: string[]): Step => ({
   do: words,
@@ -102,8 +103,73 @@ const solveDecimals = (a: string, sign: string, b: string) => {
   ];
 };
 
+const multiplyFractions = (a: number, b: number, c: number, d: number) => {
+  // One top and the other bottom, divided by what goes into both.
+  const [first, second] = [commonDivisor(a, d), commonDivisor(b, c)];
+  const [w, x, y, z] = [a / first, b / second, c / second, d / first];
+  const product = `${frac(w, x)} \\times ${frac(y, z)}`;
+  const answer = x * z === 1 ? `${w * y}` : frac(w * y, x * z);
+  return [
+    step(
+      "Cancel: divide a top and the other bottom by the same number.",
+      `${frac(a, b)} \\times ${frac(c, d)} = ${product}`,
+    ),
+    step("Multiply the tops, then the bottoms.", `${product} = ${answer}`),
+  ];
+};
+
+/** The questions of fractions.ts. `null` for another one. */
+const solveFractions = (question: string) => {
+  const fraction = String.raw`\\frac\{(\d+)\}\{(\d+)\}`;
+  const match = (pattern: string) => new RegExp(`^${pattern}$`).exec(question)?.slice(1);
+  const two = match(`${fraction} (\\\\times|\\\\div) ${fraction}`);
+  if (two) {
+    const [a, b, c, d] = [two[0], two[1], two[3], two[4]].map(Number);
+    if (two[2] === "\\times") return multiplyFractions(a, b, c, d);
+    return [
+      step(
+        "Turn the second fraction over, and multiply.",
+        `${frac(a, b)} \\div ${frac(c, d)} = ${frac(a, b)} \\times ${frac(d, c)}`,
+      ),
+      ...multiplyFractions(a, b, d, c),
+    ];
+  }
+  const part = match(`(\\d+) \\\\times ${fraction}`)?.map(Number);
+  if (part) {
+    const [n, top, bottom] = part;
+    return [
+      step("Divide by the bottom.", `${n} \\div ${bottom} = ${n / bottom}`),
+      step("Multiply by the top.", `${n / bottom} \\times ${top} = ${n / bottom * top}`),
+    ];
+  }
+  const halves = match(String.raw`(\d+) \\div (\d+\.5)`)?.map(Number);
+  if (halves) {
+    const [n, divisor] = halves;
+    return [
+      step(
+        "Double both numbers. The answer stays the same.",
+        `${n} \\times 2 = ${n * 2}`,
+        `${divisor} \\times 2 = ${divisor * 2}`,
+      ),
+      step("Divide.", `${n * 2} \\div ${divisor * 2} = ${n / divisor}`),
+    ];
+  }
+  const [n, divisor] = match(String.raw`(\d+) \\div (\d+)`)?.map(Number) ?? [];
+  if (!divisor || n % divisor === 0) return null;
+  const [answer, rest] = [Math.floor(n / divisor), n % divisor];
+  return [
+    step(`Divide, and keep the remainder.`, `${n} \\div ${divisor} = ${answer}\\text{ R}${rest}`),
+    step(
+      `Write the remainder over ${divisor}.`,
+      `${n} \\div ${divisor} = ${answer}${frac(rest, divisor)}`,
+    ),
+  ];
+};
+
 /** `null` for a kind that isn't known here. */
 const solveWarmup = (question: string) => {
+  const withFractions = solveFractions(question);
+  if (withFractions) return withFractions;
   const [, c, middle, d] = /^(\d*\.\d+) (\+|-|\\times) (\d*\.\d+)$/.exec(question) ?? [];
   if (c) return solveDecimals(c, middle, d);
   const [, a, sign, b] = /^(\d+) (\\times|\\div) (\d+)$/.exec(question) ?? [];

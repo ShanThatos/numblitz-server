@@ -6,6 +6,7 @@ import {
   KIND_GAP,
   MATH_LENGTH,
   MATH_TRICK_GAP,
+  MOST_USES,
   planTest,
   type Question,
   RECENT_TESTS,
@@ -16,6 +17,7 @@ import {
 } from "../functions/contest/build.ts";
 import { withChoices } from "../functions/contest/choices.ts";
 import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
+import { makeFractions } from "../functions/contest/fractions.ts";
 import { gradeTest, isCorrectAnswer, MATH_POINTS, NUMBER_SENSE_POINTS } from "../functions/contest/grade.ts";
 import {
   buildClear,
@@ -88,6 +90,83 @@ Deno.test("puts each question where it belongs, away from others like it", () =>
   }
   same(planTest(VERSIONS.slice(0, 2), taken), null);
   throws(() => buildTest(VERSIONS.slice(0, 2), "middle"), /no plan/);
+});
+
+Deno.test("asks more often what real tests ask more often", () => {
+  // Three times as many tricks, so that a test has a choice. A third has the higher chance.
+  const versions = [1, 20, 20].flatMap((less, copy) =>
+    VERSIONS.map((x) => ({ ...x, trick: `${x.trick}_${copy}`, chance: 100 / less }))
+  );
+  let [often, seldom] = [0, 0];
+  for (let run = 0; run < 30; run++) {
+    for (const version of planTest(versions, new Set())!) {
+      if (version!.chance === 100) often++;
+      else seldom++;
+    }
+  }
+  ok(often > seldom * 2, `${often} and ${seldom}`);
+});
+
+Deno.test("asks a wide trick up to four times, each time harder", () => {
+  const wide = [1, 2, 3, 4, 5].map((step): Version => ({
+    ...VERSIONS[0],
+    trick: "wide",
+    version: `${step}`,
+    kind: "wide",
+    from: step * 12 - 11,
+    to: 80,
+    chance: 3000,
+  }));
+  let most = 0;
+  for (let run = 0; run < 50; run++) {
+    const plan = planTest([...VERSIONS, ...wide], new Set())!;
+    const places = plan.flatMap((x, i) => x?.trick === "wide" ? [i] : []);
+    ok(places.every((x, i) => i === 0 || x - places[i - 1] > TRICK_GAP), "the trick came back too soon");
+    const steps = places.map((x) => plan[x]!.from);
+    same(steps, [...new Set(steps)].sort((a, b) => a - b));
+    most = Math.max(most, places.length);
+  }
+  same(most, MOST_USES);
+});
+
+Deno.test("asks plain fractions and decimals, and works them out", () => {
+  const value = (tex: string) => {
+    const sum = tex
+      .replace(/(\d+)\\text\{ R\}\d+/g, "$1")
+      .replace(/(\d*)\\frac\{(\d+)\}\{(\d+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / ${b})`)
+      .replace(/\\times/g, "*")
+      .replace(/\\div/g, "/");
+    ok(/^[\d.+*/() -]+$/.test(sum), tex);
+    return Function(`return ${sum}`)() as number;
+  };
+  const inner = (text: string) => text.slice(1, -1);
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  for (let run = 0; run < 2000; run++) {
+    const [middle, elementary] = [
+      makeFractions("middle", secureRandomInt),
+      makeFractions("elementary", secureRandomInt),
+    ];
+    same(middle.length, 2);
+    ok(elementary.length < 2);
+    for (const [place, asked] of [...middle, ...elementary]) {
+      ok(place > 2 && place < TEST_LENGTH && place % 10, `${place} is taken`);
+      const [exact, answer] = [value(inner(asked.question)), inner(asked.answer)];
+      ok(near(value(answer), exact), `${asked.question} isn't ${answer}`);
+      ok(isCorrectAnswer(asked.answer, asked));
+      const [, top, bottom] = /\\frac\{(\d+)\}\{(\d+)\}/.exec(answer)?.map(Number) ?? [];
+      for (let i = 2; i <= bottom; i++) ok(top % i || bottom % i, `${answer} isn't in lowest terms`);
+      const format = !bottom ? "number" : asked.units === "(mixed number)" ? "mixed" : "fraction";
+      same(asked.format, format);
+      same(asked.any_form, format === "fraction");
+
+      const lines = solvePlain(asked)!.flatMap(({ math }) => math).map(inner);
+      for (const line of lines.filter((x) => !x.includes("text"))) {
+        const [left, right] = line.split(" = ");
+        ok(near(value(left), value(right)), line);
+      }
+      ok(lines.at(-1)!.endsWith(` = ${answer}`), `${asked.question}: ${lines.at(-1)}`);
+    }
+  }
 });
 
 Deno.test("never asks the same question twice, however it is written", () => {
