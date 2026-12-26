@@ -27,6 +27,7 @@ import {
   createHandler,
   type Entry,
   KEPT_PRACTICES,
+  type PracticeScore,
   MOST_PRINTS_A_MONTH,
   type News,
   type Print,
@@ -515,6 +516,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const prints: Print[] = [];
   const stopped = new Map<string, string | null>([[id(90), null]]);
   const entries: Entry[] = [];
+  const practiceScores: (PracticeScore & { student: string })[] = [];
   const others: Contest[] = [];
   const quizzes: Quiz[] = [];
   /** What another device does just before each save. */
@@ -639,8 +641,17 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       ),
     forgetPractices: (ids) => {
       const kept = entries.filter((x) => !ids.includes(x.id));
+      // As the database function does.
+      for (const { id, student_id: student, subject, started_at, score, answers } of entries) {
+        if (ids.includes(id) && answers.some((answer) => answer !== ""))
+          practiceScores.push({ student, subject, taken_at: started_at, score: score! });
+      }
       return Promise.resolve(void entries.splice(0, entries.length, ...kept));
     },
+    practiceScores: (id) =>
+      Promise.resolve(
+        practiceScores.filter((x) => x.student === id).map(({ student: _, ...score }) => score),
+      ),
     secretQuestions: (now) =>
       Promise.resolve(made && now < contest.results_at ? structuredClone(made) : []),
     saveAnswers: async (id, before, answers) => {
@@ -1354,7 +1365,7 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
     to_fix: [{ trick: "times_5" }],
     tests: [],
     math_tests: [],
-    practice: { questions: 80, minutes: 10, running: false, tests: [] },
+    practice: { questions: 80, minutes: 10, running: false, tests: [], older: [] },
     math_practice: null,
   });
 
@@ -1521,20 +1532,25 @@ Deno.test("grades a practice test that was left open, and starts another", async
   same(await scores(), [15]);
 });
 
-Deno.test("keeps only the latest practice tests", async () => {
+Deno.test("keeps only the latest practice tests, and the scores of the others", async () => {
   const { call, entries, join, wait } = setUp();
   join();
-  const take = async () => {
+  const take = async (answers = ["$1.5$"]) => {
     const { status, body } = await call("ann", "/practice", {});
-    if (status === 200) await call("ann", "/finish", { entry: body.entry, answers: [] });
+    if (status === 200) await call("ann", "/finish", { entry: body.entry, answers });
     wait(60_000);
     return status;
   };
-  for (let i = 0; i < KEPT_PRACTICES; i++) same(await take(), 200);
+  for (let i = 0; i < KEPT_PRACTICES; i++) same(await take(i === 1 ? [] : undefined), 200);
   const [oldest] = entries;
   same([await take(), entries.length], [429, KEPT_PRACTICES]);
   wait(DAY);
   same([await take(), entries.length, entries.includes(oldest)], [200, KEPT_PRACTICES, false]);
+  const older = async () => (await call("ann", "/progress")).body.practice.older;
+  const kept = [{ taken_at: oldest.started_at, score: -4 }];
+  same(await older(), kept);
+  // The second one had no answers, so it says nothing.
+  same([await take(), await older()], [200, kept]);
 });
 
 Deno.test("makes tests to print for anyone who is signed in, and keeps them", async () => {

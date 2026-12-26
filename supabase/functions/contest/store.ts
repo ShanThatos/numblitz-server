@@ -12,6 +12,7 @@ import type {
   Membership,
   News,
   PastEntry,
+  PracticeScore,
   Print,
   PrintSummary,
   RankedEntry,
@@ -223,8 +224,13 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         `tournament_entries?student_id=eq.${student}&contest_id=is.null&subject=eq.${subject}` +
           "&order=started_at.desc",
       ),
-    forgetPractices: (ids) =>
-      remove(`tournament_entries?contest_id=is.null&id=in.(${ids.join(",")})`),
+    async forgetPractices(ids) {
+      await send("rpc/forget_practices", { method: "POST", body: { entries: ids } });
+    },
+    practiceScores: (student) =>
+      read<PracticeScore>(
+        `practice_scores?select=subject,taken_at,score&student_id=eq.${student}&order=taken_at`,
+      ),
     secretQuestions: async (now) =>
       (await read<{ questions: Question[] }>(
         `contests?select=questions&questions=not.is.null&results_at=gt.${now}`,
