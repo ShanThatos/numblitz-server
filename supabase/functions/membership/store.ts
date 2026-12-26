@@ -54,7 +54,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         return ((await answer.json()) as { email?: string }).email ?? null;
       });
     },
-    setup: (keyHash) => readOne<Setup>(`stripe_setup?select=prices,portal&key_hash=eq.${keyHash}`),
+    setup: (keyHash) => readOne<Setup>(`stripe_setup?select=prices,portal,hook&key_hash=eq.${keyHash}`),
     saveSetup: (key_hash, setup) =>
       put("stripe_setup?on_conflict=only_row", { only_row: true, key_hash, ...setup }, "merge"),
     gifts: () => read<Gift>("membership_gifts?select=email,free_until&order=free_until"),

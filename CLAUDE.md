@@ -85,7 +85,8 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 
 - Deploy it with `verify_jwt` off, because Stripe and the hourly job `membership-chores` send no key. It imports files of `contest` and `problems`, so deploy it after changing `contest/rest.ts` or `problems/retry.ts`.
 - `STRIPE_SECRET_KEY` is a function secret. Only the owner enters it. With a test key no money moves, and only the `testers` can pay. With a real key only the switch lets people pay. The function makes the price, the page to cancel and the webhook at Stripe by itself, once for each key.
-- What Stripe sends is only a hint. We always ask Stripe itself before we change anything, so there is no webhook secret.
+- What Stripe sends must have its signature, and is still only a hint: we ask Stripe itself before we change anything. The function makes the webhook by itself and keeps its secret in the private table `stripe_setup`. `membership-chores` makes a new one when Stripe has turned it off, or when `EVENTS` or `VERSION` in `stripe.ts` changed.
+- A refund at Stripe doesn't end a membership, because we also refund months without competitions. To end it, cancel it there too.
 - Families pay, change the card and cancel on Stripe's pages. We save no card number.
 - A paid month counts 3 more days while a renewal is pending, and 7 days after a payment that failed. Canceling keeps the paid month. A deleted account and a dispute at the bank end the payments at once.
 - Whoever pays has agreed to the terms first. We save when, and which version.

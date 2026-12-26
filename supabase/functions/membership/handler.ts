@@ -14,19 +14,21 @@
 //   POST /membership/give { note, places, months }    for the owner: a code for a group
 //   POST /membership/stop { email } or { code }       for the owner: ends it
 //
-// `stripe` and `chores` need no sign-in, because they believe nothing they are told. They only make
-// us ask Stripe itself, about someone we know. Whether paying is on at all is in the database: see the
+// `stripe` and `chores` need no sign-in. `stripe` takes only messages that Stripe signed. Both believe
+// nothing they are told: they only make us ask Stripe itself, about someone we know. Whether paying is on at all is in the database: see the
 // migration `add_memberships` in numblitz-app.
 
 import type { Membership } from "../contest/handler.ts";
 import { secureRandomInt } from "../problems/random.ts";
-import { type Plan, PLANS, type Setup, type Stripe, type Subscription } from "./stripe.ts";
+import { isSigned, type Plan, PLANS, type Setup, type Stripe, type Subscription } from "./stripe.ts";
 
 const DAY_MS = 24 * 3_600_000;
 /** After the paid month, so that nobody is locked out while Stripe takes the next payment. */
 const RENEWAL_DAYS = 3;
 /** After a payment failed. Meanwhile Stripe tries again, and emails the parent. */
 const FAILED_DAYS = 7;
+/** `chores` can be called by anyone, so it doesn't look at Stripe's messages each time. */
+const TEND_MS = 30 * 60_000;
 /** A deleted account's email must not stay for long. */
 const KEEP_GIFTS_MS = 30 * DAY_MS;
 const MOST_MONTHS = 12;
@@ -204,6 +206,11 @@ export const createHandler = (
       subscription,
       ...(subscription && readSubscription(await stripe.subscription(subscription))),
     };
+    // Another month without paying doesn't give another week.
+    if (
+      values.status === "past_due" && payment.status === "past_due" &&
+      subscription === payment.subscription && payment.paid_until! < values.paid_until!
+    ) values.paid_until = payment.paid_until;
     await store.changePayment(payment.id, values);
     return { ...payment, ...values };
   };
@@ -313,15 +320,30 @@ export const createHandler = (
 
   /** Only says whose payment to look at. For anyone we don't know, it does nothing. */
   const hear = async (request: Request) => {
-    const event = (await readBody(request)) as { data?: { object?: Record<string, unknown> } };
-    const { id, customer } = event.data?.object ?? {};
     if (!stripe) return { received: true };
+    const body = await request.text();
+    const hook = (await store.setup(await stripe.keyHash()))?.hook;
+    // Stripe sends it again later, also when we haven't saved the secret yet.
+    if (!hook || !(await isSigned(body, request.headers.get("Stripe-Signature") ?? "", hook.secret, now())))
+      throw new Refusal(400, "This isn't signed by Stripe");
+    const event = JSON.parse(body) as { data?: { object?: Record<string, unknown> } };
+    const { id, customer } = event.data?.object ?? {};
     if (typeof id === "string" && /^d[pu]_\w+$/.test(id)) await endDisputed(stripe, id);
     else if (typeof customer === "string" && /^cus_\w+$/.test(customer)) {
       const payment = await store.paymentOf(customer);
       if (payment?.account_id) await refresh(stripe, payment);
     }
     return { received: true };
+  };
+
+  let tendedAt = -Infinity;
+  /** Stripe turns its messages off after days of errors, and a new release may need others. */
+  const tendHook = async (stripe: Stripe, setup: Setup) => {
+    if (now() - tendedAt < TEND_MS) return;
+    tendedAt = now();
+    const made = await stripe.tendHook(hook, setup.hook);
+    if (made.id !== setup.hook?.id)
+      await store.saveSetup(await stripe.keyHash(), { ...setup, hook: made });
   };
 
   const doChores = async () => {
@@ -339,8 +361,9 @@ export const createHandler = (
       await store.removePayment(id);
     });
     if (!stripe) return { done: true };
-    await setupFor(stripe);
+    const setup = await setupFor(stripe);
     await each(await store.latePayments(iso(), AT_ONCE), (payment) => refresh(stripe, payment));
+    await tendHook(stripe, setup);
     return { done: true };
   };
 

@@ -16,6 +16,9 @@ export const EVENTS = [
   "customer.subscription.created",
   "customer.subscription.updated",
   "customer.subscription.deleted",
+  // These come with the ones above, in case one of those gets lost.
+  "invoice.paid",
+  "invoice.payment_failed",
   "charge.dispute.created",
 ];
 
@@ -38,10 +41,18 @@ export interface Checkout {
   subscription: string | null;
 }
 
+/** Where Stripe sends its messages. It signs them with `secret`, which it tells only once. */
+export interface Hook {
+  id: string;
+  secret: string;
+}
+
 /** What we made at Stripe once, and use for everyone. */
 export interface Setup {
   prices: Record<Plan, string>;
   portal: string;
+  /** Null in a setup from before we checked the signatures. */
+  hook: Hook | null;
 }
 
 export interface Stripe {
@@ -51,6 +62,8 @@ export interface Stripe {
   keyHash(): Promise<string>;
   /** Makes what is missing: the prices, the page to cancel, and the messages to `hook`. */
   setUp(hook: string): Promise<Setup>;
+  /** Replaces the messages to `url` if Stripe turned them off, or if they aren't as we need them. */
+  tendHook(url: string, saved: Hook | null): Promise<Hook>;
   addCustomer(account: string, email: string | null): Promise<string>;
   /** Also ends the payments at once. */
   deleteCustomer(id: string): Promise<void>;
@@ -84,6 +97,31 @@ class StripeError extends Error {
   }
 }
 
+/** An older message could be one that somebody recorded and sends again. */
+const SIGNATURE_MS = 5 * 60_000;
+
+/** Whether Stripe wrote this message: https://docs.stripe.com/webhooks#verify-manually */
+export const isSigned = async (body: string, header: string, secret: string, now: number) => {
+  const parts = header.split(",").map((part) => part.trim().split("="));
+  const time = parts.find(([name]) => name === "t")?.[1] ?? "";
+  if (!/^\d+$/.test(time) || Math.abs(now - Number(time) * 1000) > SIGNATURE_MS) return false;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  // There are two while the secret is being changed.
+  for (const [name, hex = ""] of parts) {
+    if (name !== "v1" || !/^[0-9a-f]{64}$/.test(hex)) continue;
+    const signature = Uint8Array.from(hex.match(/../g)!, (byte) => parseInt(byte, 16));
+    if (await crypto.subtle.verify("HMAC", key, signature, encode(`${time}.${body}`))) return true;
+  }
+  return false;
+};
+
 type Value = string | number | boolean | Value[] | { [key: string]: Value };
 
 /** `{ a: { b: [1] } }` becomes `a[b][0]=1`. */
@@ -101,13 +139,13 @@ export const createStripe = (key: string, send: typeof fetch = fetch): Stripe =>
   const isTest = !/^[a-z]+_live_/.test(key);
 
   /** Without `once`, only for requests that can be sent twice without harm. */
-  const ask = <T>(
+  const ask = async <T>(
     method: "GET" | "POST" | "DELETE",
     path: string,
     values: Record<string, Value> = {},
     once?: string,
-  ) =>
-    retry(async () => {
+  ) => {
+    const answer = await retry(async () => {
       const form = toForm(values);
       const response = await send(
         `https://api.stripe.com/v1/${path}${method === "GET" && form.size ? `?${form}` : ""}`,
@@ -125,10 +163,19 @@ export const createStripe = (key: string, send: typeof fetch = fetch): Stripe =>
       const body = (await response.json()) as T & { error?: { code?: string; type?: string } };
       if (!response.ok) {
         const { code, type } = body.error ?? {};
-        throw new StripeError(response.status, `${method} ${path}: ${response.status} ${code ?? type}`);
+        const error = new StripeError(
+          response.status,
+          `${method} ${path}: ${response.status} ${code ?? type}`,
+        );
+        // Asking again helps when Stripe is busy or down, but not when it says no.
+        if (response.status >= 500 || [409, 429].includes(response.status)) throw error;
+        return error;
       }
       return body;
     });
+    if (answer instanceof StripeError) throw answer;
+    return answer;
+  };
 
   const list = async <T>(path: string, values: Record<string, Value> = {}) =>
     (await ask<{ data: T[] }>("GET", path, { limit: 100, ...values })).data;
@@ -169,10 +216,27 @@ export const createStripe = (key: string, send: typeof fetch = fetch): Stripe =>
     return id;
   };
 
-  const setHook = async (url: string) => {
-    const hooks = await list<{ url: string }>("webhook_endpoints");
-    if (hooks.some((hook) => hook.url === url)) return;
-    await ask("POST", "webhook_endpoints", { url, enabled_events: EVENTS, api_version: VERSION });
+  const tendHook = async (url: string, saved: Hook | null): Promise<Hook> => {
+    const ours = (await list<{
+      id: string;
+      url: string;
+      status: string;
+      enabled_events: string[];
+      api_version: string | null;
+    }>("webhook_endpoints")).filter((hook) => hook.url === url);
+    const isRight = ours.some((hook) =>
+      hook.id === saved?.id && hook.status === "enabled" && hook.api_version === VERSION &&
+      hook.enabled_events.length === EVENTS.length &&
+      EVENTS.every((event) => hook.enabled_events.includes(event))
+    );
+    // Without a key for `once`: after a deletion, it would give the deleted one again.
+    const { id, secret } = saved && isRight ? saved : await ask<Hook>("POST", "webhook_endpoints", {
+      url,
+      enabled_events: EVENTS,
+      api_version: VERSION,
+    });
+    for (const old of ours) if (old.id !== id) await ask("DELETE", `webhook_endpoints/${old.id}`);
+    return { id, secret };
   };
 
   return {
@@ -184,9 +248,14 @@ export const createStripe = (key: string, send: typeof fetch = fetch): Stripe =>
       return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
     },
     async setUp(hook) {
-      const [month, portal] = await Promise.all([setPrice("month"), setPortal(), setHook(hook)]);
-      return { prices: { month }, portal };
+      const [month, portal, made] = await Promise.all([
+        setPrice("month"),
+        setPortal(),
+        tendHook(hook, null),
+      ]);
+      return { prices: { month }, portal, hook: made };
     },
+    tendHook,
     addCustomer: async (account, email) =>
       (await ask<{ id: string }>(
         "POST",
