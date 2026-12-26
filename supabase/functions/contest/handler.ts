@@ -23,7 +23,7 @@
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
 //   GET  /contest/prints                 the tests that the account made to print
 //   GET  /contest/prints?id=             one of them, with its questions, answers and steps
-//   POST /contest/prints     { level }   makes another
+//   POST /contest/prints     { level }   makes another, or { subject: "math" } for general math
 //
 // The first four and those with `mail` need no sign-in: only the parent's emails have the code and
 // the tokens, and `mail` sends nothing that isn't due, however often it is asked.
@@ -223,12 +223,14 @@ export interface PracticeScore {
 export interface Print {
   id: string;
   account_id: string;
+  subject: Subject;
+  /** General math has one kind of test, which counts as middle school. */
   level: Level;
   questions: Question[];
   created_at: string;
 }
 
-export type PrintSummary = Pick<Print, "id" | "level" | "created_at">;
+export type PrintSummary = Pick<Print, "id" | "subject" | "level" | "created_at">;
 
 export interface RankedEntry {
   score: number;
@@ -332,11 +334,11 @@ export interface Store {
   /** The tests that the account made to print, newest first. */
   printsOf(user: string): Promise<PrintSummary[]>;
   print(id: string): Promise<Print | null>;
-  /** The questions of an account's latest tests of a level, newest first. */
-  recentPrints(user: string, level: Level, count: number): Promise<Question[][]>;
+  /** The questions of an account's latest tests of this kind, newest first. */
+  recentPrints(user: string, test: Pick<Print, "subject" | "level">, count: number): Promise<Question[][]>;
   /** What the latest tests made after this time ask, whoever made them. */
   printedQuestions(since: string): Promise<Question[]>;
-  addPrint(print: Pick<Print, "account_id" | "level" | "questions">): Promise<Print>;
+  addPrint(print: Pick<Print, "account_id" | "subject" | "level" | "questions">): Promise<Print>;
 }
 
 class Refusal extends Error {
@@ -1069,8 +1071,8 @@ export const createHandler = (
       return new Map<string, string>();
     });
 
-  const showPrint = ({ id, level, created_at, questions }: Print) =>
-    ({ id, level, created_at, questions });
+  const showPrint = ({ id, subject, level, created_at, questions }: Print) =>
+    ({ id, subject, level, created_at, questions });
 
   const prints = async (url: URL, user: string) => {
     const id = url.searchParams.get("id");
@@ -1089,7 +1091,11 @@ export const createHandler = (
   };
 
   const makePrint = async (request: Request, user: string) => {
-    const { level } = await readBody(request);
+    const { subject = "number_sense", ...body } = await readBody(request);
+    if (subject !== "number_sense" && subject !== "math")
+      throw new Refusal(422, "There are no such tests to print");
+    const isMath = subject === "math";
+    const level = isMath ? "middle" : body.level;
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
     if (isPrintLocked(await store.membership(user)))
       throw new Refusal(402, "Tests to print are for members");
@@ -1099,14 +1105,16 @@ export const createHandler = (
         `You already made ${MOST_PRINTS_A_MONTH} tests this month. You can make more next month`,
       );
     }
-    const [versions, recent, secret, old] = await Promise.all([
-      store.versions(level),
-      store.recentPrints(user, level, RECENT_TESTS),
+    const kind = isMath ? "math" : level;
+    const [versions, steps, recent, secret, old] = await Promise.all([
+      store.versions(kind),
+      isMath ? stepsCode() : undefined,
+      store.recentPrints(user, { subject, level }, RECENT_TESTS),
       store.secretQuestions(new Date(now()).toISOString()),
       store.secretQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
     ]);
-    const questions = buildClear(versions, level, recent, secret, old);
-    return showPrint(await store.addPrint({ account_id: user, level, questions }));
+    const questions = buildClear(versions, kind, recent, secret, old, steps);
+    return showPrint(await store.addPrint({ account_id: user, subject, level, questions }));
   };
 
   const progress = async (user: string, app: string | null) => {
