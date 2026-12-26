@@ -1087,7 +1087,7 @@ export const createHandler = (
 
   const printOf = async (id: unknown, user: string) => {
     const print = await store.print(readId(id));
-    if (print?.account_id !== user) throw new Refusal(404, "Test not found");
+    if (print?.account_id !== user) throw new Refusal(404, "We can't find this test");
     return print;
   };
 
