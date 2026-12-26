@@ -87,6 +87,7 @@ const GRADES: Record<Level, [number, number]> = { elementary: [3, 5], middle: [6
 /**
  * How many practice tests of each subject we keep of each student. A new one replaces the oldest,
  * unless that one is less than a day old. So this is also the most that a student can take in a day.
+ * Of the older ones we keep the date and the score, for the progress page.
  */
 export const KEPT_PRACTICES = 10;
 /** Of each account. If this changes, change the page `/teachers` of numblitz-app too. */
@@ -211,6 +212,13 @@ export type EntrySummary = Pick<
 /** A test with what it takes to tell whether its results are out. */
 export type PastEntry = Entry & { contest: Contest | null };
 
+/** All that is left of a practice test that made room for a newer one. */
+export interface PracticeScore {
+  subject: Subject;
+  taken_at: string;
+  score: number;
+}
+
 /** A test on paper. The questions are saved, so that the test and its key can be printed again. */
 export interface Print {
   id: string;
@@ -297,7 +305,10 @@ export interface Store {
   ): Promise<Entry | null>;
   /** The practice tests of a student in a subject, newest first. */
   practicesOf(student: string, subject: Subject): Promise<Entry[]>;
+  /** Keeps only the date and the score of each. */
   forgetPractices(ids: string[]): Promise<void>;
+  /** Of the practice tests that made room, oldest first. */
+  practiceScores(student: string): Promise<PracticeScore[]>;
   /** What the contests ask whose results come out after this time, hidden ones too. */
   secretQuestions(now: string): Promise<Question[]>;
   /**
@@ -937,10 +948,11 @@ export const createHandler = (
   };
 
   const progressOf = async (student: Student) => {
-    const [tests, quizzes, names] = await Promise.all([
+    const [tests, quizzes, names, older] = await Promise.all([
       store.testsOf(student.id),
       store.quizzesOf(student.account_id),
       store.trickNames(),
+      store.practiceScores(student.id),
     ]);
     // Until the results are out, a list of mistakes would tell others the questions.
     const past = tests.flatMap(({ contest, ...test }) =>
@@ -955,7 +967,7 @@ export const createHandler = (
     const practices = tests.filter(({ contest }) => !contest);
     const practiced = practices.filter((test) => isOver(test, PRACTICE[test.subject]));
     const practiceOf = (subject: Subject) => {
-      const isSubject = (test: Entry) => test.subject === subject;
+      const isSubject = (test: { subject: Subject }) => test.subject === subject;
       const { questions, minutes } = PRACTICE[subject];
       return {
         questions,
@@ -966,6 +978,8 @@ export const createHandler = (
           // One that was only opened says nothing.
           return reached ? [{ entry: test.id, started_at: test.started_at, score }] : [];
         }),
+        /** Those that made room for newer ones. They can't be opened any more. */
+        older: older.filter(isSubject).map(({ taken_at, score }) => ({ taken_at, score })),
       };
     };
     return {
