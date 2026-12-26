@@ -238,7 +238,7 @@ const buildOnce = (
   /** How the test asks a problem. Null if it can't. */
   const ask = (problem: Question): Question | null => {
     if (!isMath) return problem;
-    const asked = withChoices(problem, stepsFor(steps, problem), random);
+    const asked = withChoices(problem, stepsFor(steps, problem, "choices"), random);
     return asked && !problem.choices ? { ...asked, written: problem.answer } : asked;
   };
 

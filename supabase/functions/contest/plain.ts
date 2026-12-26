@@ -1,7 +1,7 @@
 // Works out the questions of a test that belong to no trick: the warm-ups and the estimates.
 // The steps look like those of a trick, which `steps.ts` of the function `problems` makes.
 
-import { type Step, trySolve } from "../problems/steps.ts";
+import { type Step, type Test, trySolve } from "../problems/steps.ts";
 import type { Question } from "./build.ts";
 import { isGoodEstimate } from "./estimate.ts";
 import { commonDivisor, frac } from "./fractions.ts";
@@ -104,11 +104,16 @@ const solveProduct = (a: number, b: number): Step[] => {
   const [large, small] = a > b ? [a, b] : [b, a];
   if (large < 10) return [step("Multiply.", `${a} \\times ${b} = ${product}`)];
   if (small === 2) return [step(`Double ${large}.`, `${large} \\times 2 = ${product}`)];
-  if (small === 5 && large % 2 === 0) {
-    return [
-      step(`5 is half of 10, so take half of ${large}.`, `${large} \\div 2 = ${large / 2}`),
-      step("Multiply by 10.", `${large / 2} \\times 10 = ${product}`),
-    ];
+  if (small === 5) {
+    return large % 2
+      ? [
+        step("5 is half of 10, so multiply by 10.", `${large} \\times 10 = ${large * 10}`),
+        step("Take half.", `${large * 10} \\div 2 = ${product}`),
+      ]
+      : [
+        step(`5 is half of 10, so take half of ${large}.`, `${large} \\div 2 = ${large / 2}`),
+        step("Multiply by 10.", `${large / 2} \\times 10 = ${product}`),
+      ];
   }
   const other = product / 25;
   if ((a === 25 || b === 25) && (other > 10 || other % 4 === 0)) {
@@ -399,9 +404,33 @@ const roundingStep = (factors: number[], near: number[]) => {
   );
 };
 
+/** 349² is about 350², because 35² is worth knowing, like the squares up to 25². */
+const estimateSquare = (n: number): [Step[], number] | null => {
+  const near = [100, 50, 10].map((unit) => roundTo(n, unit)).find((x) =>
+    (x < 260 || x % 50 === 0) && isClose(x * x, n * n)
+  );
+  if (!near) return null;
+  const zeros = zerosOf(near);
+  const root = near / 10 ** zeros;
+  const total = near * near;
+  return [
+    [
+      ...(near === n ? [] : [step("Round to a number whose square is easy.", `${n}^2 ≈ ${near}^2`)]),
+      step(
+        `${near === n ? `Square ${root}` : `The square of ${root} is ${root * root}`}, and write ${zeros * 2} zeros.`,
+        ...(near === n ? [`${root}^2 = ${root * root}`] : []),
+        `${near}^2 = ${total}`,
+      ),
+    ],
+    total,
+  ];
+};
+
 const estimateTwo = (factors: number[]): [Step[], number] => {
   const [a, b] = factors;
   const exact = a * b;
+  const square = a === b && a !== 25 ? estimateSquare(a) : null;
+  if (square) return square;
   if (a === 25 || b === 25) {
     const other = exact / 25;
     const near = [40, 4].map((unit) => roundTo(other, unit)).find((x) => isClose(x, other))!;
@@ -437,6 +466,20 @@ const estimateTwo = (factors: number[]): [Step[], number] => {
 
 const estimateThree = (factors: number[]): [Step[], number] => {
   const exact = factors.reduce((a, b) => a * b);
+  const [first] = factors;
+  if (first % 10 === 0 && first < 100 && factors.every((n) => n === first)) {
+    const digit = first / 10;
+    return [
+      [
+        step(
+          `Work out ${digit} × ${digit} × ${digit}, and write 3 zeros.`,
+          `${digit}^3 = ${digit ** 3}`,
+          `${first}^3 = ${exact}`,
+        ),
+      ],
+      exact,
+    ];
+  }
   const tens = (n: number) =>
     n === 25 ? [25, 20, 30] : [...new Set([Math.floor(n / 10) * 10, Math.ceil(n / 10) * 10])];
   // Two round numbers first, and then the last one, which can make up for them.
@@ -498,7 +541,7 @@ const estimateQuotient = (a: number, b: number): [Step[], number] => {
       step(
         divisor === b
           ? `${a} is close to ${near}, and ${b} goes into that evenly.`
-          : `Round ${way ? `${way} a little, ` : ""}to numbers that divide easily.`,
+          : `Round ${way ? `${way}, ` : ""}to numbers that divide easily.`,
         `${a} \\div ${b} ≈ ${near} \\div ${divisor}`,
       ),
       step("Divide.", `${near} \\div ${divisor} = ${answer}`),
@@ -509,8 +552,10 @@ const estimateQuotient = (a: number, b: number): [Step[], number] => {
 
 const estimateRoot = (n: number): [Step[], number] => {
   const exact = Math.sqrt(n);
+  // Roots leave no work after them, so a closer one costs nothing.
+  const isNear = (root: number) => Math.abs(root - exact) <= exact * 0.025;
   const round = roundTo(exact, 100);
-  if (isClose(round, exact)) {
+  if (isNear(round)) {
     return [
       [
         step("Find an easy square close to the number.", `${round}^2 = ${round * round} ≈ ${n}`),
@@ -519,9 +564,9 @@ const estimateRoot = (n: number): [Step[], number] => {
       round,
     ];
   }
-  // The squares of 15, 25, 35 and so on are easy too.
+  // The squares up to 25, and those of 35, 45 and so on, are easy too.
   const five = roundTo(exact / 10, 5);
-  const root = isClose(five * 10, exact) ? five : Math.round(exact / 10);
+  const root = exact > 255 && isNear(five * 10) ? five : Math.round(exact / 10);
   const short = Math.round(n / 100);
   return [
     [
@@ -576,20 +621,48 @@ const estimate = (question: string): [Step[], number] | null => {
   return estimateSum(+first, rest.map((n) => [n[0] as "+" | "-", Number(n.slice(2))]));
 };
 
-/** The steps for a warm-up or an estimate, or `null` for another question. */
+/** Warm-ups with a shortcut: 34 × 25, 735 ÷ 15, 60 ÷ 2.5, or 57 + 98, which is 57 + 100 - 2. */
+const hasShortcut = (formula: string) => {
+  const [, a, sign, b] = /^(\d+) (\+|-|\\times|\\div) (\d+(?:\.5)?)$/.exec(formula) ?? [];
+  if (!a) return false;
+  const [x, y] = [+a, +b];
+  if (sign === "\\div") {
+    return !Number.isInteger(y) || x % y === 0 && x / y > 10 && [5, 15, 25, 35, 45].includes(y);
+  }
+  if (sign === "\\times") {
+    return [[x, y], [y, x]].some(([n, other]) =>
+      n === 5 && other > 10 || n === 25 && (other > 10 || other % 4 === 0) ||
+      n === 50 && other % 2 === 0
+    );
+  }
+  return roundAbove(y) !== null && (sign === "+" || roundAbove(y)! <= x) ||
+    sign === "+" && roundAbove(x) !== null;
+};
+
+/**
+ * The steps for a warm-up or an estimate. `null` for another question, and for plain schoolwork,
+ * such as 57 + 62, 3/4 × 8/9 or a sum to round. On paper every warm-up is plain.
+ */
 export const solvePlain = (
   { name, question, exact }: Pick<Question, "name" | "question" | "exact">,
+  test: Test = "number sense",
 ) => {
   const formula = question.replace(/^\$|\$$/g, "");
-  if (name === "warmup") return solveWarmup(formula);
+  if (name === "warmup") {
+    const isShown = test === "choices" || test === "number sense" && hasShortcut(formula);
+    return isShown ? solveWarmup(formula) : null;
+  }
   if (name !== "estimate" || exact === undefined) return null;
+  if (test === "number sense" && /^\d+( [+-] \d+)+$/.test(formula)) return null;
   const [steps, near] = estimate(formula) ?? [];
   return steps && isGoodEstimate(near!, exact) ? steps : null;
 };
 
-/** How to work out any question of a test, or `null` where its trick has no steps for it. */
-export const stepsFor = (codes: Map<string, string>, question: Question) => {
+/** How to work out any question of a test, or `null` where only the answer helps. */
+export const stepsFor = (codes: Map<string, string>, question: Question, test?: Test) => {
   const { written } = question;
   const asked = written ? { ...question, choices: null, answer: written } : question;
-  return solvePlain(asked) ?? trySolve(codes.get(asked.name), asked);
+  // Only general math has choices beside an answer that is written out.
+  const where = test ?? (written ? "general math" : "number sense");
+  return solvePlain(asked, where) ?? trySolve(codes.get(asked.name), asked, where);
 };
