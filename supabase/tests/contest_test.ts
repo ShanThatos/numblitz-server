@@ -567,6 +567,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   /** The emails that are due, and when a parent stopped them. */
   const news: News[] = [];
   const prints: Print[] = [];
+  const printFiles: Record<string, string> = {};
   const stopped = new Map<string, string | null>([[id(90), null]]);
   const entries: Entry[] = [];
   const practiceScores: (PracticeScore & { student: string })[] = [];
@@ -751,6 +752,11 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       ),
     printedQuestions: (since) =>
       Promise.resolve(prints.filter((x) => x.created_at > since).flatMap(({ questions }) => questions)),
+    printFile: (id, file) => Promise.resolve(printFiles[id + file] ?? null),
+    addPrintFiles: (id, files) => {
+      for (const [file, pdf] of Object.entries(files)) printFiles[id + file] ??= pdf;
+      return Promise.resolve();
+    },
     addPrint: (print) => {
       const row = { ...print, id: id(500 + prints.length), created_at: new Date(time).toISOString() };
       prints.unshift(row);
@@ -1656,6 +1662,27 @@ Deno.test("makes general math tests to print, which count toward the same ten", 
   same(again, test);
   same(steps.length, MATH_LENGTH);
   ok(steps.some(Boolean));
+});
+
+Deno.test("stores the PDFs of a printed test for its owner only", async () => {
+  const { call } = setUp();
+  const { id } = (await call("ann", "/prints", { level: "middle" })).body;
+  const get = async (user: string, file: string) => {
+    const { status, body } = await call(user, `/prints?id=${id}&file=${file}`);
+    return status === 200 ? body.pdf : status;
+  };
+  const put = async (user: string | null, files: unknown) =>
+    (await call(user, "/prints/files", { id, files })).status;
+  same([await get("ann", "test"), await get("ann", "other")], [null, 422]);
+  same([await put(null, { test: "H4sIAA==" }), await put("bob", { test: "H4sIAA==" })], [401, 404]);
+  for (const files of [{ other: "H4sIAA==" }, { test: "<html>" }, { test: 5 }, { test: "H4sI" + "A".repeat(500_000) }])
+    same(await put("ann", files), 422);
+  same(await get("ann", "test"), null);
+  same(await put("ann", { test: "H4sIAA==", key: "H4sIBB==" }), 200);
+  // The first one stays.
+  same(await put("ann", { test: "H4sICC==", all: "H4sIDD==" }), 200);
+  same([await get("ann", "test"), await get("ann", "key"), await get("ann", "all")], ["H4sIAA==", "H4sIBB==", "H4sIDD=="]);
+  same(await get("bob", "test"), 404);
 });
 
 Deno.test("shares no question between a contest and a printed test", async () => {

@@ -283,6 +283,16 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       (await read<{ questions: Question[] }>(
         `printed_tests?select=questions&created_at=gt.${since}&order=created_at.desc&limit=${MOST_PRINTED}`,
       )).flatMap(({ questions }) => questions),
+    printFile: async (id, file) =>
+      (await readOne<{ pdf: string }>(`printed_files?select=pdf&test_id=eq.${id}&file=eq.${file}`))?.pdf ?? null,
+    addPrintFiles: (id, files) =>
+      retry(async () =>
+        void (await send("printed_files", {
+          method: "POST",
+          body: Object.entries(files).map(([file, pdf]) => ({ test_id: id, file, pdf })),
+          prefer: "resolution=ignore-duplicates",
+        }))
+      ),
     async addPrint(print) {
       const response = await send("printed_tests", {
         method: "POST",
