@@ -1,7 +1,7 @@
 // The tutor's next words. How it teaches is private: those instructions are in the database, in
 // private.tutor_setup, never in this repo.
 
-import { givesAway, names } from "./answer.ts";
+import { givesAway, says } from "./answer.ts";
 import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, SKETCH_SCHEMA, wordsIn } from "./drawing.ts";
 import type { Model, Photo } from "./model.ts";
 import { makeDrawable } from "./picture.ts";
@@ -17,7 +17,7 @@ export interface Message {
   sketch?: Sketch;
   /** The name of a trick whose page is linked. */
   page?: string;
-  /** Where the student stands, in the tutor's eyes. Never sent to the app. */
+  /** What the student has understood and what is missing, in the tutor's eyes. Never sent to the app. */
   insight?: string;
   /** What the owner would have said instead. */
   note?: string;
@@ -37,16 +37,21 @@ export interface Page {
 }
 
 /** Children don't read long messages. */
-const GOOD_WORDS = 25;
-const MOST_WORDS = 32;
+const GOOD_WORDS = 15;
+const MOST_WORDS = 24;
 
 const SCHEMA = {
   type: "object",
   properties: {
-    // Only a summary: Anthropic's models refuse to write down how they think.
-    insight: {
+    // Only summaries: Anthropic's models refuse to write down how they think.
+    understood: {
       type: "string",
-      description: "For the teacher who looks at this later, in one sentence: what the student has right, and where they are stuck",
+      description: "In a few words, the furthest point the student has reached, with all they skipped on the way. " +
+        "You never ask about any of it again",
+    },
+    missing: {
+      type: "string",
+      description: "In a few words, the next thing between that point and the answer, on the student's own way. You ask about this",
     },
     is_math: {
       type: "boolean",
@@ -88,7 +93,7 @@ const SCHEMA = {
       description: "Left out, unless a NumBlitz page from the list practices exactly the idea you are teaching. Then its name",
     },
   },
-  required: ["insight", "is_math", "new_problem", "say"],
+  required: ["understood", "missing", "is_math", "new_problem", "say"],
 };
 
 const FITS_SCHEMA = {
@@ -165,8 +170,8 @@ export const teach = async (
   const said = messages.filter(({ who }) => who === "student").map((x) => x.text);
   const known = [notes?.problem ?? "", ...said].join("\n");
   // Models miss it when the answer comes early, and ask on as if it was wrong.
-  const isAnswered = !!notes && !names(notes.problem, notes.answer) &&
-    names(said.at(-1) ?? "", notes.answer) && !said.slice(0, -1).some((x) => names(x, notes.answer));
+  const isAnswered = !!notes && !says(notes.problem, notes.answer) &&
+    says(said.at(-1) ?? "", notes.answer) && !said.slice(0, -1).some((x) => says(x, notes.answer));
   const last = messages.findLast((x) => x.sketch)?.sketch;
   const picture = notes?.picture;
   const text = [
@@ -178,7 +183,7 @@ export const teach = async (
       "Begin by saying that it is right, also when it doesn't fit your last question, because they may have worked ahead.",
   ].filter(Boolean).join("\n\n");
   // Before that, a page's title could say how to do it.
-  const mayLink = !notes || said.some((x) => names(x, notes.answer));
+  const mayLink = !notes || said.some((x) => says(x, notes.answer));
 
   /** What the model drew, ready for the app. The problem's picture stands in for one that can't be drawn. */
   const drawingOf = async (value: unknown): Promise<Pick<Message, "figure" | "sketch">> => {
@@ -211,6 +216,7 @@ export const teach = async (
     const say = [words, ...equations.map((x) => `$${x.replace(/(?<!\\)\$/g, "").trim()}$`)].join("\n").slice(0, MOST_LETTERS);
     const page = mayLink && pages.find(({ name }) => name === answer?.page)?.name;
     if (answer?.is_math === false) return { isNewProblem: false, message: null };
+    const insight = [answer?.understood, answer?.missing].filter((x) => typeof x === "string" && x).join(" / ");
     const isNewProblem = stopsAtNew && answer?.new_problem === true;
     return {
       isNewProblem,
@@ -219,7 +225,7 @@ export const teach = async (
         text: words ? say : "",
         ...(!isNewProblem && await drawingOf(answer?.drawing)),
         ...(page && { page }),
-        ...(typeof answer?.insight === "string" && { insight: answer.insight }),
+        ...(insight && { insight }),
       },
     };
   };

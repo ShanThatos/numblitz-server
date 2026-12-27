@@ -21,7 +21,7 @@ const SOLVED = {
   answer: "144",
   doubt: "",
 };
-const SAID = { insight: "stuck", is_math: true, new_problem: false, say: "What is $10 \\times 12$?", page: "" };
+const SAID = { understood: "both digits", missing: "stuck", is_math: true, new_problem: false, say: "What is $10 \\times 12$?", page: "" };
 const NO_ENGINE: Engine = {
   find: () => Promise.resolve({ problem: null, tricks: [] }),
   steps: () => Promise.resolve(null),
@@ -216,7 +216,7 @@ Deno.test("keeps the owner's notes on what the tutor said", async () => {
   const { body: { id } } = await send("/say", { text: "12 x 12" });
   const { body } = await send("/note", { chat: id, index: 1, note: " Too much help " });
   same(body.messages[1].note, "Too much help");
-  same(chats.get(id)?.messages[1].insight, "stuck");
+  same(chats.get(id)?.messages[1].insight, "both digits / stuck");
   same((await send("/note", { chat: id, index: 0, note: "x" })).status, 422);
   same((await send("/note", { chat: "nope", index: 1, note: "x" })).status, 404);
 });
@@ -234,6 +234,7 @@ Deno.test("notices an answer that is given away", () => {
   ok(givesAway("You get $\\frac{3}{4}$", "3/4", ""));
   ok(givesAway("so $x + 3$", "x+3", ""));
   // The student or the problem said it first.
+  ok(!givesAway("Yes, 384/5", "384/5", "76.8"));
   ok(!givesAway("Yes, 47", "$47$", "is it 47?"));
 });
 
@@ -392,7 +393,7 @@ Deno.test("with a pass, the credit can be read and the tutor tried without savin
   same((await send("/credit", undefined, null, PASS)).body, { left: 20, spent: 0 });
   const { body } = await send("/try", { text: "12 x 12" }, null, PASS);
   same(body.notes.answer, "144");
-  same(body.messages[1].insight, "stuck");
+  same(body.messages[1].insight, "both digits / stuck");
   same((await send("/try", { chat: body, text: "120?" }, null, PASS)).body.messages.length, 4);
   same(chats.size, 0);
 });

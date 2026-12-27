@@ -43,6 +43,11 @@ export const names = (text: string, answer: string) => {
   return new RegExp(pattern).test(plain(text)) || new RegExp(pattern).test(plain(text).replace(/\s*([-+=×/])\s*/g, "$1"));
 };
 
+/** Whether the student said it, in any form: 76.8 for 384/5. */
+export const says = (text: string, answer: string) =>
+  names(text, answer) ||
+  (numberIn(answer) !== null && (plain(text).match(/-?\d*\.?\d+(?:\/\d+)?/g) ?? []).some((x) => isSameAnswer(x, answer)));
+
 /** Whether the tutor would be the first to say the answer. `known` is the problem and the student's words. */
 export const givesAway = (said: string, answer: string, known: string) =>
-  names(said, answer) && !names(known, answer);
+  names(said, answer) && !says(known, answer);
