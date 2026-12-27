@@ -5,7 +5,7 @@ import { arithmeticIn, givesAway, isSameAnswer, says, withBlanks, withoutChoices
 import { check, hasClaim, review, tells, type Verdict, VERDICTS } from "./check.ts";
 import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
 import type { Model, Photo } from "./model.ts";
-import { makeDrawable } from "./picture.ts";
+import { correctPicture, makeDrawable } from "./picture.ts";
 import type { Notes } from "./solve.ts";
 
 export interface Message {
@@ -154,6 +154,7 @@ const LEVELS = [
   "trains for AMC 10",
   "trains for AMC 12 and AIME",
 ];
+const isSame = (a: Sketch, b: Sketch | null | undefined) => JSON.stringify(a.lines) === JSON.stringify(b?.lines);
 const COLORS = ["red", "blue", "green", "gold", "gray"] as const;
 /** From here on, students train for competitions, and arithmetic is no question for them. */
 const STRONG = 3;
@@ -341,7 +342,24 @@ export const teach = async (
     return faults && `A coach read your last draft, "${message.text}"\n${faults}\nWrite it again without that.`;
   };
 
-  const checked = async (reply: Reply): Promise<Reply> => {
+  /** With a drawing that fits its words. The problem's own picture was made with care, so it needs no second look. */
+  const withRightPicture = async ({ message, ...reply }: Reply): Promise<Reply> => {
+    if (!message?.sketch || !notes || isSame(message.sketch, picture)) return { ...reply, message };
+    const { sketch, figure: _, ...rest } = message;
+    const about = `${aboutProblem(notes)}\n\nTHE CONVERSATION\n${transcript(messages)}`;
+    const made = await correctPicture(model, sketch, about, message.text, timeLeft);
+    // Correcting it may have brought the answer in.
+    const isSafe = !made || isSame(made.sketch, sketch) || !givesAway(labelsIn(made.sketch), notes.answer, known);
+    return { ...reply, message: { ...rest, ...(isSafe && made) } };
+  };
+  const checked = async (reply: Reply, pictured = withRightPicture(reply)): Promise<Reply> => {
+    const [{ message }, linked] = await Promise.all([pictured, withRightLink(reply)]);
+    if (!message || !linked.message) return linked;
+    const { page: _, ...rest } = message;
+    return { ...linked, message: { ...rest, ...(linked.message.page && { page: linked.message.page }) } };
+  };
+
+  const withRightLink = async (reply: Reply): Promise<Reply> => {
     const page = pages.find(({ name }) => name === reply.message?.page);
     if (!reply.message || !page || notes?.tricks.includes(page.name)) return reply;
     const topic = notes?.problem ?? transcript(messages);
@@ -358,7 +376,7 @@ export const teach = async (
   ]);
   if (first.isNewProblem || !first.message) return first;
   const misjudged = other && other.verdict !== "neither" && first.judged !== other.verdict;
-  const problem = await problemWith(first) ??
+  const flaw = await problemWith(first) ??
     (misjudged
       ? `Someone who checked the student's last message says that it is ${other.verdict}: ${other.why} Your last ` +
         `draft took it for ${first.judged ?? "something else"}: "${first.message.text}" Look again. If they are right, go on from ` +
@@ -372,9 +390,11 @@ export const teach = async (
       : first.message && !first.message.figure && WANTS_TO_SEE.test(said.at(-1) ?? "")
       ? `The student asked to see it, and your last draft had no drawing: "${first.message.text}" Draw what you talk about.`
       : null) ??
-    flawOf(first) ??
-    await flawInReview(first.message);
-  if (!problem) return checked(first);
+    flawOf(first);
+  // Both take some seconds, so the drawing is looked at meanwhile.
+  const pictured = flaw ? undefined : withRightPicture(first);
+  const problem = flaw ?? await flawInReview(first.message);
+  if (!problem) return checked(first, pictured);
   const second = await attempt(`\n\nWRITE IT AGAIN. ${problem}`);
   if (!await problemWith(second)) return checked(second);
   // The words are often fine, and only an equation or the drawing says too much.

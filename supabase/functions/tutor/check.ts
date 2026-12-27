@@ -83,7 +83,11 @@ const REVIEW_SCHEMA = {
     ),
     routine: quote(
       "The question, if this student surely answers it without a thought: arithmetic, a formula they know, something that the " +
-        "problem or the tutor already said, or the obvious next line of algebra.",
+        "problem or the tutor already said, the obvious next line of algebra, or something to read or count off the figure, " +
+        "such as which point is above another. Such a thing is told, and the question is what follows from it.",
+    ),
+    wrong: quote(
+      "What isn't true, as mathematics or about this problem, such as a yes to something that is only half right.",
     ),
     unclear: quote(
       "What this student can't make sense of: a blank that asks for something else than the question does, two questions at " +
@@ -94,7 +98,7 @@ const REVIEW_SCHEMA = {
       description: "If you quoted anything: what the tutor could ask instead, in 15 words or fewer, without telling the idea",
     },
   },
-  required: ["idea", "routine", "unclear", "better"],
+  required: ["idea", "routine", "wrong", "unclear", "better"],
 };
 
 /** Reads a draft with fresh eyes, beside the notes. Null when there is nothing to change. */
@@ -113,6 +117,7 @@ export const review = async (model: Model, problem: string, talk: string, draft:
     const faults = [
       said("idea") && `It gives away what the student should find: ${said("idea")}`,
       said("routine") && `It asks for something too easy: ${said("routine")}`,
+      said("wrong") && `It isn't true: ${said("wrong")}`,
       said("unclear") && `The student won't understand: ${said("unclear")}`,
     ].filter(Boolean);
     return faults.length ? `${faults.join("\n")}${said("better") && `\nPerhaps instead: ${said("better")}`}` : null;
