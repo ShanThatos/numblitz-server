@@ -593,17 +593,19 @@ export const solveFrom = (
   return null;
 };
 
-/** The parts of a trick: itself, or the tricks in its group, which may be groups too. */
+/**
+ * The parts of a trick: itself, or the tricks in its group, which may be groups too. A group that
+ * names a part twice asks it twice as often.
+ */
 export const partsOf = <T extends Trick>(
   tricks: Map<string, T>,
   name: string,
-  seen = new Set<string>(),
+  groups: string[] = [],
 ): T[] => {
   const trick = tricks.get(name);
-  if (!trick || seen.has(name)) return [];
-  seen.add(name);
+  if (!trick || groups.includes(name)) return [];
   const group = groupOf(trick.code);
-  return group ? group.flatMap((x) => partsOf(tricks, x, seen)) : [trick];
+  return group ? group.flatMap((x) => partsOf(tricks, x, [...groups, name])) : [trick];
 };
 
 /** Avoids repeats within a quiz. As a trick runs out of new problems, repeats are allowed further apart. */

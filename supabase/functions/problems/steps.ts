@@ -215,7 +215,7 @@ export const methodsOf = (
 ): Methods => ({
   title,
   ways,
-  parts: partsOf(tricks, name).filter((part) => {
+  parts: [...new Set(partsOf(tricks, name))].filter((part) => {
     try {
       return hasWays(part);
     } catch (error) {

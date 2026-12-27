@@ -66,6 +66,8 @@ const write = ([top, bottom]: Value, form: Form, places: number): string | null 
 };
 
 const baseOf = (units: string) => Number(/^\(base (\d+)\)$/.exec(units)?.[1] ?? 0);
+/** Whether only a calculation is asked, such as 2737 ÷ 17, whose answer anyone can guess roughly. */
+const isCalculation = (question: string) => /^\$(?:[\d. +-]|\\times|\\div)+\$$/.test(question);
 const isAboutList = (question: string) => /median|quartile|range|deviation/.test(question);
 
 const swapped = (n: number) => {
@@ -126,7 +128,10 @@ const slips = (
   const base = baseOf(units);
   if (base && base !== 10) return otherDigits(top, base);
   const near = (steps: number[]) => steps.flatMap((x) => [valueOf(top + x, bottom), valueOf(top - x, bottom)]);
-  const doubled = [valueOf(top * 2, bottom), valueOf(top, bottom * 2)];
+  const isPlain = isCalculation(question);
+  const isLarge = isPlain && Math.abs(top / bottom) >= 10;
+  // Nobody takes 11258 for 1998 + 3631.
+  const doubled = isLarge ? [] : [valueOf(top * 2, bottom), valueOf(top, bottom * 2)];
   // An even number would be easy to rule out.
   if (/prime number (that|smaller|greater|less)/.test(question)) return near([2, 4, 6, 8, 10, 12]);
   const [shared, multiples] = [gcfOf(problem, [top, bottom]), lcmOf(problem, [top, bottom])];
@@ -151,7 +156,7 @@ const slips = (
       return [...near([1, 2, 10]), ...[prime, prime * prime].flatMap((x) => [valueOf(top * x), valueOf(top, x)])];
     const small = Math.abs(top) < 10;
     return [
-      ...near(small ? [1, 2, 3] : Math.abs(top) < 40 ? [1, 2, 4, 5, 10] : [1, 2, 10, 20]),
+      ...near(small ? [1, 2, 3] : Math.abs(top) < 40 ? [1, 2, 4, 5, 10] : isPlain && Math.abs(top) >= 400 ? [1, 2, 10, 20, 100] : [1, 2, 10, 20]),
       ...doubled,
       valueOf(swapped(top)),
       // A slip with the zeros.
@@ -171,13 +176,17 @@ const slips = (
       ...doubled,
     ];
   }
-  const unit = form === "money" ? [10, 100, 200, 500] : isAboutList(question) ? [5, 10, 15, 20] : places > 2 ? [2, 10, 100] : [1, 2, 10];
+  const inDollars = top % bottom === 0;
+  // Beside 260.00, 260.10 would stand out.
+  const unit = form === "money" ? (inDollars ? [100, 200, 500, 1000] : [10, 100, 200, 500]) : isAboutList(question) ? [5, 10, 15, 20] : places > 2 ? [2, 10, 100] : [1, 2, 10];
   const scale = form === "money" ? 100 : 10 ** places;
   const digits = top * scale / bottom;
+  // Everybody can see that the root of 19 is between 4 and 5.
+  const isRounded = /rounded to the nearest (tenth|hundredth)/.test(question);
   return [
     ...unit.flatMap((x) => [valueOf(digits + x, scale), valueOf(digits - x, scale)]),
-    ...(form === "money" || isAboutList(question) ? [] : [valueOf(top * 10, bottom), valueOf(top, bottom * 10)]),
-    ...doubled,
+    ...(form === "money" || isAboutList(question) || isRounded ? [] : [valueOf(top * 10, bottom), valueOf(top, bottom * 10)]),
+    ...(isRounded ? [] : doubled),
   ];
 };
 
@@ -197,16 +206,30 @@ const fromWork = (question: string, steps: Step[] | null) => {
     return new RegExp(`^-?${NUMBER}$`).test(last) ? [last] : [];
   });
   const given = question.match(new RegExp(NUMBER, "g")) ?? [];
-  return [results, given].map((list) => list.map(readValue));
+  const values = [results, given].map((list) => list.map(readValue));
+  // The 9.3 of 32.77 + 9.3 is no result, only written as 9.30.
+  const isGiven = (x: Value) => values[1].some((y) => x[0] === y[0] && x[1] === y[1]);
+  return [values[0].filter((x) => !isGiven(x)), values[1]];
+};
+
+/** 36.39 - 3.8 with the last digits under each other, not the points: 36.39 - .38. */
+const misaligned = (question: string): Value[] => {
+  const [, a, sign, b] = /^\$(\d*\.\d+) ([+-]) (\d*\.\d+)\$$/.exec(question) ?? [];
+  if (!a) return [];
+  const [x, y] = [a, b].map((n) => n.length - 1 - n.indexOf("."));
+  const places = Math.max(x, y);
+  if (x === y) return [];
+  const [top, other] = [a, b].map((n) => +n.replace(".", ""));
+  return [valueOf(sign === "+" ? top + other : top - other, 10 ** places)];
 };
 
 /** Whether a wrong answer could be below zero, as far as the question tells. */
 const canBeNegative = (question: string) =>
-  !/distance|how many|whole number|probability|area|perimeter|circumference|volume|radius|angle/i.test(question) &&
+  !/distance|how many|sum of all positive|\^2 \+ [a-z]\^2\$|whole number|probability|area|perimeter|circumference|volume|radius|angle/i.test(question) &&
   (/[(,$ ]-\d/.test(question) || /(^|[^a-z])x([^a-z]|$)/.test(question) && question.includes("-"));
 
 /** Nobody gets 0 here, however small the answer is. */
-const NEVER_ZERO = /GCF|GCD|LCM|common|divisor|factor|root|\\sqrt|\^\{-?\d+\/|together|\\frac\{1\}\{n\}/;
+const NEVER_ZERO = /GCF|GCD|LCM|common|divisor|factor|root|\\sqrt|\^\{-?\d+\/|together|\\frac\{1\}\{n\}|different ways|\bneeds?\b|per hour/;
 
 /** The largest answer that the question leaves open. */
 const mostOf = (problem: Problem, right: Value) => {
@@ -219,8 +242,14 @@ const mostOf = (problem: Problem, right: Value) => {
   const [, divisor] = /(?:\\(?:div|pmod) |divided by \$?)(\d+)\$/.exec(asked) ?? [];
   if (divisor && /the remainder|pmod/.test(asked)) limits.push(+divisor - 1);
   // Not "What is the smallest 3-digit number?"
-  if (/\b(?:what|which)(?: is)?(?: the)?(?: [\w-]+){0,3} digit\b(?! numbers?\b)/i.test(asked)) limits.push(9);
+  if (/\b(?:what|which)(?: is)?(?: the)?(?: [\w-]+){0,3} digit\b(?! numbers?\b)/i.test(asked) || /\$n\$ is a digit/.test(question))
+    limits.push(9);
   if (/smaller angle/.test(asked)) limits.push(180);
+  const [, below] = /positive whole numbers less than \$?(\d+)/.exec(asked) ?? [];
+  if (below) limits.push(+below - 1);
+  const [, hypotenuse] = /hypotenuse of \$(\d+)\$/.exec(question) ?? [];
+  // Beside 3, 4 and 5 too few would be left.
+  if (+hypotenuse > 5 && /other leg/.test(asked)) limits.push(+hypotenuse - 1);
   if (/\b(?:probability|chance)\b/.test(asked) && !/\b(?:how many|odds|times)\b/i.test(asked))
     limits.push(units === "%" ? 100 : 1);
   // A decimal or percent below 1 to write as a fraction, or a fraction to write in lowest terms.
@@ -236,13 +265,17 @@ const fits = (problem: Problem, right: Value, isSigned: boolean) => {
   const size = (x: Value) => Math.abs(x[0] / x[1]);
   const most = mostOf(problem, right);
   const isZeroFine = right[0] < 5 * right[1] && !units && !NEVER_ZERO.test(question);
+  // "The largest prime number smaller than 65" can't be 67.
+  const [, side, end] = /prime number (?:that comes )?(smaller|less|before|larger|greater|after)(?: than)? \$?(\d+)/.exec(question) ?? [];
+  const isBeyond = (x: Value) =>
+    !!side && (/smaller|less|before/.test(side) ? x[0] >= +end * x[1] : x[0] <= +end * x[1]);
   const least = Math.max(0, ...lcmOf(problem, right) ?? []);
   return (x: Value) =>
     (x[0] === 0 ? isZeroFine : x[0] > 0 || isSigned) &&
-    size(x) <= most && size(x) >= least &&
+    size(x) <= most && size(x) >= least && !isBeyond(x) &&
     (x[0] === 0 || size(x) >= size(right) / MOST_TIMES_OFF) &&
     // "1 hours" would look wrong.
-    !(size(x) === 1 && /^\w+s\b/.test(units)) &&
+    !(size(x) === 1 && /^(\w+s|feet)\b/.test(units)) &&
     !(base && [...String(x[0])].some((digit) => +digit >= base));
 };
 
@@ -286,13 +319,19 @@ export const withChoices = (
       taken++;
     }
   };
-  const [results, given] = fromWork(question, steps);
+  const [work, given] = fromWork(question, steps);
+  // A part of 2737 ÷ 17, such as 100, is much too small to be all of it.
+  const share = (x: Value) => x[0] * right[1] / (x[1] * right[0]);
+  const results = (isCalculation(question) || /Roman numeral|Arabic numeral/.test(question)) && form === "number" && Math.abs(right[0]) >= 100
+    ? work.filter((x) => share(x) > 0.6 && share(x) < 1.7)
+    : work;
   if (isSigned) {
     // The most common slip of all, so there is always room for it.
     const side = `${right[0] > 0}` as const;
     room[side] = Math.max(1, room[side]);
     take([valueOf(-right[0], right[1])], 1);
   }
+  take(misaligned(question), 1);
   take(results, MOST_FROM_WORK);
   // The numbers of a list are good guesses at its median, but few others are asked for twice.
   if (isAboutList(question)) take(given, 1);

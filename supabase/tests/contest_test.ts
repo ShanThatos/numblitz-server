@@ -7,7 +7,10 @@ import {
   KIND_GAP,
   MATH_LENGTH,
   MATH_TRICK_GAP,
+  MATH,
   MOST_USES,
+  NUMBER_SENSE,
+  PART_GAP,
   planTest,
   type Question,
   RECENT_TESTS,
@@ -122,6 +125,7 @@ Deno.test("asks a wide trick up to four times, each time harder", () => {
     from: step * 12 - 11,
     to: 80,
     chance: 3000,
+    makers: [maker(`wide_${step}`, "")],
   }));
   let most = 0;
   for (let run = 0; run < 50; run++) {
@@ -135,6 +139,84 @@ Deno.test("asks a wide trick up to four times, each time harder", () => {
   same(most, MOST_USES);
 });
 
+Deno.test("asks one part of a trick at most twice in number sense, and once in general math", () => {
+  // Harder and harder, but always with the same words.
+  const onePart = [1, 2, 3, 4].map((step): Version => ({
+    ...VERSIONS[0],
+    trick: "one_part",
+    version: `${step}`,
+    kind: "one_part",
+    from: step * 10,
+    to: 80,
+    chance: 3000,
+    makers: [maker("one_part", "")],
+  }));
+  const more = VERSIONS.map((x) => ({ ...x, trick: `more_${x.trick}`, makers: [maker(`more_${x.makers[0].name}`, "")] }));
+  for (const [shape, limit] of [[NUMBER_SENSE, 2], [MATH, 1]] as const) {
+    let most = 0;
+    for (let run = 0; run < 50; run++) {
+      const plan = planTest([...VERSIONS, ...more, ...onePart], new Set(), [], secureRandomInt, shape)!;
+      const places = plan.flatMap((x, i) => x?.trick === "one_part" ? [i] : []);
+      ok(places.every((x, i) => i === 0 || x - places[i - 1] > PART_GAP), "the part came back too soon");
+      most = Math.max(most, places.length);
+    }
+    same(most, limit);
+  }
+});
+
+Deno.test("asks only a few questions about a narrow idea", () => {
+  // Half of the tricks are about bases, and asked more often than the others.
+  const bases = VERSIONS.map((x) => ({ ...x, trick: `bases_${x.trick}`, kind: "bases", chance: 3000 }));
+  const versions = [...VERSIONS, ...bases].map((x, i) => ({ ...x, makers: [maker(`${i}`, "")] }));
+  for (const shape of [NUMBER_SENSE, MATH]) {
+    for (let run = 0; run < 30; run++) {
+      const plan = planTest(versions, new Set(), [], secureRandomInt, shape)!;
+      same(plan.filter((x) => x!.kind === "bases").length, shape.mostNarrow);
+    }
+  }
+});
+
+Deno.test("never asks one sentence twice in a test, with other numbers", () => {
+  const count = (i: number) => maker(`count_${i}`, "@var n = rand(20, 9000)\n@textquestion How many digits are in ${n}$?\n@answer {n}");
+  const versions = [
+    ...VERSIONS,
+    ...[1, 2, 3, 4, 5].map((i): Version => ({
+      ...VERSIONS[0],
+      trick: `count_${i}`,
+      kind: `count_${i}`,
+      to: 80,
+      chance: 3000,
+      makers: [count(i)],
+    })),
+  ];
+  const counts = Array.from({ length: 20 }, () =>
+    buildTest(versions, "middle").filter(({ question }) => question.startsWith("How many digits")).length
+  );
+  same(Math.max(...counts), 1);
+});
+
+Deno.test("asks the same in a student's first test as in the later ones", () => {
+  // Three times as many tricks, so that a test has a choice. A third is asked more often.
+  const versions = [20, 1, 1].flatMap((chance, copy) =>
+    VERSIONS.map((x) => ({
+      ...x,
+      trick: `${copy ? "seldom" : "often"}_${copy}_${x.trick}`,
+      chance,
+      makers: x.makers.map(({ code, name }) => maker(`${name}_${copy}`, code.replace("{x} +", `{x} + ${copy}000 +`))),
+    }))
+  );
+  const [first, later] = [0, RECENT_TESTS].map((before) => {
+    let seldom = 0;
+    for (let run = 0; run < 20; run++) {
+      const tests: Question[][] = [];
+      for (let i = 0; i <= before; i++) tests.unshift(buildTest(versions, "middle", tests));
+      seldom += tests[0].filter(({ name }) => name.startsWith("seldom")).length / 20;
+    }
+    return seldom;
+  });
+  ok(Math.abs(first - later) < later / 4, `${first} and ${later}`);
+});
+
 Deno.test("never asks the same question twice, however it is written", () => {
   // Every trick asks for one of 100 products, in either order, so most of them clash.
   const code = (i: number) =>
@@ -144,21 +226,32 @@ Deno.test("never asks the same question twice, however it is written", () => {
   for (let run = 0; run < 10; run++) {
     const questions = buildTest(versions, "middle");
     same(questions.length, TEST_LENGTH);
-    const written = questions.map(({ question }) => question.match(/\d+/g)!.sort().join(" "));
-    same(new Set(written).size, TEST_LENGTH);
+    // Two estimates, such as 2 days in minutes and a circle with a radius of 2, can share their numbers.
+    const written = questions.filter(({ name }) => name.startsWith("trick"))
+      .map(({ question }) => question.match(/\d+/g)!.sort().join(" "));
+    same(new Set(written).size, written.length);
     questions.forEach(({ answer }, i) => ok(i === 0 || answer !== questions[i - 1].answer));
   }
   // A square is a product too.
-  const squares = maker("squares", "@var x = rand(10, 90)\n@question {x}^2\n@question {x} \\times {x}\n@answer {x * x}");
+  const squares = (i: number) => maker(`squares_${i}`, "@var x = rand(10, 90)\n@question {x}^2\n@question {x} \\times {x}\n@answer {x * x}");
   for (let run = 0; run < 10; run++) {
-    const answers = buildTest(VERSIONS.map((x) => ({ ...x, makers: [squares] })), "middle")
+    const answers = buildTest(VERSIONS.map((x, i) => ({ ...x, makers: [squares(i)] })), "middle")
       .filter(({ exact, name }) => exact === undefined && name !== "warmup")
       .map(({ answer }) => answer);
     same(new Set(answers).size, answers.length);
   }
-  const oneProblem = maker("one", "@question 2 + 2\n@answer 4");
+  // Dividing by a fraction is multiplying with it upside down.
+  const divide = { ...VERSIONS[0], trick: "divide", to: 80, chance: 3000, makers: [
+    maker("divide", "@question \\frac{{2}}{{5}} \\div \\frac{{10}}{{7}}\n@answer \\frac{{7}}{{25}}"),
+  ] };
+  const asksIt = (secret: Question[]) =>
+    buildTest([divide, ...VERSIONS], "middle", [], secret).some(({ name }) => name === "divide");
+  ok(Array.from({ length: 10 }, () => asksIt([])).some(Boolean));
+  const product = { ...question("$\\frac{7}{25}$"), question: "$\\frac{7}{10} \\times \\frac{2}{5}$" };
+  ok(Array.from({ length: 10 }, () => asksIt([product])).every((x) => !x));
+  const oneProblem = (i: number) => maker(`one_${i}`, "@question 2 + 2\n@answer 4");
   throws(
-    () => buildTest(VERSIONS.map((x) => ({ ...x, makers: [oneProblem] })), "middle"),
+    () => buildTest(VERSIONS.map((x, i) => ({ ...x, makers: [oneProblem(i)] })), "middle"),
     /too few problems/,
   );
 });
@@ -1771,7 +1864,7 @@ Deno.test("shares no question between a contest and a printed test", async () =>
 
 Deno.test("repeats what is better avoided rather than fail, but never what is secret", () => {
   const code = (i: number) => `@var x = rand(1, 4)\n@question {x} + ${1000 * i}\n@answer {x + ${1000 * i}}`;
-  const versions = VERSIONS.map((x, i) => ({ ...x, makers: [maker("few", code(i))] }));
+  const versions = VERSIONS.map((x, i) => ({ ...x, makers: [maker(`few_${i}`, code(i))] }));
   const all = versions.flatMap((_, i) =>
     [1, 2, 3, 4].map((x) => ({ question: `$${x} + ${1000 * i}$`, choices: null }) as Question)
   );

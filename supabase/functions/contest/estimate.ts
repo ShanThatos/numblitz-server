@@ -16,6 +16,9 @@ const formula = (tex: string, exact: number): Asked => ({ question: `$${tex}$`, 
 
 const oneOf = <T>(items: T[], between: Between) => items[between(0, items.length - 1)];
 
+/** Not a round number, so that there is something to estimate. */
+const notRound = (n: number) => n < 10 || n % 10 ? n : n + 1;
+
 /** A number with one decimal place that isn't 0: 919 is 91.9. */
 const tenths = (n: number) => (n % 10 ? n : n + 3) / 10;
 
@@ -61,7 +64,7 @@ const productAndSum: Kind = (between) => {
   return formula(`${a} \\times ${b} + ${c}`, a * b + c);
 };
 const product = (first: [number, number], second: [number, number]): Kind => (between) => {
-  const [a, b] = [between(...first), between(...second)];
+  const [a, b] = [between(...first), between(...second)].map(notRound);
   return formula(`${a} \\times ${b}`, a * b);
 };
 const byTwoDigits = product([112, 988], [12, 88]);
@@ -157,6 +160,8 @@ const root = (low: number, high: number): Kind => (between) => {
   return formula(`\\sqrt{${n}}`, Math.sqrt(n));
 };
 const smallRoot = root(1500, 9400);
+/** The roots of old elementary tests are of numbers up to 64,000. */
+const elementaryRoot = root(12_000, 98_000);
 const middleRoot = root(12_000, 940_000);
 const largeRoot = root(940_000, 9_900_000);
 const cubeRoot: Kind = (between) => {
@@ -178,15 +183,15 @@ const rootTimesCubeRoot: Kind = (between) => {
   };
 };
 const square: Kind = (between) => {
-  const n = between(112, 488);
+  const n = notRound(between(112, 488));
   return formula(`${n}^2`, n * n);
 };
 const cube: Kind = (between) => {
-  const n = between(21, 69);
+  const n = notRound(between(21, 69));
   return formula(`${n}^3`, n ** 3);
 };
 const fourthPower: Kind = (between) => {
-  const n = between(12, 25);
+  const n = notRound(between(12, 25));
   return formula(`${n}^4`, n ** 4);
 };
 const sumOfSquares: Kind = (between) => {
@@ -394,8 +399,6 @@ export const AMOUNTS: Amount[] = [
     most: 48,
   },
 ];
-/** Not a round number, so that there is something to estimate. */
-const notRound = (n: number) => n < 10 || n % 10 ? n : n + 1;
 const amountOf = (amounts: Amount[]): Kind => (between) => {
   const { small, large, steps, least, most } = oneOf(amounts, between);
   const n = notRound(between(least, most));
@@ -439,7 +442,7 @@ export const KINDS: Record<Level, Kind[][]> = {
     [byTwoDigits, percent, story, timesDecimal],
     [byTwoDigits, easyAmount, timesMixed, quotientOfThousands],
     [byThreeDigits, square, easyAmount],
-    [smallRoot, middleRoot, volumeOfBox],
+    [smallRoot, elementaryRoot, volumeOfBox],
     [largeQuotient, threeProduct, sharedProducts],
   ],
   middle: [

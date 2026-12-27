@@ -563,6 +563,14 @@ const estimateSquare = (n: number): [Step[], number] | null => {
   ];
 };
 
+/** What a number that isn't its own rounding costs: nobody thinks of 1700 for 1519. */
+const UNEXPECTED = 1.3;
+/** Whether `n` rounds to `near`, up or down: 1519 to 1500, 1600, 1000 or 2000. */
+const isRounding = (n: number, near: number) => {
+  const unit = 10 ** zerosOf(near);
+  return near === n || near === Math.floor(n / unit) * unit || near === Math.ceil(n / unit) * unit;
+};
+
 /** Two round numbers with about the same product: 540 × 84 is about 500 × 90. */
 const roundTwo = (factors: number[], exact: number) => {
   const [a, b] = factors;
@@ -576,7 +584,8 @@ const roundTwo = (factors: number[], exact: number) => {
   ).filter((pair) => pair.every((n) => n > 0 && Number.isInteger(n)));
   // Few digits are easy to multiply, and a number that moves little is easy to find.
   const costOf = (near: number[]) =>
-    1.5 * digitsOf(near[0]) * digitsOf(near[1]) + 10 * moved(factors, near);
+    1.5 * digitsOf(near[0]) * digitsOf(near[1]) + 10 * moved(factors, near) +
+    UNEXPECTED * near.filter((x, i) => !isRounding(factors[i], x)).length;
   const error = ([x, y]: number[]) => Math.abs(x * y - exact);
   return pairs.filter(([x, y]) => isClose(x * y, exact)).sort((x, y) => costOf(x) - costOf(y))[0] ??
     pairs.sort((x, y) => error(x) - error(y))[0];
@@ -807,8 +816,7 @@ const estimateSum = (first: number, rest: ["+" | "-", number][]): [Step[], numbe
 /** √435 × √560: the average is only a little more. */
 const estimateTwoRoots = (a: number, b: number): [Step[], number] => {
   const average = (a + b) / 2;
-  const near = [100, 50, 10].map((unit) => roundTo(average, unit))
-    .find((x) => isClose(x, Math.sqrt(a * b))) ?? average;
+  const near = Number.isInteger(average) ? average : roundTo(average, 10);
   return [
     [
       step(
@@ -983,6 +991,17 @@ const estimatePercent = (percent: number, n: number): [Step[], number] => {
       })
   ).filter(({ near }) => isClose(near, exact));
   const { p, x, near } = choices.sort((a, b) => a.cost - b.cost)[0];
+  // 16% of 3488 is hard to find as 20% of 2800, so take 1% first.
+  const one = Math.round(n / 100);
+  if (Math.abs(x - n) > n * 0.15 && isClose(percent * one, exact)) {
+    return [
+      [
+        step("Find 1%: divide by 100, and round.", `${n} \\div 100 ≈ ${one}`),
+        step(`Multiply by ${percent}.`, `${one} \\times ${percent} = ${one * percent}`),
+      ],
+      one * percent,
+    ];
+  }
   const isMixed = (p > percent) !== (x > n) && p !== percent && x !== n;
   const of = (part: number, whole: number) => `${part}\\%\\text{ of }${whole}`;
   const round = step(
@@ -1364,6 +1383,12 @@ const estimate = (text: string): [Step[], number] | null => {
   return estimateSum(+first, rest.map((n) => [n[0] as "+" | "-", Number(n.slice(2))]));
 };
 
+const isCarried = (x: number, sign: string, y: number) =>
+  Array.from(String(Math.max(x, y)), (_, place) => 10 ** place).some((unit) => {
+    const [a, b] = [x, y].map((n) => Math.floor(n / unit) % 10);
+    return sign === "-" ? b > a : a + b > 9;
+  });
+
 /** Warm-ups with a shortcut, such as 34 × 25, 735 ÷ 15, 60 ÷ 2.5, or 57 + 98, which is 57 + 100 - 2. */
 const hasShortcut = (formula: string) => {
   const alike = /^\\frac\{(\d+)\}\{(\d+)\} ([+-]) \\frac\{(\d+)\}\{\2\}$/.exec(formula);
@@ -1392,6 +1417,8 @@ const hasShortcut = (formula: string) => {
     );
   }
   if (sign === "-" && y > x) return true;
+  // Without carrying or borrowing, as in 79 - 38, the ordinary way is easier.
+  if (!isCarried(x, sign, y)) return false;
   return roundAbove(y) !== null && (sign === "+" || roundAbove(y)! <= x) ||
     sign === "+" && roundAbove(x) !== null;
 };
