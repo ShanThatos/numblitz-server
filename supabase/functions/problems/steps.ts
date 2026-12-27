@@ -21,6 +21,7 @@
 import {
   hasWays,
   type Made,
+  type Names,
   partsOf,
   readNumbers,
   savedNumbers,
@@ -28,7 +29,7 @@ import {
   type Test,
   type Trick,
 } from "./generator.ts";
-import { compileTemplate, GLOBALS, newVars, type Scope } from "./language.ts";
+import { compileTemplate, equal, GLOBALS, newVars, type Scope } from "./language.ts";
 import { Num } from "./number.ts";
 import { readQuestion } from "./question.ts";
 import { compilePattern, matches, type Pattern } from "./search.ts";
@@ -141,28 +142,46 @@ const solveByTable = (
   return null;
 };
 
+/** The saved numbers in the order of the question first: 51 × 29 is not worked out as 29 × 51. */
+const inOrder = (saved: Names[], readings: Names[]) => {
+  const placeOf = (names: Names) => {
+    const place = readings.findIndex((reading) =>
+      Object.entries(names).every(([name, value]) =>
+        reading[name] !== undefined && equal(reading[name], value)
+      )
+    );
+    return place < 0 ? readings.length : place;
+  };
+  return saved.sort((a, b) => placeOf(a) - placeOf(b));
+};
+
 /** `undefined` when it isn't a problem of these parts. */
 const solveByTrick = ({ parts, title }: Methods, problem: Solved, test: Test) => {
   const answer = answerOf(problem);
   const { made } = problem;
   const maker = made && parts.find(({ name }) => name === made.by);
+  const text = textOf(problem);
+  const reading = readQuestion(withUnits(problem));
+  const readingsOf = (part: Trick) =>
+    reading ? readNumbers(part, (x) => matches(x, reading.question, {}), text) : [];
   if (maker) {
     try {
-      const solutions = solveFrom(maker, savedNumbers(maker, made), answer, test, title);
+      const saved = inOrder([...savedNumbers(maker, made, text)], [...readingsOf(maker)]);
+      const solutions = solveFrom(maker, saved, answer, test, title);
       if (solutions !== undefined) return solutions;
     } catch (error) {
       // The trick may have changed since then, and its text can still be read.
       console.warn(`${made.by}: can't use the saved numbers`, error);
     }
   }
-  const reading = readQuestion(withUnits(problem));
-  if (!reading) return undefined;
+  // Several parts may read the same text, so go on until one of them has a way for it.
+  let isKnown = false;
   for (const part of parts) {
-    const readings = readNumbers(part, (x) => matches(x, reading.question, {}), textOf(problem));
-    const solutions = solveFrom(part, readings, answer, test, title);
-    if (solutions !== undefined) return solutions;
+    const solutions = solveFrom(part, readingsOf(part), answer, test, title);
+    if (solutions) return solutions;
+    isKnown ||= solutions === null;
   }
-  return undefined;
+  return isKnown ? null : undefined;
 };
 
 /**
