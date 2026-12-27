@@ -6,10 +6,14 @@
 //   at a place where contests ask that kind of question.
 // - Real tests ask some things more often than others, such as percents. So each version has its own
 //   chance, which was fitted to them.
-// - A trick comes at most MOST_USES times (twice in general math), each time in a harder version, and
-//   with at least TRICK_GAP questions between (MATH_TRICK_GAP in general math, which has fewer
-//   questions). Tricks that feel alike, such as times 25 and times 75, aren't close together either.
-// - No question comes twice, whichever way it is written, and two in a row never have one answer.
+// - A trick comes at most MOST_USES times, each time in a harder version, and with at least TRICK_GAP
+//   questions between (MATH_TRICK_GAP in general math, which has fewer questions). Tricks that feel
+//   alike, such as times 25 and times 75, aren't close together either.
+// - One part of a trick comes at most once in general math, and in number sense twice, far apart.
+// - Each question of a kind makes another one of that kind less likely, and the narrow kinds, such as
+//   bases, have a limit.
+// - No question comes twice, whichever way it is written, and two in a row never have one answer. No
+//   sentence comes twice with other numbers either. Only formulas, such as 35 × 95, can.
 // - In number sense nothing is multiple choice, as in real contests: "Which is larger, 1/3 or 1/4?"
 //   takes 1/3. In general math every question has five choices, which choices.ts makes.
 // - It differs from the latest tests of its level: no trick has the place it had in one of them, no
@@ -37,11 +41,29 @@ interface Shape {
   trickGap: number;
   /** How often one trick can come. */
   mostUses: number;
+  /** How often one part of a trick can come. */
+  partUses: number;
+  /** How many questions of one narrow kind it can have. */
+  mostNarrow: number;
 }
 /** Wide tricks, such as Solving for x, come more than twice in many real tests. */
 export const MOST_USES = 4;
-const NUMBER_SENSE: Shape = { length: TEST_LENGTH, trickGap: TRICK_GAP, mostUses: MOST_USES };
-export const MATH: Shape = { length: MATH_LENGTH, trickGap: MATH_TRICK_GAP, mostUses: 2 };
+export const NUMBER_SENSE: Shape = {
+  length: TEST_LENGTH,
+  trickGap: TRICK_GAP,
+  mostUses: MOST_USES,
+  partUses: 2,
+  mostNarrow: 4,
+};
+export const MATH: Shape = {
+  length: MATH_LENGTH,
+  trickGap: MATH_TRICK_GAP,
+  mostUses: MOST_USES,
+  partUses: 1,
+  mostNarrow: 2,
+};
+/** How many questions are between two of the same part of a trick. */
+export const PART_GAP = 24;
 /** Of a version that has no chance of its own. */
 const USUAL_CHANCE = 100;
 /** How many of the latest tests a new one must differ from. */
@@ -54,13 +76,20 @@ const RESTING = 4;
 /** How much likelier it is when no recent test had it within NEAR places from here. */
 const NOT_NEAR = 8;
 const NEAR = 5;
+/** How much less likely each question of a kind makes the next one. */
+const SAME_KIND = 2;
+/** The kinds about a single idea, where a few questions are plenty. */
+const NARROW_KINDS = ["bases", "roman_numerals", "gcf_lcm"];
 const PLAN_TRIES = 500;
 const QUESTION_TRIES = 200;
+/** Most versions ask in few ways, so another one has to come soon. */
+const SENTENCE_TRIES = 10;
 const TEST_TRIES = 60;
 
 export type Level = "elementary" | "middle";
-/** What a test asks: number sense for one of the levels, or general math. */
-export type TestKind = Level | "math";
+/** What a test asks: number sense for one of the levels, or general math for middle or elementary school. */
+export type TestKind = Level | "math" | "elementary_math";
+export const isNumberSense = (kind: TestKind): kind is Level => kind === "elementary" || kind === "middle";
 
 /** A question with its answer. It must not reach the browser before the test is graded. */
 export interface Question extends Problem {
@@ -72,12 +101,18 @@ export interface Question extends Problem {
   made?: Made;
 }
 
+/** Some questions have no trick to learn, so they go by this name. Only `made` says what made them. */
+const NO_TRICK = "warmup";
+const trickOf = ({ name, made }: Pick<Question, "name" | "made">) => name === NO_TRICK && made ? made.by : name;
+
 /** The question as anyone may see it once the answers are out. */
 export const withoutNumbers = ({ made: _, ...question }: Question): Question => question;
 
 /** Some of a trick's problems, all about equally hard. */
 export interface Version {
   trick: string;
+  /** Without a page, a test asks it but there is no trick to link to. */
+  hasPage?: boolean;
   version: string;
   /** Tricks that feel alike share a kind. */
   kind: string;
@@ -93,13 +128,13 @@ export interface Version {
 const pick = <T>(items: T[], random: RandomInt) => items[random(items.length)];
 
 const pickByChance = <T>(items: T[], chanceOf: (item: T) => number, random: RandomInt) => {
-  const chances = items.map(chanceOf);
+  const chances = items.map((item) => Math.ceil(chanceOf(item)));
   let left = random(chances.reduce((sum, chance) => sum + chance, 0));
   return items[chances.findIndex((chance) => (left -= chance) < 0)];
 };
 
 /** What a new test needs to know about an earlier one. */
-type Earlier = Pick<Question, "name" | "question" | "choices" | "written">[];
+type Earlier = Pick<Question, "name" | "question" | "choices" | "written" | "made">[];
 
 /** What a place in the test allows, whatever comes before it. Null where it is taken. */
 type Place = { suited: Version[]; recentTricks: Set<string> } | null;
@@ -111,21 +146,24 @@ const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[], 
     const around = recent.flatMap((test) => test.slice(Math.max(0, i - NEAR), place + NEAR));
     return {
       suited: versions.filter((x) =>
-        x.from <= place && place <= x.to && !recent.some((test) => test[i]?.name === x.trick)
+        x.from <= place && place <= x.to && !recent.some((test) => test[i] && trickOf(test[i]) === x.trick)
       ),
-      recentTricks: new Set(around.map(({ name }) => name)),
+      recentTricks: new Set(around.map(trickOf)),
     };
   });
 
 const planOnce = (
   places: Place[],
-  { trickGap, mostUses }: Shape,
+  { trickGap, mostUses, partUses, mostNarrow }: Shape,
   lastTricks: Set<string>,
   random: RandomInt,
 ) => {
   const plan: (Version | null)[] = [];
   /** The versions that are planned so far, by their tricks. */
   const uses = new Map<string, Version[]>();
+  const kinds = new Map<string, number>();
+  /** Where each part of a trick was asked. */
+  const parts = new Map<string, number[]>();
   const resting = new Set([...lastTricks].filter(() => random(RESTING) === 0));
   for (const place of places) {
     if (!place) {
@@ -136,19 +174,28 @@ const planOnce = (
     const nearTricks = near(trickGap).map(({ trick }) => trick);
     const nearKinds = near(KIND_GAP).map(({ kind }) => kind);
     const usesOf = (name: string) => uses.get(name)?.length ?? 0;
+    const canComeBack = (part: string) => {
+      const before = parts.get(part);
+      return !before || before.length < partUses && plan.length - before.at(-1)! > PART_GAP;
+    };
+    const kindUses = (kind: string) => kinds.get(kind) ?? 0;
     const free = place.suited.filter((x) =>
       !nearTricks.includes(x.trick) && !nearKinds.includes(x.kind) &&
       usesOf(x.trick) < mostUses &&
-      !uses.get(x.trick)?.some((y) => y === x || y.from >= x.from)
+      (kindUses(x.kind) < mostNarrow || !NARROW_KINDS.includes(x.kind)) &&
+      !uses.get(x.trick)?.some((y) => y === x || y.from >= x.from) &&
+      x.makers.every(({ name }) => canComeBack(name))
     );
     if (!free.length) return null;
     const rested = free.filter(({ trick }) => !resting.has(trick));
-    const chanceOf = ({ trick, chance }: Version) =>
-      (chance ?? USUAL_CHANCE) *
+    const chanceOf = ({ trick, kind, chance }: Version) =>
+      (chance ?? USUAL_CHANCE) / SAME_KIND ** kindUses(kind) *
       (usesOf(trick) ? 1 : NEW_HERE) *
       (lastTricks.has(trick) ? 1 : NOT_IN_LAST) *
       (place.recentTricks.has(trick) ? 1 : NOT_NEAR);
     const version = pickByChance(rested.length ? rested : free, chanceOf, random);
+    for (const { name } of version.makers) parts.set(name, [...(parts.get(name) ?? []), plan.length]);
+    kinds.set(version.kind, kindUses(version.kind) + 1);
     plan.push(version);
     uses.set(version.trick, [...(uses.get(version.trick) ?? []), version]);
   }
@@ -164,7 +211,7 @@ export const planTest = (
   shape: Shape = NUMBER_SENSE,
 ) => {
   const places = readPlaces(versions, taken, recent, shape.length);
-  const lastTricks = new Set(recent[0]?.map(({ name }) => name));
+  const lastTricks = new Set(recent[0]?.map(trickOf));
   for (let tries = 0; tries < PLAN_TRIES; tries++) {
     const plan = planOnce(places, shape, lastTricks, random);
     if (plan) return plan;
@@ -172,18 +219,55 @@ export const planTest = (
   return null;
 };
 
-/** The same for "25 × 36" and "36 × 25", "25²" and "25 × 25", or "Which is larger" and "smaller". */
+/**
+ * The chances suit a test that differs from RECENT_TESTS others, because those make the tricks that
+ * are asked often rarer. So a student's first tests follow planned ones that nobody has seen.
+ */
+const withUnseen = (
+  versions: Version[],
+  taken: Set<number>,
+  recent: Earlier[],
+  random: RandomInt,
+  shape: Shape,
+) => {
+  const unseen: Earlier[] = [];
+  while (recent.length + unseen.length < RECENT_TESTS) {
+    const plan = planTest(versions, taken, unseen, random, shape);
+    if (!plan) break;
+    unseen.unshift(plan.map((x) => ({ name: x?.trick ?? NO_TRICK, question: "", choices: null })));
+  }
+  return [...recent, ...unseen];
+};
+
+/**
+ * The same for "25 × 36" and "36 × 25", "25²" and "25 × 25", 2/5 ÷ 10/7 and 2/5 × 7/10, or "Which is
+ * larger" and "smaller".
+ */
 const partsOf = ({ question, choices, written }: Pick<Question, "question" | "choices" | "written">) =>
   // Choices that were made for a test aren't part of the problem.
   [question, ...(written ? [] : choices ?? [])]
     .join(" ")
     .replace(/\^\{(\d+)\}/g, "^$1")
     .replace(/(\d+)\^2(?!\d)/g, "$1 \\times $1")
+    .replace(/\\div (?=\\frac)/g, "\\times ")
     .replace(/smaller/g, "larger")
     .replace(/GCF/g, "GCD")
     .match(/[\d.]+|\\?[a-z]+|[^\s$]/gi)!
     .sort()
     .join(" ");
+
+/** A question without its numbers and signs, or null if it is only a formula. */
+const sentenceOf = (question: string) => {
+  const sentence = question
+    .replace(/\\frac\{\d+\}\{\d+\}|\d[\d,.]*/g, "#")
+    .replace(/[-+$\s]+/g, " ")
+    // A list can be longer.
+    .replace(/#(,? #)+/g, "#")
+    .replace(/factor/g, "divisor")
+    .replace(/GCF/g, "GCD");
+  const words = sentence.replace(/\\[a-z]+/gi, "").match(/[a-z]{2,}/gi) ?? [];
+  return words.length > 2 ? sentence : null;
+};
 
 const LETTERS = "ABCDEFG";
 
@@ -204,6 +288,13 @@ export const withoutChoices = (problem: Problem): Problem | null => {
   };
 };
 
+/** The questions without a trick, by their places. */
+const makePlain = (kind: TestKind, random: RandomInt) =>
+  new Map([
+    ...makeWarmups(kind, random),
+    ...(isNumberSense(kind) ? [...makeEstimates(kind, random), ...makeFractions(kind, random)] : []),
+  ]);
+
 const writtenAnswer = ({ answer, written }: Question) => written ?? answer;
 
 /** Null if a version has run out of problems that are new, and then `spent` gets that version. */
@@ -217,11 +308,8 @@ const buildOnce = (
   random: RandomInt,
   steps: Map<string, Methods>,
 ): Question[] | null => {
-  const isMath = kind === "math";
-  const made = new Map([
-    ...makeWarmups(kind, random),
-    ...(kind === "math" ? [] : [...makeEstimates(random), ...makeFractions(kind, random)]),
-  ]);
+  const isMath = !isNumberSense(kind);
+  const made = makePlain(kind, random);
   const taken = new Set(made.keys());
   const unspent = versions.filter((x) => !spent.has(x));
   const plan = planTest(unspent, taken, recent, random, isMath ? MATH : NUMBER_SENSE);
@@ -235,10 +323,13 @@ const buildOnce = (
   const keys: Asked["key"][] = [];
   // With the ones that come later in the test.
   const parts = new Set(old);
+  const sentences = new Set<string>();
   for (const question of made.values()) {
     const written = partsOf(question);
     if (parts.has(written)) return null;
     parts.add(written);
+    const sentence = sentenceOf(question.question);
+    if (sentence) sentences.add(sentence);
   }
 
   /** How the test asks a problem. Null if it can't. */
@@ -251,18 +342,29 @@ const buildOnce = (
 
   const make = (version: Version): Question | null => {
     const generators = version.makers.map((maker) => new Generator(maker, random));
-    for (let tries = 0; tries < QUESTION_TRIES; tries++) {
+    let repeats = 0;
+    for (let tries = 0; tries < QUESTION_TRIES && repeats < SENTENCE_TRIES; tries++) {
       const { problem: asked, key, made } = pick(generators, random).generate();
       const problem = isMath ? asked : withoutChoices(asked);
       if (!problem) continue;
       if (parts.has(partsOf(problem)) || key && keys.some((x) => x && equal(x, key))) continue;
+      const sentence = sentenceOf(problem.question);
+      if (sentence && sentences.has(sentence)) {
+        repeats++;
+        continue;
+      }
       const before = questions.at(-1);
       // Two letters in a row can be the same.
       if (before && !problem.choices && writtenAnswer(before) === problem.answer) continue;
       // Only the trick has a page, so its parts go by its name.
-      const question = ask({ ...problem, name: version.trick, ...(made && { made }) });
+      const question = ask({
+        ...problem,
+        name: version.hasPage === false ? NO_TRICK : version.trick,
+        ...(made && { made }),
+      });
       if (!question) continue;
       parts.add(partsOf(problem));
+      if (sentence) sentences.add(sentence);
       keys.push(key);
       return question;
     }
@@ -296,8 +398,10 @@ export const buildTest = (
 ): Question[] => {
   const old = new Set([...recent.flat(), ...secret].map(partsOf));
   const spent = new Set<Version>();
+  const shape = isNumberSense(kind) ? NUMBER_SENSE : MATH;
+  const earlier = withUnseen(versions, new Set(makePlain(kind, random).keys()), recent, random, shape);
   for (let tries = 0; tries < TEST_TRIES; tries++) {
-    const test = buildOnce(versions, kind, recent, old, spent, random, steps);
+    const test = buildOnce(versions, kind, earlier, old, spent, random, steps);
     if (test) return test;
   }
   throw new Error("these versions have too few problems for a new test");

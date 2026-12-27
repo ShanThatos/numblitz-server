@@ -173,13 +173,11 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         "contests?select=id,subject:event,level&questions=is.null&order=opens_at",
       ),
     async versions(kind) {
-      // General math asks all of them about equally.
-      const chance = kind === "math" ? "" : `,chance:${kind}_chance`;
       const [rows, tricks] = await Promise.all([
         read<VersionRow>(
-          `trick_versions?select=trick,version,kind,parts,rules,range:${kind}${chance}&${kind}=not.is.null`,
+          `trick_versions?select=trick,version,kind,parts,rules,range:${kind},chance:${kind}_chance&${kind}=not.is.null`,
         ),
-        read<Trick>("mathgen_models?select=name,code,format,units,rtl"),
+        read<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden"),
       ]);
       const byName = new Map(tricks.map((trick) => [trick.name, trick]));
       const find = (name: string) => {
@@ -189,6 +187,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       };
       return rows.map(({ parts, rules, range: [from, to], ...row }) => ({
         ...row,
+        hasPage: !find(row.trick).hidden,
         from,
         to,
         makers: parts.length

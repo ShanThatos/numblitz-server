@@ -71,7 +71,8 @@ const WORDS: [RegExp, string][] = [
   [/\bto the (\d+)(st|nd|rd|th)( power)?\b/g, "^$1"],
   [/\bper ?cent\b/g, "%"],
   [/([\d!])\s*x\s*(?=[\d(.])/g, "$1*"],
-  [/\)\s*x\s*(?=[\d(.])/g, ")*"],
+  [/([)|])\s*x\s*(?=[\d(.])/g, "$1*"],
+  [/([\d)|])\s+x\s+(?=\|)/g, "$1*"],
 ];
 
 const tidy = (text: string) => {
@@ -163,6 +164,13 @@ const inBase = (digits: string, base: number) =>
 
 // ---------- Units ----------
 
+const PREFIXES: [string, string, number][] = [
+  ["milli", "m", 1], ["centi", "c", 10], ["deci", "d", 100], ["", "", 1000],
+  ["deka", "da", 10000], ["hecto", "h", 100000], ["kilo", "k", 1000000],
+];
+const metric = (unit: string, letter: string): [string, number][] =>
+  PREFIXES.map(([prefix, short, size]) => [`${prefix}${unit}|${prefix}${unit}s|${short}${letter}`, size]);
+
 /** Names for a unit, and how many of the smallest one in its list it holds. */
 const MEASURES: [string, number][][] = [
   [["inch|inches|in", 1], ["foot|feet|ft", 12], ["yard|yards|yd|yds", 36], ["mile|miles|mi", 63360]],
@@ -175,12 +183,11 @@ const MEASURES: [string, number][][] = [
     ["second|seconds|sec|secs", 1], ["minute|minutes|min|mins", 60], ["hour|hours|hr|hrs", 3600],
     ["day|days", 86400], ["week|weeks", 604800],
   ],
-  [
-    ["millimeter|millimeters|mm", 1], ["centimeter|centimeters|cm", 10],
-    ["meter|meters|m", 1000], ["kilometer|kilometers|km", 1000000],
-  ],
-  [["milligram|milligrams|mg", 1], ["gram|grams|g", 1000], ["kilogram|kilograms|kg", 1000000]],
-  [["milliliter|milliliters|ml", 1], ["liter|liters|l", 1000]],
+  metric("meter", "m"),
+  metric("gram", "g"),
+  metric("liter", "l"),
+  // Not in the list with days, because a month has no fixed number of them.
+  [["month|months", 1], ["year|years|yr|yrs", 12]],
 ];
 const POWERS: Record<string, number> = { square: 2, sq: 2, cubic: 3, cu: 3, "^2": 2, "^3": 3 };
 /** Only lengths can be squared or cubed. */
@@ -228,6 +235,17 @@ const changeUnit = (
   return { question: ask(parts.isInteger ? "to_bigger" : "change_unit", number.value, parts), shown };
 };
 
+const DOZENS: Record<string, number> = { dozen: 12, dozens: 12, gross: 144 };
+/** Also `to_smaller` and `to_bigger`: 5 dozen are `to_smaller(5, 12)`. */
+const changeDozens = (amount: string, from: string, to: string): Reading | null => {
+  const [a, b] = [from, to].map((name) => DOZENS[name] ?? 1);
+  if (a === b) return null;
+  return {
+    question: ask(a > b ? "to_smaller" : "to_bigger", whole(amount), whole(a > b ? a / b : b / a)),
+    shown: `${amount} ${from} in ${to}`,
+  };
+};
+
 // ---------- Shapes ----------
 
 const SHAPES: Record<string, string> = {
@@ -265,6 +283,18 @@ const readShape = (wanted: string, shape: string, rest: string): Reading | null 
     question: ask(kind, ...given.map((x) => x.number.value)),
     shown: `${wanted} of a ${shape} with ${words.join(", ")}`,
   };
+};
+
+/** What the name of a solid says: `solid_prism(8)` has a base with 8 sides, `solid_regular(20)` has 20 faces, and a cube is `solid_cube(4)`. */
+const BASES: Record<string, number> = { ...SIDES, rectangular: 4, dodecagonal: 12 };
+const REGULAR: Record<string, number> = { tetrahedron: 4, octahedron: 8, dodecahedron: 12, icosahedron: 20 };
+const readSolid = (wanted: string, name: string): Reading | null => {
+  const shown = `${wanted} of a ${name}`;
+  if (name === "cube") return { question: ask("solid_cube", whole(4)), shown };
+  const [, regular] = /^(?:regular )?(\w+hedron)$/.exec(name) ?? [];
+  if (regular) return REGULAR[regular] ? { question: ask("solid_regular", whole(REGULAR[regular])), shown } : null;
+  const [, base, kind] = /^(\w+) (prism|pyramid)$/.exec(name) ?? [];
+  return BASES[base] ? { question: ask(`solid_${kind}`, whole(BASES[base])), shown } : null;
 };
 
 // ---------- Angles ----------
@@ -454,6 +484,35 @@ const readEndless = (text: string): Reading | null => {
   };
 };
 
+/** `fibonacci_series(3, 4, 47, 76)` is 3 + 4 + 7 + 11 + … + 47 + 76, where each number is the sum of the two before it. */
+const readFibonacci = (text: string): Reading | null => {
+  const [start, end] = text.split("…").map((x) => (x.match(/\d+/g) ?? []).map(BigInt));
+  const last = end[end.length - 1];
+  const terms = [...start];
+  // Three numbers can also be the start of another list.
+  if (terms.length < 4 || !terms[1] || terms.some((x, i) => i > 1 && x !== terms[i - 1] + terms[i - 2])) return null;
+  while (terms[terms.length - 1] < last) terms.push(terms[terms.length - 1] + terms[terms.length - 2]);
+  const [y, z] = terms.slice(-2);
+  if (z !== last || terms.length <= start.length || (end.length > 1 && end[0] !== y)) return null;
+  return {
+    question: ask("fibonacci_series", ...[start[0], start[1], y, z].map((x) => new Num(x))),
+    shown: `${start.join(" + ")} + … + ${end.join(" + ")}`,
+  };
+};
+
+// ---------- Distances ----------
+
+/** `absolute(2, -14, 8)` is |2x − 14| = 8, and `absolute_integers(2, -14, 8, 1)` is |2x − 14| ≤ 8, without the 1 for <. */
+const readAbsolute = (inside: string, sign: string, size: string): Reading | null => {
+  const curve = readCurve(inside);
+  if (!curve?.[1].num || curve[2].num) return null;
+  const parts = [curve[1], curve[0], whole(size)];
+  return {
+    question: sign === "=" ? ask("absolute", ...parts) : ask("absolute_integers", ...parts, whole(sign === "≤" ? 1 : 0)),
+    shown: `|${showCurve(inside)}| ${sign} ${size}`,
+  };
+};
+
 /** `alternating(1, 2, 25)` is 1 − 2 + 3 − 4 + … + 25. */
 const readAlternating = (text: string): Reading | null => {
   const [start, end] = text.split("…");
@@ -474,6 +533,17 @@ const readAlternating = (text: string): Reading | null => {
 type Reader = [RegExp, (m: RegExpExecArray, typed: string) => Reading | null];
 
 // ---------- Right triangles ----------
+
+/** `equilateral_perimeter(24)` asks for the area. */
+const readEquilateral = (text: string): Reading | null => {
+  const given = [...text.matchAll(/\b(side|perimeter|height)s?\b[^\d]*?(\d+)/g)];
+  if (given.length !== 1 || !/\barea\b/.test(text)) return null;
+  const [, name, size] = given[0];
+  return {
+    question: ask(`equilateral_${name}`, whole(size)),
+    shown: `area of an equilateral triangle with ${name} ${size}`,
+  };
+};
 
 /** The kind says what is given: `right_triangle_leg_hypotenuse(10, 26)`. */
 const readRightTriangle = (text: string): Reading | null => {
@@ -956,6 +1026,14 @@ const readSpread = (text: string): Reading | null => {
 };
 
 const READERS: Reader[] = [
+  // Distances
+  [/^(?:sum of the solutions|(?:larger|smaller) solution|solutions?)? ?(?:of|to)? ?\|([^|]*x[^|]*)\| ?(=) ?(\d+)$/, (m) => readAbsolute(m[1], m[2], m[3])],
+  [/^(?:how many|(?:sum of|add) (?:all )?(?:the )?) ?integers x (?:that )?(?:make|with) \|([^|]*x[^|]*)\| ?([<≤]) ?(\d+)(?: true)?$/, (m) =>
+    readAbsolute(m[1], m[2], m[3])],
+  [/^solutions of \|x ?- ?([a-wyz])\| ?= ?([a-wyz]) are (-?\d+) and (-?\d+)\b/, (m) => ({
+    question: ask("absolute_ends", whole(m[3]), whole(m[4])),
+    shown: minus(`|x - ${m[1]}| = ${m[2]}, solved by ${m[3]} and ${m[4]}`),
+  })],
   // Factorials
   [/^(?:if )?([a-z]) ?! ?= ?(\d+)(?:,? ?(?:then |what is |whats |find )*\1)?$/, (m) => ({
     question: ask("which_factorial", whole(m[2])),
@@ -1030,11 +1108,51 @@ const READERS: Reader[] = [
     return p && !p[0].num ? { question: ask("factor", ...p.slice(1)), shown: `factor ${showCurve(m[1])}` } : null;
   }],
   // Square roots and lists
+  [/\bequilateral triangle\b/, (m) => readEquilateral(m.input)],
+  [/^square root (?:of |for )?(\d+)$/, (m) => ({ question: ask("root", whole(m[1])), shown: `√${m[1]}` })],
+  [/^cube root (?:of |for )?(\d+)$/, (m) => ({ question: ask("cube_root", whole(m[1])), shown: `the cube root of ${m[1]}` })],
   [/√/, (m) => readRoots(m.input)],
   [/^(?:which is |equal to |simplify )*(\d+) ?[/÷] ?√ ?(\d+)$/, (m) =>
     +m[2] ? { question: ask("over_root", whole(m[1]), whole(m[2])), shown: `${m[1]} ÷ √${m[2]}` } : null],
   [/^(?:median|range|(?:lower|upper|first|third) quartile|interquartile range|iqr|mean absolute deviation)\b/, (m) => readSpread(m.input)],
+  // Solids and their parts
+  [/^(?:how many |number of )?(faces|edges|vertices|corners) (?:does |are (?:there )?(?:on|in) |of |on |in )?(?:an? |the )?([a-z ]+?)(?: have| has)?$/, (m) =>
+    readSolid(m[1], m[2])],
+  [/\bsolid\b.*? (\d+) (faces|edges|vertices) and (\d+) (faces|edges|vertices)\b.*\bhow many (faces|edges|vertices)\b/, (m) => {
+    const [, a, first, b, second, wanted] = m;
+    if (new Set([first, second, wanted]).size !== 3) return null;
+    // The number of edges comes last.
+    const parts = first === "edges" ? [b, a] : [a, b];
+    return {
+      question: ask(wanted === "edges" ? "euler_edges" : "euler_other", ...parts.map(whole)),
+      shown: `${wanted} of a solid with ${a} ${first} and ${b} ${second}`,
+    };
+  }],
+  [/\bfaces of a solid\b.*? are (\d+) (\w+?)s and (\d+) (\w+?)s\b.*\bhow many (edges|vertices)\b/, (m) => {
+    const [s, t] = [m[2], m[4]].map((name) => (name === "square" ? 4 : POLYGONS[name]));
+    return s && t ? {
+      question: ask("solid_faces", ...[m[1], s, m[3], t].map(whole)),
+      shown: `${m[5]} of a solid with ${m[1]} ${m[2]}s and ${m[3]} ${m[4]}s as faces`,
+    } : null;
+  }],
+  [/\bfaces of a box\b.*?\bareas? of (\d+)\D+?(\d+)\D+?(\d+)\D*\bvolume\b/, (m) => ({
+    question: ask("box_from_faces", ...m.slice(1, 4).map(whole)),
+    shown: `volume of a box with faces of ${m[1]}, ${m[2]} and ${m[3]}`,
+  })],
+  [/\bbox\b.*? (\d+)(?: [a-z]+)? (?:by|\*) (\d+)(?: [a-z]+)? (?:by|\*) (\d+)\b.*\bdiagonal\b/, (m) => ({
+    question: ask("box_diagonal_side_side_side", ...m.slice(1, 4).map(whole)),
+    shown: `diagonal of a box of ${m[1]} by ${m[2]} by ${m[3]}`,
+  })],
+  [/\bbases of a trapezoid\b\D*(\d+)\D+(\d+)\D*\bmedian\b|\bmedian of a trapezoid\b\D*\bbases\b\D*(\d+)\D+(\d+)\D*$/, (m) => {
+    const [a, b] = [m[1] ?? m[3], m[2] ?? m[4]];
+    return { question: ask("trapezoid_median", whole(a), whole(b)), shown: `median of a trapezoid with bases ${a} and ${b}` };
+  }],
   // Angles
+  [/\bisosceles triangle\b.*?\b(base|vertex) angles? (?:of |is |are |= ?)?(\d+)\b.*\b(base|vertex) angle\b/, (m) =>
+    m[1] !== m[3] && +m[2] > 0 && +m[2] < (m[1] === "base" ? 90 : 180) ? {
+      question: ask(`isosceles_${m[1]}`, whole(m[2])),
+      shown: `isosceles triangle with a ${m[1]} angle of ${m[2]}°`,
+    } : null],
   [/^(?:how many degrees (?:is|are|in) )?(\d*) ?π(?:\/(\d+))? (?:radians?|rad)(?: (?:to|in|into) degrees)?$/, (m) =>
     +(m[2] ?? 1) === 0
       ? null
@@ -1086,6 +1204,7 @@ const READERS: Reader[] = [
   // Averages
   [/\b(?:mean|average)\b/, (m) => readMean(m.input)],
   // Long sums
+  [/^(?:.*? sum of the two before it\. (?:what is )?)?(\d+(?: ?\+ ?\d+){3,} ?\+ ?… ?\+ ?\d+(?: ?\+ ?\d+)?)$/, (m) => readFibonacci(m[1])],
   [/^1\/\d+(?: *\+ *1\/\d+){2,}(?: *\+? *… *\+? *1\/\d+)?(?= *(?:\(fraction\))?$)/, (m) => readTelescope(m[0])],
   [new RegExp(`^${NUMBER}(?: *[-+] *${NUMBER}){2,} *[-+]? *…$`), (m) => readEndless(m[0])],
   [/^\d+ ?- ?\d+(?: ?[-+] ?\d+)* ?[-+]? ?… ?[-+] ?\d+$/, (m) => readAlternating(m.input)],
@@ -1155,6 +1274,9 @@ const READERS: Reader[] = [
     changeUnit(m[2], m[3], m[1], m[4], m[5])],
   [new RegExp(`^(?:convert |change )?(${NUMBER}) ?(${UNIT})(?:,? (?:and )?(\\d+) ?(${UNIT}))? ?(?:to|in|into|as|=|is|equals)(?: how many)?(?: \\?)? (${UNIT})$`), (m) =>
     changeUnit(m[1], m[2], m[5], m[3], m[4])],
+  // A dozen and a gross. Words for things, such as "eggs", count as one each.
+  [/^how many ([a-z]+) (?:are |is )?(?:there )?in (\d+) ([a-z]+)$/, (m) => changeDozens(m[2], m[3], m[1])],
+  [/^(\d+) ([a-z]+) (?:to|in|into|=) ([a-z]+)$/, (m) => changeDozens(m[1], m[2], m[3])],
   // Shapes
   [new RegExp(`^(${MEASURED_NAMES}) (?:of|for) (?:a |an |the )?(${Object.keys(SHAPES).join("|")})\\b(.*)$`), (m) =>
     readShape(m[1], m[2], m[3])],
@@ -1189,6 +1311,9 @@ const READERS: Reader[] = [
   [/^(?:is )?(\d+) (?:is )?(?:perfectly |evenly )?divisible by (\d+)$/, (m) => divides(m[1], m[2])],
   [/^(?:does |can )?(\d+) (?:divides?|go into|goes into) (\d+)(?: evenly)?$/, (m) => divides(m[2], m[1])],
   [/^remainder (?:of|when|if|for) (\d+) ?(?:is )?(?:[÷/]|by) ?(\d+)$/, (m) => remainder(m[1], m[2])],
+  // A power or a calculation in place of a number
+  [/^remainder (?:of|when|if|for) (.+?) ?(?:is )?(?:[÷/]|by) ?(\d+)$/, (m) => remainderOf(m[1], m[2])],
+  [/^(.+?) ?\(? ?mod ?(\d+)\)?$/, (m) => remainderOf(m[1], m[2])],
   [/^(\d+) ?[÷/] ?(\d+),? remainder$/, (m) => remainder(m[1], m[2])],
   [/^(\d+) ?\(? ?mod ?(\d+)\)?$/, (m) => remainder(m[1], m[2])],
   [/^(\d+) (?:as|in|to|into) (?:a |an )?roman(?: numerals?)?$/, (m) => toRoman(m[1])],
@@ -1302,6 +1427,13 @@ const remainder = (n: string, by: string): Reading => ({
   question: ask("remainder", whole(n), whole(by)),
   shown: `the remainder of ${n} ÷ ${by}`,
 });
+const remainderOf = (expression: string, by: string): Reading | null => {
+  const inside = readArithmetic(expression);
+  return inside && !(inside.part instanceof Num) ? {
+    question: ask("remainder", inside.part, whole(by)),
+    shown: `the remainder of ${inside.level < 3 ? `(${inside.shown})` : inside.shown} ÷ ${by}`,
+  } : null;
+};
 const toRoman = (n: string): Reading => ({
   question: ask("to_roman", whole(n)),
   shown: `${n} as a Roman numeral`,
@@ -1338,7 +1470,7 @@ interface Shown {
   first?: Question;
 }
 
-const TOKEN = new RegExp(` ?(?:(${NUMBER})(?![\\d/])|([-+*÷/^()!]))`, "y");
+const TOKEN = new RegExp(` ?(?:(${NUMBER})(?![\\d/])|([-+*÷/^()!|]))`, "y");
 
 /** `null` when it is not arithmetic from start to end. */
 const readArithmetic = (text: string): Shown | null => {
@@ -1374,6 +1506,10 @@ const readArithmetic = (text: string): Shown | null => {
     if (typeof token === "object") {
       at++;
       return { part: token.value, shown: token.shown, level: 3 };
+    }
+    if (take("|")) {
+      const inside = sum();
+      return inside && take("|") ? { part: ask("absolute", inside.part), shown: `|${inside.shown}|`, level: 3 } : null;
     }
     if (!take("(")) return null;
     const inside = sum();
@@ -1434,7 +1570,9 @@ const readArithmetic = (text: string): Shown | null => {
   const result = sum();
   if (!result || at !== tokens.length) return null;
   // With only a power or a factorial and one other sign, the order is not the hard part.
-  if (!(result.part instanceof Num) && [...kindsIn(result.part)].filter((kind) => !/^(power|factorial)$/.test(kind)).length > 1)
+  // Nor is it with bars, which say themselves what goes first.
+  const kinds = result.part instanceof Num ? [] : [...kindsIn(result.part)].filter((kind) => !/^(power|factorial)$/.test(kind));
+  if (!(result.part instanceof Num) && kinds.length > 1 && !kinds.includes("absolute"))
     result.first = first ?? firstStep(result.part);
   return result;
 };

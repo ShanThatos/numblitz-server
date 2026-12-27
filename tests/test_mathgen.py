@@ -45,6 +45,9 @@ def test_decimals_fail_instead_of_rounding(value, spec):
     ("is_prime(97) and not is_prime(91)", True),
     ("a2r(1994)", "MCMXCIV"),
     ("convert_base(10, 2)", "1010"),
+    ("convert_base('-1010', 2, 10)", "-10"),
+    ("convert_base('12', 3, 9)", "5"),
+    ("2.5 * 2 + .1", PN(51, 10)),
     ("sum(range(5))", PN(10)),
 ])
 def test_expressions(expression, expected):

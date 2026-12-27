@@ -6,7 +6,7 @@ from typing import Dict, Iterable, List, Optional
 
 from mathgen.math.precise_num import PN
 
-from ..math.evaluate import evaluate_expression
+from ..math.evaluate import as_f_string, evaluate_expression
 from .mathproblem import (
     MathProblem,
     MathProblemFormat,
@@ -88,26 +88,21 @@ class MathProblemGenerator:
             line.strip(), vars=self.vars, seed=self.__current_seed
         )
 
+    def _fill(self, text: str) -> str:
+        return evaluate_expression(as_f_string(text), {**QA_GLOBALS, **self.vars}, seed=self.__current_seed)
+
     def _gen_question(self, line: str):
-        if "'" in line:
-            raise ValueError("Single quotes are not allowed in questions")
-        self.questions.add(evaluate_expression(f"f{repr("$" + line.strip() + "$")}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed))
+        self.questions.add(self._fill(f"${line.strip()}$"))
     
     def _gen_textquestion(self, line: str):
-        if "'" in line:
-            raise ValueError("Single quotes are not allowed in questions")
-        self.questions.add(evaluate_expression(f"f{repr(line.strip())}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed))
+        self.questions.add(self._fill(line.strip()))
 
     def _gen_answer(self, line: str):
-        if "'" in line:
-            raise ValueError("Single quotes are not allowed in answers")
-        self.problem.answer = evaluate_expression(f"f{repr("$" + line.strip() + "$")}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed)
+        self.problem.answer = self._fill(f"${line.strip()}$")
         if self.problem.format == "auto":
             self.problem.format = recognize_answer_format(self.problem.answer)
 
     def _gen_choices(self, line: str):
-        if "'" in line:
-            raise ValueError("Single quotes are not allowed in choices")
         if self.problem.format != "multiplechoice":
             raise ValueError("Choices are only allowed for multiple choice questions")
         
@@ -156,14 +151,12 @@ class MathProblemGenerator:
             raise ValueError("Key index 0 must be a string")
 
     def _gen_format(self, line: str):
-        self.problem.format = evaluate_expression(f"f{repr(line.strip())}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed)
+        self.problem.format = self._fill(line.strip())
         if self.problem.format not in FORMATS:
             raise ValueError(f"No format {repr(self.problem.format)}")
 
     def _gen_units(self, line: str):
-        if "'" in line:
-            raise ValueError("Single quotes are not allowed in units")
-        self.problem.units = evaluate_expression(f"f{repr(line.strip())}", {**QA_GLOBALS, **self.vars}, seed=self.__current_seed)
+        self.problem.units = self._fill(line.strip())
 
     def _gen_group(self, line: str):
         raise Exception("Group directive not handled by mathgen core")

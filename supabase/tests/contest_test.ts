@@ -3,22 +3,26 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
+  isNumberSense,
   KIND_GAP,
   MATH_LENGTH,
   MATH_TRICK_GAP,
+  MATH,
   MOST_USES,
+  NUMBER_SENSE,
+  PART_GAP,
   planTest,
   type Question,
   RECENT_TESTS,
   TEST_LENGTH,
+  type TestKind,
   TRICK_GAP,
   type Version,
   withoutChoices,
   withoutNumbers,
 } from "../functions/contest/build.ts";
 import { withChoices } from "../functions/contest/choices.ts";
-import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
-import { makeFractions } from "../functions/contest/fractions.ts";
+import { isGoodEstimate } from "../functions/contest/estimate.ts";
 import { gradeTest, isCorrectAnswer, MATH_POINTS, NUMBER_SENSE_POINTS } from "../functions/contest/grade.ts";
 import {
   buildClear,
@@ -48,7 +52,6 @@ import {
   tricksToFix,
 } from "../functions/contest/progress.ts";
 import { secureRandomInt } from "../functions/problems/random.ts";
-import { makeWarmups } from "../functions/contest/warmup.ts";
 
 const maker = (name: string, code: string) => ({ name, code, format: "auto", units: "", rtl: false });
 
@@ -122,6 +125,7 @@ Deno.test("asks a wide trick up to four times, each time harder", () => {
     from: step * 12 - 11,
     to: 80,
     chance: 3000,
+    makers: [maker(`wide_${step}`, "")],
   }));
   let most = 0;
   for (let run = 0; run < 50; run++) {
@@ -135,44 +139,82 @@ Deno.test("asks a wide trick up to four times, each time harder", () => {
   same(most, MOST_USES);
 });
 
-Deno.test("asks plain fractions and decimals, and works them out", () => {
-  const value = (tex: string) => {
-    const sum = tex
-      .replace(/(\d+)\\text\{ R\}\d+/g, "$1")
-      .replace(/(\d*)\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / (${b}))`)
-      .replace(/\\times/g, "*")
-      .replace(/\\div/g, "/");
-    ok(/^[\d.+*/() -]+$/.test(sum), tex);
-    return Function(`return ${sum}`)() as number;
-  };
-  const inner = (text: string) => text.slice(1, -1);
-  const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
-  for (let run = 0; run < 2000; run++) {
-    const [middle, elementary] = [
-      makeFractions("middle", secureRandomInt),
-      makeFractions("elementary", secureRandomInt),
-    ];
-    same(middle.length, 2);
-    ok(elementary.length < 2);
-    for (const [place, asked] of [...middle, ...elementary]) {
-      ok(place > 2 && place < TEST_LENGTH && place % 10, `${place} is taken`);
-      const [exact, answer] = [value(inner(asked.question)), inner(asked.answer)];
-      ok(near(value(answer), exact), `${asked.question} isn't ${answer}`);
-      ok(isCorrectAnswer(asked.answer, asked));
-      const [, top, bottom] = /\\frac\{(\d+)\}\{(\d+)\}/.exec(answer)?.map(Number) ?? [];
-      for (let i = 2; i <= bottom; i++) ok(top % i || bottom % i, `${answer} isn't in lowest terms`);
-      const format = !bottom ? "number" : asked.units === "(mixed number)" ? "mixed" : "fraction";
-      same(asked.format, format);
-      same(asked.any_form, format === "fraction");
+Deno.test("asks one part of a trick at most twice in number sense, and once in general math", () => {
+  // Harder and harder, but always with the same words.
+  const onePart = [1, 2, 3, 4].map((step): Version => ({
+    ...VERSIONS[0],
+    trick: "one_part",
+    version: `${step}`,
+    kind: "one_part",
+    from: step * 10,
+    to: 80,
+    chance: 3000,
+    makers: [maker("one_part", "")],
+  }));
+  const more = VERSIONS.map((x) => ({ ...x, trick: `more_${x.trick}`, makers: [maker(`more_${x.makers[0].name}`, "")] }));
+  for (const [shape, limit] of [[NUMBER_SENSE, 2], [MATH, 1]] as const) {
+    let most = 0;
+    for (let run = 0; run < 50; run++) {
+      const plan = planTest([...VERSIONS, ...more, ...onePart], new Set(), [], secureRandomInt, shape)!;
+      const places = plan.flatMap((x, i) => x?.trick === "one_part" ? [i] : []);
+      ok(places.every((x, i) => i === 0 || x - places[i - 1] > PART_GAP), "the part came back too soon");
+      most = Math.max(most, places.length);
+    }
+    same(most, limit);
+  }
+});
 
-      const lines = solvePlain(asked, "choices")!.flatMap(({ math }) => math).map(inner);
-      for (const line of lines.filter((x) => !x.includes("text"))) {
-        const [left, right] = line.split(" = ");
-        ok(near(value(left), value(right)), line);
-      }
-      ok(lines.at(-1)!.endsWith(` = ${answer}`), `${asked.question}: ${lines.at(-1)}`);
+Deno.test("asks only a few questions about a narrow idea", () => {
+  // Half of the tricks are about bases, and asked more often than the others.
+  const bases = VERSIONS.map((x) => ({ ...x, trick: `bases_${x.trick}`, kind: "bases", chance: 3000 }));
+  const versions = [...VERSIONS, ...bases].map((x, i) => ({ ...x, makers: [maker(`${i}`, "")] }));
+  for (const shape of [NUMBER_SENSE, MATH]) {
+    for (let run = 0; run < 30; run++) {
+      const plan = planTest(versions, new Set(), [], secureRandomInt, shape)!;
+      same(plan.filter((x) => x!.kind === "bases").length, shape.mostNarrow);
     }
   }
+});
+
+Deno.test("never asks one sentence twice in a test, with other numbers", () => {
+  const count = (i: number) => maker(`count_${i}`, "@var n = rand(20, 9000)\n@textquestion How many digits are in ${n}$?\n@answer {n}");
+  const versions = [
+    ...VERSIONS,
+    ...[1, 2, 3, 4, 5].map((i): Version => ({
+      ...VERSIONS[0],
+      trick: `count_${i}`,
+      kind: `count_${i}`,
+      to: 80,
+      chance: 3000,
+      makers: [count(i)],
+    })),
+  ];
+  const counts = Array.from({ length: 20 }, () =>
+    buildTest(versions, "middle").filter(({ question }) => question.startsWith("How many digits")).length
+  );
+  same(Math.max(...counts), 1);
+});
+
+Deno.test("asks the same in a student's first test as in the later ones", () => {
+  // Three times as many tricks, so that a test has a choice. A third is asked more often.
+  const versions = [20, 1, 1].flatMap((chance, copy) =>
+    VERSIONS.map((x) => ({
+      ...x,
+      trick: `${copy ? "seldom" : "often"}_${copy}_${x.trick}`,
+      chance,
+      makers: x.makers.map(({ code, name }) => maker(`${name}_${copy}`, code.replace("{x} +", `{x} + ${copy}000 +`))),
+    }))
+  );
+  const [first, later] = [0, RECENT_TESTS].map((before) => {
+    let seldom = 0;
+    for (let run = 0; run < 20; run++) {
+      const tests: Question[][] = [];
+      for (let i = 0; i <= before; i++) tests.unshift(buildTest(versions, "middle", tests));
+      seldom += tests[0].filter(({ name }) => name.startsWith("seldom")).length / 20;
+    }
+    return seldom;
+  });
+  ok(Math.abs(first - later) < later / 4, `${first} and ${later}`);
 });
 
 Deno.test("never asks the same question twice, however it is written", () => {
@@ -184,60 +226,34 @@ Deno.test("never asks the same question twice, however it is written", () => {
   for (let run = 0; run < 10; run++) {
     const questions = buildTest(versions, "middle");
     same(questions.length, TEST_LENGTH);
-    const written = questions.map(({ question }) => question.match(/\d+/g)!.sort().join(" "));
-    same(new Set(written).size, TEST_LENGTH);
+    // Two estimates, such as 2 days in minutes and a circle with a radius of 2, can share their numbers.
+    const written = questions.filter(({ name }) => name.startsWith("trick"))
+      .map(({ question }) => question.match(/\d+/g)!.sort().join(" "));
+    same(new Set(written).size, written.length);
     questions.forEach(({ answer }, i) => ok(i === 0 || answer !== questions[i - 1].answer));
   }
   // A square is a product too.
-  const squares = maker("squares", "@var x = rand(10, 90)\n@question {x}^2\n@question {x} \\times {x}\n@answer {x * x}");
+  const squares = (i: number) => maker(`squares_${i}`, "@var x = rand(10, 90)\n@question {x}^2\n@question {x} \\times {x}\n@answer {x * x}");
   for (let run = 0; run < 10; run++) {
-    const answers = buildTest(VERSIONS.map((x) => ({ ...x, makers: [squares] })), "middle")
+    const answers = buildTest(VERSIONS.map((x, i) => ({ ...x, makers: [squares(i)] })), "middle")
       .filter(({ exact, name }) => exact === undefined && name !== "warmup")
       .map(({ answer }) => answer);
     same(new Set(answers).size, answers.length);
   }
-  const oneProblem = maker("one", "@question 2 + 2\n@answer 4");
+  // Dividing by a fraction is multiplying with it upside down.
+  const divide = { ...VERSIONS[0], trick: "divide", to: 80, chance: 3000, makers: [
+    maker("divide", "@question \\frac{{2}}{{5}} \\div \\frac{{10}}{{7}}\n@answer \\frac{{7}}{{25}}"),
+  ] };
+  const asksIt = (secret: Question[]) =>
+    buildTest([divide, ...VERSIONS], "middle", [], secret).some(({ name }) => name === "divide");
+  ok(Array.from({ length: 10 }, () => asksIt([])).some(Boolean));
+  const product = { ...question("$\\frac{7}{25}$"), question: "$\\frac{7}{10} \\times \\frac{2}{5}$" };
+  ok(Array.from({ length: 10 }, () => asksIt([product])).every((x) => !x));
+  const oneProblem = (i: number) => maker(`one_${i}`, "@question 2 + 2\n@answer 4");
   throws(
-    () => buildTest(VERSIONS.map((x) => ({ ...x, makers: [oneProblem] })), "middle"),
+    () => buildTest(VERSIONS.map((x, i) => ({ ...x, makers: [oneProblem(i)] })), "middle"),
     /too few problems/,
   );
-});
-
-Deno.test("works out warm-ups and estimates", () => {
-  const value = (tex: string) => {
-    const sum = tex
-      .replace(/\\sqrt\{(\d+)\}/g, "$1 ** .5")
-      .replace(/(\d*)\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, n, a, b) => `(${n || 0} + ${a} / (${b}))`)
-      .replaceAll("\\times", "*")
-      .replaceAll("\\div", "/")
-      .replace(/\^(\d)/g, "**$1");
-    ok(/^[\d.+\-*/() ]+$/.test(sum), tex);
-    return Function(`return ${sum}`)() as number;
-  };
-  for (let run = 0; run < 500; run++) {
-    const all = [
-      ...makeWarmups("elementary", secureRandomInt),
-      ...makeWarmups("middle", secureRandomInt),
-      ...makeWarmups("math", secureRandomInt),
-      ...makeEstimates(secureRandomInt),
-    ];
-    for (const [, asked] of all) {
-      const steps = solvePlain(asked, "choices");
-      ok(steps, `no steps for ${asked.question}`);
-      ok(steps.length <= 4, `too many steps for ${asked.question}`);
-      const lines = steps.flatMap(({ math }) => math).map((line) => line.slice(1, -1));
-      for (const line of lines) {
-        const [left, ...others] = line.split("≈")[0].split(" = ");
-        // Decimals such as .1 + .2 are a little off here.
-        for (const other of others) ok(Math.abs(value(left) - value(other)) < 1e-9, line);
-      }
-      const last = lines.at(-1)!;
-      if (asked.exact !== undefined) {
-        ok(isGoodEstimate(Number(last.split(/ [=≈] /)[1]), asked.exact), `${asked.question}: ${last}`);
-      } else ok(last.split(" ").includes(asked.answer.slice(1, -1)), `${asked.question}: ${last}`);
-    }
-  }
-  same(solvePlain(question("$4$")), null);
 });
 
 Deno.test("gives plain schoolwork only its answer", () => {
@@ -328,6 +344,81 @@ Deno.test("gives every general math question five choices", () => {
   same(new Set(asked).size, asked.length);
 });
 
+Deno.test("makes elementary general math tests of their own", () => {
+  const steps = new Map(VERSIONS.map(({ trick }) => [trick, { parts: [], ways: STEPS }]));
+  const warmupsOf = (kind: TestKind) =>
+    buildTest(MATH_VERSIONS, kind, [], [], secureRandomInt, steps).flatMap(({ name, choices }, i) => {
+      same(choices!.length, 5);
+      return name === "warmup" ? [i + 1] : [];
+    });
+  same(warmupsOf("elementary_math"), [1, 2, 3, 4, 6, 13]);
+  same(warmupsOf("math"), [1, 2, 3, 4, 6, 9]);
+});
+
+/** Only tests ask it. Its words can't be read, so it hands its numbers over. */
+const APPLES = "@var a = rand(20, 900)\n@textquestion Ana has {a} apples and eats 3. How many are left?\n" +
+  "@given a\n@answer {a - 3}\n@way\n@step Take 3 away.\n@math ${a} - 3 = {a - 3}$";
+
+Deno.test("asks questions without a page, with their solutions", () => {
+  const apples = maker("test_apples", APPLES);
+  const version = {
+    ...VERSIONS[0],
+    trick: "test_apples",
+    hasPage: false,
+    kind: "apples",
+    to: 80,
+    chance: 3000,
+    makers: [apples],
+  };
+  const methods = new Map([["test_apples", { parts: [apples] }]]);
+  const isApples = ({ question }: Question) => question.startsWith("Ana");
+  const recent: Question[][] = [];
+  let asked = 0;
+  for (let run = 0; run < 30; run++) {
+    const test = buildTest([version, ...VERSIONS], "middle", recent);
+    test.forEach((question, i) => {
+      if (!isApples(question)) return;
+      asked++;
+      // This name has no page, so nobody gets a link.
+      same([question.name, question.made!.by], ["warmup", "test_apples"]);
+      const a = Number(/\d+/.exec(question.question)![0]);
+      same(solutionsFor(methods, question), [{ steps: [{ do: "Take 3 away.", math: [`$${a} - 3 = ${a - 3}$`] }] }]);
+      ok(recent.every((x) => !isApples(x[i])), "it came back to its place");
+      ok(recent.flat().every((x) => x.question !== question.question), "it came back");
+    });
+    recent.unshift(test);
+    recent.splice(RECENT_TESTS);
+  }
+  ok(asked > 10, `only ${asked}`);
+});
+
+Deno.test("solves a part that only tests ask in its own way, under the name of its trick", () => {
+  const part = maker("taking_away_apples", APPLES);
+  const version = {
+    ...VERSIONS[0],
+    trick: "taking_away",
+    hasPage: true,
+    kind: "apples",
+    to: 80,
+    chance: 3000,
+    makers: [part],
+  };
+  // The trick doesn't know this part, and would work it out in another way.
+  const trick = maker(
+    "taking_away",
+    "@var a = rand(20, 90)\n@question {a} - 3\n@read minus(a, 3)\n@answer {a - 3}\n@way\n@step No.",
+  );
+  const methods = new Map([
+    ["taking_away", { title: "Taking away", parts: [trick] }],
+    ["taking_away_apples", { parts: [part] }],
+  ]);
+  let asked: Question | undefined;
+  while (!asked) asked = buildTest([version, ...VERSIONS], "middle").find(({ name }) => name === "taking_away");
+  same(asked.made!.by, "taking_away_apples");
+  const [solution] = solutionsFor(methods, asked)!;
+  same([solution.name, solution.steps[0].do], ["Taking away", "Take 3 away."]);
+});
+
 Deno.test("makes wrong choices that look like the answer", () => {
   const ask = (question: string, answer: string, more: Partial<Question> = {}) =>
     Array.from({ length: 50 }, () => {
@@ -361,6 +452,21 @@ Deno.test("makes wrong choices that look like the answer", () => {
   every(ask("What is the remainder of $75 \\div 9$?", "$3$"), /^\$[0-8]\$$/);
   every(ask("What is the probability of heads?", "$\\frac{1}{4}$"), /frac/);
   // Where the answer can be below zero, its opposite is always there.
+  // A word that isn't about the answer sets no limit.
+  const numbers = (made: ReturnType<typeof ask>[number]) => made.choices!.map((x) => Number(x.slice(1, -1)));
+  ok(ask("How many 3-digit numbers have the digit $7$ in them?", "$252$").every((x) => numbers(x).every((n) => n > 9)));
+  every(ask("What is the last digit of $3^{50}$?", "$9$"), /^\$\d\$$/);
+  every(ask("The number $5\\,n$ is even. What is the smallest digit $n$?", "$0$"), /^\$\d\$$/);
+  every(ask("The probability of rain is $\\frac{2}{9}$. What are the odds against rain?", "$\\frac{7}{2}$"), /frac/);
+  // Small answers have enough choices too.
+  every(ask("How many hours is that?", "$2$", { units: "hours" }), /^\$([2-9]|10)\$ hours$/);
+  every(ask("What is the probability of heads?", "$\\frac{1}{2}$"), /frac\{[1-4]\}/);
+  every(ask("How much?", "$4\\frac{1}{2}$"), /^\$\d\\frac/);
+  // The GCF divides one of the numbers, and the LCM is a multiple of one.
+  ok(ask("What is the GCF of $12$ and $30$?", "$6$").every((x) => numbers(x).every((n) => n > 0 && n <= 12)));
+  ok(ask("What is the LCM of $12$ and $18$?", "$36$").every((x) => numbers(x).every((n) => n > 17 && n % 6 === 0)));
+  // Among round numbers, 3199 would stand out.
+  every(ask("$200 \\times 16$", "$3200$"), /0\$$/);
   const signed = ask("If $3x - 4 = -19$, what is $x$?", "$-5$");
   ok(signed.every(({ choices }) => choices!.includes("$5$")));
   every(ask("How many are left?", "$5$"), /^\$\d+\$$/);
@@ -414,29 +520,6 @@ Deno.test("never asks what is secret, even when that uses up a version", () => {
     ok(!usesSmall(buildTest(versions, "middle", [], secret)));
   }
   ok(used, "the version should suit the test");
-});
-
-Deno.test("knows the exact answer of every estimate and warm-up", () => {
-  for (let run = 0; run < 500; run++) {
-    const estimates = makeEstimates(secureRandomInt);
-    same(estimates.map(([place]) => place), [10, 20, 30, 40, 50, 60, 70, 80]);
-    const warmups = [
-      ...makeWarmups("elementary", secureRandomInt),
-      ...makeWarmups("middle", secureRandomInt),
-    ];
-    for (const [, { question, answer, exact }] of [...estimates, ...warmups]) {
-      const sum = question
-        .replace(/\$/g, "")
-        .replace(/\\sqrt\{(\d+)\}/, "$1 ** 0.5")
-        .replace(/\^/, " ** ")
-        .replace(/\\times/g, "*")
-        .replace(/\\div/g, "/");
-      ok(/^[\d.+*/ -]+$/.test(sum), question);
-      const expected = Function(`return ${sum}`)() as number;
-      ok(expected > 0);
-      ok(Math.abs((exact ?? Number(answer.replace(/\$/g, ""))) - expected) < 1e-6, question);
-    }
-  }
 });
 
 Deno.test("accepts whole numbers within 5% as estimates", () => {
@@ -578,6 +661,8 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const practiceScores: (PracticeScore & { student: string })[] = [];
   const others: Contest[] = [];
   const quizzes: Quiz[] = [];
+  /** The kinds of tests that were made. */
+  const kinds: TestKind[] = [];
   /** What another device does just before each save. */
   const meanwhile: ((entry: Entry) => void)[] = [];
   let made: Question[] | null = null;
@@ -670,7 +755,10 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       Promise.resolve(void Object.assign(students.find((x) => x.id === id)!, values)),
     recentTests: () => Promise.resolve([]),
     unmade: () => Promise.resolve(made ? [] : [contest]),
-    versions: (kind) => Promise.resolve(kind === "math" ? MATH_VERSIONS : VERSIONS),
+    versions: (kind) => {
+      kinds.push(kind);
+      return Promise.resolve(isNumberSense(kind) ? VERSIONS : MATH_VERSIONS);
+    },
     saveQuestions: (_, questions) => Promise.resolve(void (made ??= questions)),
     questions: () => Promise.resolve(structuredClone(made)),
     addEntry: (entry) => {
@@ -799,6 +887,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     contest,
     entries,
     free,
+    kinds,
     names,
     others,
     students,
@@ -1474,7 +1563,7 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
     tests: [],
     math_tests: [],
     practice: { questions: 80, minutes: 10, running: false, tests: [], older: [] },
-    math_practice: null,
+    math_practice: { questions: 50, minutes: 40, running: false, tests: [], older: [] },
   });
 
   wait(38 * HOUR);
@@ -1601,19 +1690,21 @@ Deno.test("gives members practice tests, with the solutions right after", async 
   same((await call("ann", "")).body.contests[0].entry, null);
 });
 
-Deno.test("gives members in grades 6 to 8 general math tests", async () => {
-  const { call, entries, join, students, wait } = setUp();
+Deno.test("gives members general math tests for their grade", async () => {
+  const { call, entries, join, kinds, students, wait } = setUp();
   join();
   const practice = (body: object = { subject: "math" }) => call("ann", "/practice", body);
+  // Bob is in grade 5.
+  const young = (await call("bob", "/practice", { subject: "math" })).body;
+  same([kinds.pop(), young.questions.length, young.points], ["elementary_math", 50, MATH_POINTS]);
+  same((await call("bob", "/progress")).body.math_practice.running, true);
   const ann = students.find((x) => x.account_id === "ann")!;
-  ann.grade = 5;
-  same((await practice()).status, 403);
-  same((await call("ann", "/progress")).body.math_practice, null);
   ann.grade = 7;
   same((await practice({ subject: "science" })).status, 422);
 
   const { status, body } = await practice();
   same([status, body.milliseconds_left, body.questions.length], [200, 2_400_000, 50]);
+  same(kinds.at(-1), "math");
   for (const hidden of ["name", "answer", "written"]) ok(!(hidden in body.questions[0]));
   // Another subject can run beside it, and each goes on by itself.
   const other = (await practice({})).body;
@@ -1718,15 +1809,19 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
 });
 
 Deno.test("makes general math tests to print, which count toward the same ten", async () => {
-  const { call } = setUp();
+  const { call, kinds } = setUp();
   const make = (body: object) => call("ann", "/prints", body);
   same((await make({ subject: "science" })).status, 422);
   await make({ level: "middle" });
   const { status, body: test } = await make({ subject: "math" });
   same([status, test.subject, test.level, test.questions.length], [200, "math", "middle", MATH_LENGTH]);
+  const { body: young } = await make({ subject: "math", level: "elementary" });
+  same([young.subject, young.level, young.questions.length], ["math", "elementary", MATH_LENGTH]);
+  same(kinds.slice(-2), ["math", "elementary_math"]);
+  same((await make({ subject: "math", level: "high" })).status, 422);
   ok(test.questions.every(({ choices, answer }: Question) => choices?.length === 5 && /^[A-E]$/.test(answer)));
   const { tests, left } = (await call("ann", "/prints")).body;
-  same([tests.map((x: Print) => x.subject), left], [["math", "number_sense"], MOST_PRINTS_A_MONTH - 2]);
+  same([tests.map((x: Print) => x.subject), left], [["math", "math", "number_sense"], MOST_PRINTS_A_MONTH - 3]);
   const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${test.id}`)).body;
   same(again, test);
   same(steps.length, MATH_LENGTH);
@@ -1769,7 +1864,7 @@ Deno.test("shares no question between a contest and a printed test", async () =>
 
 Deno.test("repeats what is better avoided rather than fail, but never what is secret", () => {
   const code = (i: number) => `@var x = rand(1, 4)\n@question {x} + ${1000 * i}\n@answer {x + ${1000 * i}}`;
-  const versions = VERSIONS.map((x, i) => ({ ...x, makers: [maker("few", code(i))] }));
+  const versions = VERSIONS.map((x, i) => ({ ...x, makers: [maker(`few_${i}`, code(i))] }));
   const all = versions.flatMap((_, i) =>
     [1, 2, 3, 4].map((x) => ({ question: `$${x} + ${1000 * i}$`, choices: null }) as Question)
   );

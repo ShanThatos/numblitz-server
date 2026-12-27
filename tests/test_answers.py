@@ -116,6 +116,15 @@ def check_with_ways(p):
     assert (p.format, p.units) == (("number", "") if total.denominator == 1 else ("money", r"\frac{1}{2} cents"))
 
 
+def check_signs(p):
+    digits, sign = re.match(r"Bo's number is \$(\d+)_4 (\+|-|\\times) 2\.5\$", p.question).groups()
+    n = int(digits, 4)
+    total = {"+": n + Fraction(5, 2), "-": n - Fraction(5, 2), r"\times": n * Fraction(5, 2)}[sign]
+    answer = p.answer.strip("$")
+    assert (-number(answer[1:]) if answer.startswith("-") else number(answer)) == total
+    assert ('"less"' if n < 9 else '"more"') in p.question
+
+
 CHECKS = {
     "test_with_ways": check_with_ways,
     "test_cost": check_cost,
@@ -131,6 +140,7 @@ CHECKS = {
     "test_lcm": check_lcm,
     "test_roman": check_roman,
     "test_series": check_series,
+    "test_signs_and_text": check_signs,
 }
 
 

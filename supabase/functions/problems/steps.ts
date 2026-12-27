@@ -163,7 +163,7 @@ const solveByTrick = ({ parts, title }: Methods, problem: Solved, test: Test) =>
   const text = textOf(problem);
   const reading = readQuestion(withUnits(problem));
   const readingsOf = (part: Trick) =>
-    reading ? readNumbers(part, (x) => matches(x, reading.question, {}), text) : [];
+    readNumbers(part, (x) => reading ? matches(x, reading.question, {}) : [], text);
   if (maker) {
     try {
       const saved = inOrder([...savedNumbers(maker, made, text)], [...readingsOf(maker)]);
@@ -215,7 +215,7 @@ export const methodsOf = (
 ): Methods => ({
   title,
   ways,
-  parts: partsOf(tricks, name).filter((part) => {
+  parts: [...new Set(partsOf(tricks, name))].filter((part) => {
     try {
       return hasWays(part);
     } catch (error) {

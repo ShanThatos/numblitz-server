@@ -106,6 +106,18 @@ TRICKS = {t["name"]: t for t in [
 @answer {sum(ends) / 4:money}
 @key ["list", data[1:]]
 """, "money"),
+    trick("test_signs_and_text", r"""
+@var sign = choice(["+", "-", "\\times"])
+@var n = rand(2, 60)
+@var digits = convert_base(n, 4)
+@textquestion Bo's number is ${digits}_4 {"\\times" if sign == "\\times" else sign} 2.5$, and {{\it Al's}} is {'"less"' if n < 9 else "\"more\""}. What is Bo's?
+@var m = 1 * int(convert_base(digits, 4, 10))
+@given digits, sign, m
+@text Bo's number is ${digits}_4 {sign} 2.5$, and {{\it Al's}} is {less}. What is Bo's?
+@answer {m + 2.5 if sign == "+" else m - 2.5 if sign == "-" else m * 2.5:simple}
+@units {"Bo's" if sign == "+" else ""}
+@key ["signs", [m, sign]]
+""", "fraction"),
     # The Python engine makes these problems too, but only the Edge Function solves them.
     trick("test_with_ways", r"""
 # A sale, or the tax on a price

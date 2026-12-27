@@ -66,6 +66,8 @@ const write = ([top, bottom]: Value, form: Form, places: number): string | null 
 };
 
 const baseOf = (units: string) => Number(/^\(base (\d+)\)$/.exec(units)?.[1] ?? 0);
+/** Whether only a calculation is asked, such as 2737 ÷ 17, whose answer anyone can guess roughly. */
+const isCalculation = (question: string) => /^\$(?:[\d. +-]|\\times|\\div)+\$$/.test(question);
 const isAboutList = (question: string) => /median|quartile|range|deviation/.test(question);
 
 const swapped = (n: number) => {
@@ -74,6 +76,38 @@ const swapped = (n: number) => {
   digits.splice(-2, 2, ...digits.slice(-2).reverse());
   return Math.sign(n) * +digits.join("");
 };
+
+/** The prime numbers that divide n, such as 2 and 3 for 72. */
+const primesOf = (n: number) => {
+  const primes: number[] = [];
+  for (let p = 2, left = Math.abs(n); left > 1; p++) {
+    if (p * p > left) p = left;
+    if (left % p === 0) primes.push(p);
+    while (left % p === 0) left /= p;
+  }
+  return primes;
+};
+
+const divisorsOf = (n: number) => {
+  const divisors: number[] = [];
+  for (let i = 1; i * i <= n; i++) if (n % i === 0) divisors.push(i, n / i);
+  return divisors;
+};
+
+/** What is asked, without the story before it. */
+const askedIn = (question: string) => question.split(/(?<=[.!]) (?=[A-Z])/).at(-1)!;
+
+/** The numbers whose GCF or LCM is asked, or null. */
+const sharedBy = (word: RegExp, { question }: Problem, right: Value, isShared: (n: number) => boolean) => {
+  const isAsked = new RegExp(`(What is (the|their) |^\\$\\\\text\\{)(${word.source})\\b(?!.*(times|minus|plus))`);
+  if (right[1] !== 1 || !isAsked.test(question)) return null;
+  const numbers = (question.match(/\d+/g) ?? []).map(Number);
+  return numbers.length > 1 && numbers.every(isShared) ? numbers : null;
+};
+const gcfOf = (problem: Problem, right: Value) =>
+  sharedBy(/GCF|GCD|greatest common (?:factor|divisor)/, problem, right, (n) => n % right[0] === 0);
+const lcmOf = (problem: Problem, right: Value) =>
+  sharedBy(/LCM|least common multiple/, problem, right, (n) => right[0] % n === 0);
 
 /** For an answer in another base: the same digits with one of them wrong. */
 const otherDigits = (n: number, base: number) => {
@@ -88,18 +122,41 @@ const slips = (
   [top, bottom]: Value,
   form: Form,
   places: number,
-  { question, units }: Problem,
+  problem: Problem,
 ): Value[] => {
+  const { question, units } = problem;
   const base = baseOf(units);
   if (base && base !== 10) return otherDigits(top, base);
   const near = (steps: number[]) => steps.flatMap((x) => [valueOf(top + x, bottom), valueOf(top - x, bottom)]);
-  const doubled = [valueOf(top * 2, bottom), valueOf(top, bottom * 2)];
+  const isPlain = isCalculation(question);
+  const isLarge = isPlain && Math.abs(top / bottom) >= 10;
+  // Nobody takes 11258 for 1998 + 3631.
+  const doubled = isLarge ? [] : [valueOf(top * 2, bottom), valueOf(top, bottom * 2)];
   // An even number would be easy to rule out.
   if (/prime number (that|smaller|greater|less)/.test(question)) return near([2, 4, 6, 8, 10, 12]);
+  const [shared, multiples] = [gcfOf(problem, [top, bottom]), lcmOf(problem, [top, bottom])];
+  // Other numbers that divide one of them.
+  if (shared) return shared.flatMap(divisorsOf).map((x) => valueOf(x));
+  if (multiples)
+    return [
+      ...multiples.flatMap((x) => [valueOf(top - x), valueOf(top + x)]),
+      valueOf(multiples.reduce((a, b) => a * b)),
+      ...doubled,
+    ];
   if (form === "number") {
+    // Beside 3200, 3199 would stand out.
+    if (top % 10 === 0 && Math.abs(top) >= 100) {
+      let zeros = 10;
+      while (top % (zeros * 10) === 0 && zeros * 100 <= Math.abs(top)) zeros *= 10;
+      return [...near([zeros, zeros * 2, zeros * 10]), ...doubled, valueOf(swapped(top)), valueOf(top / 10), valueOf(top * 10)];
+    }
+    // Beside 3^5 = 243, 3^4 and 3^6 are the likely ones.
+    const [prime, other] = primesOf(top);
+    if (/\^|log/.test(question) && !other && prime ** 3 <= top)
+      return [...near([1, 2, 10]), ...[prime, prime * prime].flatMap((x) => [valueOf(top * x), valueOf(top, x)])];
     const small = Math.abs(top) < 10;
     return [
-      ...near(small ? [1, 2, 3] : Math.abs(top) < 40 ? [1, 2, 4, 5, 10] : [1, 2, 10, 20]),
+      ...near(small ? [1, 2, 3] : Math.abs(top) < 40 ? [1, 2, 4, 5, 10] : isPlain && Math.abs(top) >= 400 ? [1, 2, 10, 20, 100] : [1, 2, 10, 20]),
       ...doubled,
       valueOf(swapped(top)),
       // A slip with the zeros.
@@ -107,22 +164,39 @@ const slips = (
     ];
   }
   if (form === "fraction" || form === "mixed") {
+    if (Math.abs(top) === 1 && bottom > 12) {
+      const [prime, second = prime * prime] = primesOf(bottom);
+      return [prime, second, 10].flatMap((x) => [valueOf(top, bottom * x), valueOf(top * x, bottom)]);
+    }
     return [
       ...near([1, 2, bottom]),
-      valueOf(top, bottom + 1),
-      valueOf(top, Math.max(2, bottom - 1)),
+      // Beside 1 7/10, nobody would believe elevenths.
+      ...(bottom > 9 ? near([3, 4]) : [valueOf(top, bottom + 1), valueOf(top, Math.max(2, bottom - 1))]),
       ...(top ? [valueOf(bottom, top)] : []),
       ...doubled,
     ];
   }
-  const unit = form === "money" ? [10, 100, 200, 500] : isAboutList(question) ? [5, 10, 15, 20] : [1, 2, 10];
+  const inDollars = top % bottom === 0;
+  // Beside 260.00, 260.10 would stand out.
+  const unit = form === "money" ? (inDollars ? [100, 200, 500, 1000] : [10, 100, 200, 500]) : isAboutList(question) ? [5, 10, 15, 20] : places > 2 ? [2, 10, 100] : [1, 2, 10];
   const scale = form === "money" ? 100 : 10 ** places;
   const digits = top * scale / bottom;
+  // Everybody can see that the root of 19 is between 4 and 5.
+  const isRounded = /rounded to the nearest (tenth|hundredth)/.test(question);
   return [
     ...unit.flatMap((x) => [valueOf(digits + x, scale), valueOf(digits - x, scale)]),
-    ...(form === "money" || isAboutList(question) ? [] : [valueOf(top * 10, bottom), valueOf(top, bottom * 10)]),
-    ...doubled,
+    ...(form === "money" || isAboutList(question) || isRounded ? [] : [valueOf(top * 10, bottom), valueOf(top, bottom * 10)]),
+    ...(isRounded ? [] : doubled),
   ];
+};
+
+/** Where the slips are too few, as for an answer such as 1 or 1/2. */
+const moreSlips = ([top, bottom]: Value, form: Form): Value[] => {
+  if (form === "number") return [4, 5, 6, 7, 8].flatMap((x) => [valueOf(top + x), valueOf(top - x)]);
+  if (form !== "fraction" && form !== "mixed") return [];
+  const sign = Math.sign(top) || 1;
+  const front = Math.floor(Math.abs(top) / bottom);
+  return [[1, 3], [2, 3], [1, 4], [3, 4], [1, 5], [2, 5]].map(([a, b]) => valueOf(sign * (front * b + a), b));
 };
 
 /** The results along the way, and the numbers of the question. */
@@ -132,37 +206,76 @@ const fromWork = (question: string, steps: Step[] | null) => {
     return new RegExp(`^-?${NUMBER}$`).test(last) ? [last] : [];
   });
   const given = question.match(new RegExp(NUMBER, "g")) ?? [];
-  return [results, given].map((list) => list.map(readValue));
+  const values = [results, given].map((list) => list.map(readValue));
+  // The 9.3 of 32.77 + 9.3 is no result, only written as 9.30.
+  const isGiven = (x: Value) => values[1].some((y) => x[0] === y[0] && x[1] === y[1]);
+  return [values[0].filter((x) => !isGiven(x)), values[1]];
+};
+
+/** 36.39 - 3.8 with the last digits under each other, not the points: 36.39 - .38. */
+const misaligned = (question: string): Value[] => {
+  const [, a, sign, b] = /^\$(\d*\.\d+) ([+-]) (\d*\.\d+)\$$/.exec(question) ?? [];
+  if (!a) return [];
+  const [x, y] = [a, b].map((n) => n.length - 1 - n.indexOf("."));
+  const places = Math.max(x, y);
+  if (x === y) return [];
+  const [top, other] = [a, b].map((n) => +n.replace(".", ""));
+  return [valueOf(sign === "+" ? top + other : top - other, 10 ** places)];
 };
 
 /** Whether a wrong answer could be below zero, as far as the question tells. */
 const canBeNegative = (question: string) =>
-  !/distance|How many|whole number|probability/.test(question) &&
+  !/distance|how many|sum of all positive|\^2 \+ [a-z]\^2\$|whole number|probability|area|perimeter|circumference|volume|radius|angle/i.test(question) &&
   (/[(,$ ]-\d/.test(question) || /(^|[^a-z])x([^a-z]|$)/.test(question) && question.includes("-"));
 
+/** Nobody gets 0 here, however small the answer is. */
+const NEVER_ZERO = /GCF|GCD|LCM|common|divisor|factor|root|\\sqrt|\^\{-?\d+\/|together|\\frac\{1\}\{n\}|different ways|\bneeds?\b|per hour/;
+
 /** The largest answer that the question leaves open. */
-const mostOf = (question: string, right: number) => {
-  const [, divisor] = /\\(?:div|pmod) (\d+)\$/.exec(question) ?? [];
-  if (divisor && /remainder|pmod/.test(question)) return +divisor - 1;
-  if (/digit/.test(question)) return 9;
-  if (/smaller angle/.test(question)) return 180;
-  // A probability, or a decimal or percent below 1 to write as a fraction.
-  if (/probability/.test(question) || right < 1 && /^\$[^+×-]*(overline|%)/.test(question)) return 1;
-  return (right || 1) * MOST_TIMES_OFF;
+const mostOf = (problem: Problem, right: Value) => {
+  const { question, units } = problem;
+  const size = Math.abs(right[0] / right[1]);
+  const asked = askedIn(question);
+  const shared = gcfOf(problem, right);
+  if (shared) return Math.min(...shared);
+  const limits: number[] = [];
+  const [, divisor] = /(?:\\(?:div|pmod) |divided by \$?)(\d+)\$/.exec(asked) ?? [];
+  if (divisor && /the remainder|pmod/.test(asked)) limits.push(+divisor - 1);
+  // Not "What is the smallest 3-digit number?"
+  if (/\b(?:what|which)(?: is)?(?: the)?(?: [\w-]+){0,3} digit\b(?! numbers?\b)/i.test(asked) || /\$n\$ is a digit/.test(question))
+    limits.push(9);
+  if (/smaller angle/.test(asked)) limits.push(180);
+  const [, below] = /positive whole numbers less than \$?(\d+)/.exec(asked) ?? [];
+  if (below) limits.push(+below - 1);
+  const [, hypotenuse] = /hypotenuse of \$(\d+)\$/.exec(question) ?? [];
+  // Beside 3, 4 and 5 too few would be left.
+  if (+hypotenuse > 5 && /other leg/.test(asked)) limits.push(+hypotenuse - 1);
+  if (/\b(?:probability|chance)\b/.test(asked) && !/\b(?:how many|odds|times)\b/i.test(asked))
+    limits.push(units === "%" ? 100 : 1);
+  // A decimal or percent below 1 to write as a fraction, or a fraction to write in lowest terms.
+  if (/^\$[^+×-]*(overline|%)|lowest terms/.test(question)) limits.push(1);
+  // A limit below the answer was read wrong.
+  return Math.min(...limits.filter((x) => x >= size), (size || 1) * MOST_TIMES_OFF);
 };
 
 /** Leaves out what the question itself rules out: such a choice would need no work. */
-const fits = ({ question, units }: Problem, right: Value, isSigned: boolean) => {
+const fits = (problem: Problem, right: Value, isSigned: boolean) => {
+  const { question, units } = problem;
   const base = baseOf(units);
   const size = (x: Value) => Math.abs(x[0] / x[1]);
-  const most = mostOf(question, size(right));
-  const isZeroFine = right[0] < 5 * right[1] && !units;
+  const most = mostOf(problem, right);
+  const isZeroFine = right[0] < 5 * right[1] && !units && !NEVER_ZERO.test(question);
+  // "The largest prime number smaller than 65" can't be 67.
+  const [, side, end] = /prime number (?:that comes )?(smaller|less|before|larger|greater|after)(?: than)? \$?(\d+)/.exec(question) ?? [];
+  const isBeyond = (x: Value) =>
+    !!side && (/smaller|less|before/.test(side) ? x[0] >= +end * x[1] : x[0] <= +end * x[1]);
+  const least = Math.max(0, ...lcmOf(problem, right) ?? []);
   return (x: Value) =>
     (x[0] === 0 ? isZeroFine : x[0] > 0 || isSigned) &&
-    size(x) <= most &&
+    size(x) <= most && size(x) >= least && !isBeyond(x) &&
     (x[0] === 0 || size(x) >= size(right) / MOST_TIMES_OFF) &&
     // "1 hours" would look wrong.
-    !(size(x) === 1 && /^\w+s\b/.test(units)) &&
+    !(size(x) === 1 && /^(\w+s|feet)\b/.test(units)) &&
     !(base && [...String(x[0])].some((digit) => +digit >= base));
 };
 
@@ -206,13 +319,19 @@ export const withChoices = (
       taken++;
     }
   };
-  const [results, given] = fromWork(question, steps);
+  const [work, given] = fromWork(question, steps);
+  // A part of 2737 ÷ 17, such as 100, is much too small to be all of it.
+  const share = (x: Value) => x[0] * right[1] / (x[1] * right[0]);
+  const results = (isCalculation(question) || /Roman numeral|Arabic numeral/.test(question)) && form === "number" && Math.abs(right[0]) >= 100
+    ? work.filter((x) => share(x) > 0.6 && share(x) < 1.7)
+    : work;
   if (isSigned) {
     // The most common slip of all, so there is always room for it.
     const side = `${right[0] > 0}` as const;
     room[side] = Math.max(1, room[side]);
     take([valueOf(-right[0], right[1])], 1);
   }
+  take(misaligned(question), 1);
   take(results, MOST_FROM_WORK);
   // The numbers of a list are good guesses at its median, but few others are asked for twice.
   if (isAboutList(question)) take(given, 1);
@@ -221,6 +340,7 @@ export const withChoices = (
   // One side can have too few.
   room.true = room.false = CHOICES;
   take(near, CHOICES);
+  take(moreSlips(right, form), CHOICES);
   if (chosen.length < CHOICES) return null;
 
   const [answer, ...wrong] = chosen;
