@@ -436,8 +436,9 @@ const withSeconds = (
 };
 
 /**
- * What people paid for on the website doesn't count in the iPhone app: Apple allows that only if the
- * app sells it too (App Review Guideline 3.1.3(b)). Free access counts everywhere.
+ * What people paid for doesn't count in iPhone apps that say "ios": Apple allows that only if the app
+ * sells it too (App Review Guideline 3.1.3(b)), and those don't. The first version that sells it must
+ * say "ios-store". Free access counts everywhere.
  */
 const isMember = ({ free_until, paid_until }: Membership, app: string | null) =>
   !!free_until || (!!paid_until && app !== "ios");

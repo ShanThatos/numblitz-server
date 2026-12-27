@@ -1,4 +1,4 @@
-// The membership API: paying through Stripe, and free access given by the owner.
+// The membership API: paying through Stripe or Apple, and free access given by the owner.
 //
 //   GET  /membership              what the account has, and whether it can pay. Without a sign-in it
 //                                 says only whether memberships are open
@@ -8,18 +8,21 @@
 //                                 receipts, or to cancel
 //   POST /membership/check        looks at the payment again, after someone comes back from Stripe
 //   POST /membership/stripe       Stripe says that something changed
+//   POST /membership/apple { transaction }   the iPhone app sold a membership, or found an older one
+//   POST /membership/apple/notice Apple says that something changed
 //   POST /membership/chores       an hourly job: ends the payments of deleted accounts, and more
 //   GET  /membership/given        for the owner: who has free access
 //   POST /membership/give { email, months }           for the owner: free access for one person
 //   POST /membership/give { note, places, months }    for the owner: a code for a group
 //   POST /membership/stop { email } or { code }       for the owner: ends it
 //
-// `stripe` and `chores` need no sign-in. `stripe` takes only messages that Stripe signed. Both believe
-// nothing they are told: they only make us ask Stripe itself, about someone we know. Whether paying is on at all is in the database: see the
-// migration `add_memberships` in numblitz-app.
+// `stripe`, `apple/notice` and `chores` need no sign-in. `stripe` takes only messages that Stripe signed.
+// All believe nothing they are told: they only make us ask Stripe or Apple itself. Whether paying is on
+// at all is in the database: see the migration `add_memberships` in numblitz-app.
 
 import type { Membership } from "../contest/handler.ts";
 import { secureRandomInt } from "../problems/random.ts";
+import { type Apple, isTransaction, type Purchase, readNotice } from "./apple.ts";
 import { isSigned, type Plan, PLANS, type Setup, type Stripe, type Subscription } from "./stripe.ts";
 
 const DAY_MS = 24 * 3_600_000;
@@ -53,6 +56,18 @@ export interface Payment {
   checkout: string | null;
   subscription: string | null;
   status: string | null;
+  paid_until: string | null;
+  renews_at: string | null;
+  ends_at: string | null;
+}
+
+/** What we know about a purchase in the iPhone app. An account can have more than one. */
+export interface ApplePurchase {
+  /** Apple's number of the first payment. */
+  id: string;
+  account_id: string;
+  is_test: boolean;
+  status: string;
   paid_until: string | null;
   renews_at: string | null;
   ends_at: string | null;
@@ -92,6 +107,13 @@ export interface Store {
   /** Payments whose account was deleted. */
   lostPayments(count: number): Promise<Payment[]>;
   removePayment(id: string): Promise<void>;
+  applePurchase(id: string): Promise<ApplePurchase | null>;
+  /** The latest one first. */
+  applePurchases(user: string): Promise<ApplePurchase[]>;
+  saveApplePurchase(purchase: ApplePurchase): Promise<void>;
+  /** Like `latePayments`. */
+  lateApplePurchases(now: string, count: number): Promise<ApplePurchase[]>;
+  isAccount(id: string): Promise<boolean>;
   /** Who pays: the parent's email from the sign-up, or else the account's. */
   payerEmail(user: string): Promise<string | null>;
   setup(keyHash: string): Promise<Setup | null>;
@@ -157,17 +179,34 @@ export const readSubscription = ({ status, cancel_at, cancel_at_period_end, item
   return { status, paid_until, renews_at: toDate(end), ends_at: toDate(ends) };
 };
 
-const isRunning = ({ status }: Payment) => status === "active" || status === "past_due";
+/** What a purchase at Apple means for us. */
+export const readPurchase = ({ status, end, grace_end, renews }: Purchase) => {
+  const time = (at: number, days = 0) => new Date(at + days * DAY_MS).toISOString();
+  return {
+    status,
+    paid_until: status === "active"
+      ? time(end, renews ? RENEWAL_DAYS : 0)
+      // As with Stripe, or longer if Apple promised more.
+      : status === "past_due"
+      ? time(Math.max(end + FAILED_DAYS * DAY_MS, grace_end ?? 0))
+      : null,
+    renews_at: time(end),
+    ends_at: status === "active" && !renews ? time(end) : null,
+  };
+};
+
+const isRunning = ({ status }: { status: string | null }) => status === "active" || status === "past_due";
 
 const pageFor = (request: Request) => {
   const origin = request.headers.get("Origin") ?? "";
   return (SITES.includes(origin) || TEST_SITE.test(origin) ? origin : SITES[0]) + PAGE;
 };
 
-/** Without `stripe` nobody can pay, but free access works. */
+/** Without `stripe` and `apple` nobody can pay, but free access works. */
 export const createHandler = (
   store: Store,
   stripe: Stripe | null,
+  apple: Apple | null,
   hook: string,
   now: () => number = Date.now,
 ) => {
@@ -216,10 +255,13 @@ export const createHandler = (
   };
 
   const show = async (user: string | null) => {
-    const [membership, payment] = await Promise.all([
+    const [membership, payment, purchases] = await Promise.all([
       store.membership(user),
       user === null ? null : store.payment(user),
+      user === null ? [] : store.applePurchases(user),
     ]);
+    const bought = purchases.find(isRunning);
+    const running = payment && isRunning(payment) ? payment : bought;
     const { is_on, is_owner, prints_locked, free_until, paid_until } = membership;
     return {
       is_on,
@@ -227,14 +269,17 @@ export const createHandler = (
       prints_locked,
       free_until,
       can_pay: canPay(membership),
+      /** Whether the iPhone app may sell it. */
+      can_buy: !!apple && membership.is_on,
       is_test: !!stripe?.isTest,
       /** Null for those who don't pay. */
-      payment: payment && isRunning(payment)
+      payment: running
         ? {
-          failed: payment.status === "past_due",
+          by: running === bought ? "apple" : "stripe",
+          failed: running.status === "past_due",
           paid_until,
-          renews_at: payment.renews_at,
-          ends_at: payment.ends_at,
+          renews_at: running.renews_at,
+          ends_at: running.ends_at,
         }
         : null,
     };
@@ -247,6 +292,8 @@ export const createHandler = (
     const membership = await store.membership(user);
     if (!stripe || !canPay(membership)) throw new Refusal(403, "Memberships aren't available yet");
     if (membership.free_until) throw new Refusal(409, "You already have a free membership");
+    if ((await store.applePurchases(user)).some(isRunning))
+      throw new Refusal(409, "You already have a membership from the iPhone app");
 
     let payment = await store.addPayment(user);
     if (payment.customer) payment = await refresh(stripe, payment);
@@ -286,6 +333,8 @@ export const createHandler = (
   const manage = async (request: Request, user: string) => {
     const { cancel } = await readBody(request);
     const payment = await store.payment(user);
+    if (!payment?.customer && (await store.applePurchases(user)).some(isRunning))
+      throw new Refusal(409, "Apple takes this payment. Change or cancel it in your iPhone's settings");
     if (!stripe || !payment?.customer) throw new Refusal(404, "There are no payments on this account");
     const { portal } = await setupFor(stripe);
     const isEnding = !isRunning(payment) || payment.ends_at !== null;
@@ -299,9 +348,43 @@ export const createHandler = (
     };
   };
 
+  /** Asks Apple about a purchase, and saves it for the account that bought it. */
+  const refreshApple = async (apple: Apple, transaction: string, user?: string) => {
+    const purchase = await apple.purchase(transaction);
+    if (!purchase) return null;
+    const { id, account, is_test } = purchase;
+    const saved = await store.applePurchase(id);
+    // Someone who deleted their account and made another one brings their purchase along.
+    const owner = saved?.account_id ?? (account && await store.isAccount(account) ? account : user);
+    if (!owner) return null;
+    await store.saveApplePurchase({ id, account_id: owner, is_test, ...readPurchase(purchase) });
+    return owner;
+  };
+
+  const claim = async (request: Request, user: string) => {
+    const { transaction } = await readBody(request);
+    if (!isTransaction(transaction)) throw new Refusal(422, "This isn't a purchase");
+    if (!apple) throw new Refusal(403, "Memberships aren't available yet");
+    const owner = await refreshApple(apple, transaction, user);
+    if (!owner) throw new Refusal(404, "Apple doesn't know this purchase");
+    if (owner !== user)
+      throw new Refusal(409, "This membership belongs to another NumBlitz account. Sign in to that one");
+    return show(user);
+  };
+
+  /** For a purchase that nobody has an account for, it does nothing. */
+  const hearApple = async (request: Request) => {
+    const id = readNotice(await request.json().catch(() => null));
+    if (apple && id) await refreshApple(apple, id);
+    return { received: true };
+  };
+
   const check = async (user: string) => {
     const payment = await store.payment(user);
     if (stripe && payment?.customer) await refresh(stripe, payment);
+    if (apple)
+      for (const { id } of (await store.applePurchases(user)).filter(isRunning))
+        await refreshApple(apple, id);
     return show(user);
   };
 
@@ -349,7 +432,7 @@ export const createHandler = (
   const doChores = async () => {
     await store.forgetGifts(iso(now() - KEEP_GIFTS_MS));
     /** One that fails must not hold up the others. It is tried again in an hour. */
-    const each = async (payments: Payment[], work: (payment: Payment) => Promise<unknown>) => {
+    const each = async <T>(payments: T[], work: (payment: T) => Promise<unknown>) => {
       for (const payment of payments) await work(payment).catch(console.error);
     };
     await each(await store.lostPayments(AT_ONCE), async ({ id, customer, checkout }) => {
@@ -360,6 +443,8 @@ export const createHandler = (
       }
       await store.removePayment(id);
     });
+    if (apple)
+      await each(await store.lateApplePurchases(iso(), AT_ONCE), ({ id }) => refreshApple(apple, id));
     if (!stripe) return { done: true };
     const setup = await setupFor(stripe);
     await each(await store.latePayments(iso(), AT_ONCE), (payment) => refresh(stripe, payment));
@@ -404,11 +489,13 @@ export const createHandler = (
     const route = `${request.method} ${path}`;
     try {
       if (route === "POST /stripe") return reply(await hear(request));
+      if (route === "POST /apple/notice") return reply(await hearApple(request));
       if (route === "POST /chores") return reply(await doChores());
       const user = await store.userId(request);
       if (route === "GET ") return reply(await show(user));
       if (!user) throw new Refusal(401, "Sign in first");
       if (route === "POST /checkout") return reply(await openCheckout(request, user));
+      if (route === "POST /apple") return reply(await claim(request, user));
       if (route === "POST /manage") return reply(await manage(request, user));
       if (route === "POST /check") return reply(await check(user));
       if (["GET /given", "POST /give", "POST /stop"].includes(route)) {
