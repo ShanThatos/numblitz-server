@@ -28,6 +28,7 @@
 //   `with` adds what the pattern leaves out, from the text: `question`, `units` and `numbers`, the
 //   whole numbers in it from left to right, without their signs:
 //     @read compare(any a, any b) with word = "larger" if "larger" in question else "smaller"
+//   When no line above picks a `word`, it is always read from the text, and only the ways know it.
 //   A trick that asks several kinds of questions has a @read for each. One that can be worked out
 //   without the text says which kind it is, and the first that agrees with the picked numbers counts:
 //     @read sale(price, off) with kind = "sale"
@@ -326,7 +327,7 @@ const newDraft = ({ name, format, units, rtl }: Trick): Draft => ({
   key: null,
 });
 
-type Names = Record<string, Value>;
+export type Names = Record<string, Value>;
 
 /** Everything below @read starts from these numbers alone, whoever made or typed the problem. */
 const scopeOf = (numbers: Names): Scope => ({
@@ -342,16 +343,26 @@ const isFixed = ({ others }: Read, numbers: Names) =>
     fixed === undefined || numbers[name] !== undefined && equal(numbers[name], fixed)
   );
 
+const readOthers = (others: Read["others"], text: Names): Names => {
+  const { vars } = scopeOf(text);
+  return Object.fromEntries(
+    others.map(({ name, value }) => [name, value({ vars, random: noRandom })]),
+  );
+};
+
 /** What the first fitting @read hands over. */
 const handOver = (reads: Read[], picked: Scope): Names => {
   const read = reads.find((read) => isFixed(read, picked.vars));
   if (!read) throw new Error("no @read fits these numbers");
+  // Something that was not picked, such as which of two wordings was used, is read from the text.
+  const fromText = read.others.filter(({ name }) => picked.vars[name] === undefined);
   return Object.fromEntries(
-    [...read.names, ...read.others.map(({ name }) => name)].map((name) => {
-      const value = picked.vars[name];
-      if (value === undefined) throw new Error(`@read needs "${name}"`);
-      return [name, value];
-    }),
+    [...read.names, ...read.others.filter((x) => !fromText.includes(x)).map(({ name }) => name)]
+      .map((name) => {
+        const value = picked.vars[name];
+        if (value === undefined) throw new Error(`@read needs "${name}"`);
+        return [name, value];
+      }),
   );
 };
 
@@ -449,9 +460,14 @@ export class Generator {
 export function* readNumbers(trick: Trick, find: (pattern: Pattern) => Iterable<Names>, text: Names) {
   for (const { pattern, others } of compile(trick.code).reads)
     for (const found of find(pattern)) {
-      const { vars } = scopeOf({ ...text, ...found });
-      const more = others.map(({ name, value }) => [name, value({ vars, random: noRandom })]);
-      yield { ...found, ...Object.fromEntries(more) } as Names;
+      let rest: Names;
+      try {
+        rest = readOthers(others, { ...text, ...found });
+      } catch {
+        // Another kind of question, without the words or numbers that this one looks for.
+        continue;
+      }
+      yield { ...found, ...rest };
     }
 }
 
@@ -459,7 +475,7 @@ export function* readNumbers(trick: Trick, find: (pattern: Pattern) => Iterable<
  * The saved numbers of a problem, in each order that its @read allows. So 22 × 35 has one solution,
  * whichever of its numbers was picked first and whether it was read from its text or not.
  */
-export function* savedNumbers(trick: Trick, made: Made): IterableIterator<Names> {
+export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIterator<Names> {
   const numbers = Object.fromEntries(
     Object.entries(made.numbers).map(([name, value]) => [name, fromJson(value)]),
   );
@@ -472,7 +488,9 @@ export function* savedNumbers(trick: Trick, made: Made): IterableIterator<Names>
     if (!(value instanceof Num)) throw new Error(`"${pattern.name}" is missing`);
     return value;
   };
-  for (const names of matches(read.pattern, fill(read.pattern), {})) yield { ...numbers, ...names };
+  const missing = read.others.filter(({ name }) => numbers[name] === undefined);
+  for (const names of matches(read.pattern, fill(read.pattern), {}))
+    yield { ...numbers, ...names, ...readOthers(missing, { ...text, ...numbers, ...names }) };
 }
 
 export const hasWays = ({ code }: Trick) => compile(code).reads.length > 0;
@@ -492,7 +510,12 @@ export const solveFrom = (
   const { problem, plain, ways } = compile(trick.code);
   const scopes = [...readings].map((numbers) => scopeOf({ ...numbers, test })).filter((scope) => {
     const draft = newDraft(trick);
-    return run(problem, scope, draft) && draft.answer === answer;
+    try {
+      return run(problem, scope, draft) && draft.answer === answer;
+    } catch {
+      // Such as a root that isn't whole: a trick only has to work for its own numbers.
+      return false;
+    }
   });
   if (!scopes.length) return undefined;
   if (test !== "choices" && scopes.some((scope) => plain.some((isPlain) => truthy(isPlain(scope)))))

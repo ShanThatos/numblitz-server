@@ -243,3 +243,59 @@ Deno.test("a trick that moved uses its own ways, and the table only for other pr
   same(solve(methods, problem("$5 \\times 12$", "$60$")), null);
   same(solve(methods, problem("$7 \\times 12$", "$84$"))?.[0].do, "Know it by heart.");
 });
+
+Deno.test("words that weren't picked are read from the text, and never saved", () => {
+  const part = trick(`
+    @var n = rand(2, 9)
+    @textquestion What is the GCF of {n} and {n * 5}?
+    @textquestion What is the GCD of {n} and {n * 5}?
+    @var more = n * 5
+    @read gcd(n, more) with name = "GCF" if "GCF" in question else "GCD"
+    @answer {n}
+    @way
+    @step The {name} is {n}.
+  `);
+  for (let i = 0; i < 40; i++) {
+    const { problem: asked, made } = new Generator(part).generate();
+    same(Object.keys(made!.numbers), ["n", "more"]);
+    const name = asked.question.includes("GCF") ? "GCF" : "GCD";
+    for (const numbers of [made, undefined])
+      same(
+        solve({ parts: [part] }, { ...asked, made: numbers })![0].do,
+        `The ${name} is ${made!.numbers.n}.`,
+      );
+  }
+});
+
+Deno.test("saved numbers are used in the order of the question", () => {
+  const part = trick(`
+    @var a = rand(20, 30)
+    @var b = rand(31, 40)
+    @question {a} \\times {b}
+    @question {b} \\times {a}
+    @read times(a, b)
+    @answer {a * b}
+    @way
+    @step First {a}, then {b}.
+  `);
+  for (let i = 0; i < 40; i++) {
+    const { problem: asked, made } = new Generator(part).generate();
+    const [first, second] = asked.question.match(/\d+/g)!;
+    same(
+      solve({ parts: [part] }, { ...asked, made })![0].do,
+      `First ${first}, then ${second}.`,
+    );
+  }
+});
+
+Deno.test("another part goes on where one can't read or has no way for a text", () => {
+  const parts = [
+    // There is no fifth number.
+    trick("@read times(a, b) with c = numbers[4]\n@answer {a * b}\n@way\n@step No.", "far"),
+    trick("@read times(a, b)\n@answer {a * b / (a - a)}\n@way\n@step No.", "broken"),
+    trick("@read times(a, b)\n@answer {a * b}\n@way a > 100\n@step No.", "large"),
+    trick("@read times(a, 9)\n@answer {a * 9}\n@way\n@step Ten times, less one.", "nine"),
+  ];
+  same(solve({ parts }, problem("$6 \\times 9$", "$54$"))![0].do, "Ten times, less one.");
+  same(solve({ parts }, problem("$6 \\times 8$", "$48$")), null);
+});
