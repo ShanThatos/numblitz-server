@@ -1,21 +1,16 @@
 // Works out a problem step by step, with its own numbers, the way the trick's page does it.
 //
-// Each trick can have ways to solve its problems, written in the trick language. They are private,
-// in the table `trick_steps`. A way starts with @match, and the first one that fits is used:
+// A trick with a @read has its ways in its own code: see generator.ts. The others still have them in
+// the table `trick_steps`. Both are private. There a way starts with @match, and the first one that
+// fits is used:
 //
 //   @match times(a, b)           the kind of question, as in a search rule
-//   @condition a < 100           when this way works
-//   @var x = 100 - a
 //   @answer {a * b}              must be the problem's own answer, or there are no steps
-//   @step Take {x} from {b}.     a step in words
-//   @math ${b} - {x} = {b - x}$  its work, each line on its own
-//   @lines [f"${i}$" for i in range(x)]      the same, for a number of lines that changes
-//   @sofar __[{x}]               the answer's boxes so far, as in a lesson of numblitz-app
 //
-// A step or a line without any text is left out. A way can also use the problem's own text, for what
-// the kind of question leaves out: `question`, `units`, and `numbers`, the whole numbers in the
-// question from left to right, without their signs. `choices` are the answers of a multiple choice
-// question, and its @answer is the right one of them, not its letter.
+// The other lines are those of ways.ts. Such a way reads everything from the problem's text:
+// `question`, `units`, and `numbers`, the whole numbers in the question from left to right, without
+// their signs. `choices` are the answers of a multiple choice question, and its @answer is the right
+// one of them, not its letter.
 //
 // `test` is where the steps are for. Paper makes other ways better in "general math" than in
 // "number sense", and plain schoolwork gets no steps. "choices" is for the wrong choices of a
@@ -24,18 +19,22 @@
 //   @condition test == "choices"
 
 import {
-  compileExpression,
-  compileTemplate,
-  GLOBALS,
-  iterate,
-  newVars,
-  type Scope,
-  show,
-  truthy,
-} from "./language.ts";
+  hasWays,
+  type Made,
+  partsOf,
+  readNumbers,
+  savedNumbers,
+  solveFrom,
+  type Test,
+  type Trick,
+} from "./generator.ts";
+import { compileTemplate, GLOBALS, newVars, type Scope } from "./language.ts";
 import { Num } from "./number.ts";
 import { readQuestion } from "./question.ts";
 import { compilePattern, matches, type Pattern } from "./search.ts";
+import { compileLines, type Line, readLines, runLines, type Source, type Step, tidy } from "./ways.ts";
+
+export type { Step, Test };
 
 /** What someone must have to see the steps: the problem and its answer. */
 export interface Solved {
@@ -43,88 +42,40 @@ export interface Solved {
   units: string;
   answer: string;
   choices?: string[] | null;
+  /** Its numbers, if we made it and saved them. */
+  made?: Made;
 }
 
-/** The same as in a lesson of numblitz-app (lib/trickPage.ts). */
-export interface Step {
-  do: string;
-  math: string[];
-  soFar?: string;
+/** How to solve the problems of one trick. */
+export interface Methods {
+  /** Its row in the table `trick_steps`. */
+  ways?: string;
+  /** Its parts that have a @read. */
+  parts: Trick[];
 }
 
-export type Test = "number sense" | "general math" | "choices";
-
-interface Draft {
-  answer: string;
-  steps: Step[];
-}
-type Line = (scope: Scope, draft: Draft) => boolean | void;
 interface Way {
   pattern: Pattern;
+  answer: ReturnType<typeof compileTemplate>;
   lines: Line[];
 }
 
-const lastStep = ({ steps }: Draft) => {
-  const step = steps.at(-1);
-  if (!step) throw new Error("this line needs a @step before it");
-  return step;
-};
-
-const LINES: Record<string, (text: string) => Line> = {
-  condition: (text) => {
-    const test = compileExpression(text);
-    return (scope) => truthy(test(scope));
-  },
-  var: (text) => {
-    const [, name, source] = /^(\w+)\s*=(.*)$/.exec(text) ?? [];
-    if (!name) throw new Error("@var needs a name and a value");
-    const value = compileExpression(source);
-    return (scope) => {
-      scope.vars[name] = value(scope);
-    };
-  },
-  answer: (text) => {
-    const answer = compileTemplate(`$${text}$`);
-    return (scope, draft) => {
-      draft.answer = answer(scope);
-    };
-  },
-  step: (text) => {
-    const words = compileTemplate(text);
-    return (scope, draft) => {
-      draft.steps.push({ do: words(scope), math: [] });
-    };
-  },
-  math: (text) => {
-    const line = compileTemplate(text);
-    return (scope, draft) => {
-      lastStep(draft).math.push(line(scope));
-    };
-  },
-  lines: (text) => {
-    const lines = compileExpression(text);
-    return (scope, draft) => {
-      lastStep(draft).math.push(...[...iterate(lines(scope))].map((line) => show(line)));
-    };
-  },
-  sofar: (text) => {
-    const boxes = compileTemplate(text);
-    return (scope, draft) => {
-      lastStep(draft).soFar = boxes(scope);
-    };
-  },
-};
-
 export const compileWays = (code: string): Way[] => {
-  const ways: Way[] = [];
-  for (const line of code.split("\n").map((x) => x.trim()).filter(Boolean)) {
-    const [, name, text] = /^@(\w+)\s+(.*)$/.exec(line) ?? [];
-    if (name === "match") ways.push({ pattern: compilePattern(text), lines: [] });
-    else if (name && Object.hasOwn(LINES, name) && ways.length)
-      ways[ways.length - 1].lines.push(LINES[name](text));
-    else throw new Error(`cannot read the line "${line}"`);
-  }
-  return ways;
+  const ways: Source[][] = [];
+  for (const line of readLines(code))
+    if (line.name === "match") ways.push([line]);
+    else if (ways.length) ways[ways.length - 1].push(line);
+    else throw new Error(`cannot read the line "@${line.name} ${line.text}" before a @match`);
+  return ways.map(([match, ...lines]) => {
+    const others = compileLines(lines.filter(({ name }) => name !== "answer"));
+    const answers = lines.filter(({ name }) => name === "answer");
+    if (answers.length !== 1) throw new Error("a way needs one @answer");
+    return {
+      pattern: compilePattern(match.text),
+      answer: compileTemplate(`$${answers[0].text}$`),
+      lines: others,
+    };
+  });
 };
 
 const compiled = new Map<string, Way[]>();
@@ -148,47 +99,94 @@ const withUnits = ({ question, units }: Solved) => {
 const answerOf = ({ answer, choices }: Solved) =>
   choices ? choices["ABCDE".indexOf(answer)] : answer;
 
-/** `null` when no way fits, or when it doesn't lead to the answer. */
-export const solve = (
-  code: string,
-  problem: Solved,
-  test: Test = "number sense",
-): Step[] | null => {
+/** What a way can read besides the numbers in its pattern. */
+const textOf = ({ question, units, choices }: Solved) => ({
+  question,
+  units,
+  numbers: (question.match(/\d+/g) ?? []).map((digits) => new Num(BigInt(digits))),
+  choices: choices ?? [],
+});
+
+const solveByTable = (code: string, problem: Solved, test: Test): Step[] | null => {
   const reading = readQuestion(withUnits(problem));
   if (!reading) return null;
-  const { question, units, choices } = problem;
-  const numbers = (question.match(/\d+/g) ?? []).map((digits) => new Num(BigInt(digits)));
-  for (const { pattern, lines } of waysOf(code))
+  for (const { pattern, answer, lines } of waysOf(code))
     for (const names of matches(pattern, reading.question, {})) {
       const scope: Scope = {
-        vars: Object.assign(
-          newVars(GLOBALS),
-          { question, units, numbers, choices: choices ?? [], test },
-          names,
-        ),
+        vars: Object.assign(newVars(GLOBALS), textOf(problem), { test }, names),
         random: () => {
           throw new Error("steps can't be random");
         },
       };
-      const draft: Draft = { answer: "", steps: [] };
-      if (!lines.every((line) => line(scope, draft) !== false)) continue;
-      if (draft.answer !== answerOf(problem)) return null;
-      return draft.steps
-        .filter((step) => step.do)
-        .map((step) => ({ ...step, math: step.math.filter(Boolean) }));
+      const steps: Step[] = [];
+      if (!runLines(lines, scope, steps)) continue;
+      return answer(scope) === answerOf(problem) ? tidy(steps) : null;
     }
   return null;
 };
 
+/** `undefined` when it isn't a problem of these parts. */
+const solveByTrick = (parts: Trick[], problem: Solved, test: Test) => {
+  const answer = answerOf(problem);
+  const { made } = problem;
+  const maker = made && parts.find(({ name }) => name === made.by);
+  if (maker) {
+    try {
+      const steps = solveFrom(maker, savedNumbers(maker, made), answer, test);
+      if (steps !== undefined) return steps;
+    } catch (error) {
+      // The trick may have changed since then, and its text can still be read.
+      console.warn(`${made.by}: can't use the saved numbers`, error);
+    }
+  }
+  const reading = readQuestion(withUnits(problem));
+  if (!reading) return undefined;
+  for (const part of parts) {
+    const readings = readNumbers(part, (x) => matches(x, reading.question, {}), textOf(problem));
+    const steps = solveFrom(part, readings, answer, test);
+    if (steps !== undefined) return steps;
+  }
+  return undefined;
+};
+
+/** `null` when no way fits, or when it doesn't lead to the answer. */
+export const solve = (
+  { ways, parts }: Methods,
+  problem: Solved,
+  test: Test = "number sense",
+): Step[] | null => {
+  const steps = parts.length ? solveByTrick(parts, problem, test) : undefined;
+  if (steps !== undefined) return steps;
+  return ways ? solveByTable(ways, problem, test) : null;
+};
+
+/** `ways` is the trick's row in `trick_steps`, if it has one. */
+export const methodsOf = (
+  tricks: Map<string, Trick>,
+  ways: string | undefined,
+  name: string,
+): Methods => ({
+  ways,
+  parts: partsOf(tricks, name).filter((part) => {
+    try {
+      return hasWays(part);
+    } catch (error) {
+      // One broken trick must not cost the others their steps.
+      console.error(`${part.name}: can't read its code`, error);
+      return false;
+    }
+  }),
+});
+
 /** Steps only help, so a mistake in them must not stop anything else. */
 export const trySolve = (
-  code: string | undefined,
+  methods: Methods | undefined,
   problem: Solved,
   test?: Test,
 ): Step[] | null => {
-  if (!code) return null;
+  if (!methods) return null;
   try {
-    return solve(code, problem, test);
+    return solve(methods, problem, test);
   } catch (error) {
     console.error(`no steps for ${problem.question}`, error);
     return null;

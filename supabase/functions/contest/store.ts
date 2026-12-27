@@ -2,6 +2,7 @@
 
 import type { Trick } from "../problems/generator.ts";
 import { retry } from "../problems/retry.ts";
+import { methodsOf } from "../problems/steps.ts";
 import type { Question, Version } from "./build.ts";
 import type {
   Code,
@@ -37,7 +38,7 @@ const CONTEST =
 type VersionRow = Pick<Version, "trick" | "version" | "kind"> & {
   /** The names of the tricks that make the problems. Without any, `rules` is all of the code. */
   parts: string[];
-  /** Lines added to the code of each part, such as a condition that keeps only easy numbers. */
+  /** Conditions for the numbers of each part, such as only the easy ones. */
   rules: string;
   range: [number, number];
 };
@@ -191,7 +192,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         from,
         to,
         makers: parts.length
-          ? parts.map(find).map((part) => ({ ...part, code: `${part.code}\n${rules}` }))
+          ? parts.map(find).map((part) => ({ ...part, rules }))
           : [{ ...find(row.trick), code: rules }],
       }));
     },
@@ -261,12 +262,17 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         "scores?select=created_at,problems:result->problems,answers:result->answers,trick:mathgen_models(name)" +
           `&user_id=eq.${user}&type=in.(practice_quiz,practice)&order=created_at.desc&limit=${MOST_SETS}`,
       )).map(({ trick, ...quiz }) => ({ ...quiz, trick: trick.name })),
-    stepsCode: async () =>
-      new Map(
-        (await read<{ code: string; trick: { name: string } }>(
+    async methods() {
+      const [tricks, rows] = await Promise.all([
+        read<Trick>("mathgen_models?select=name,code,format,units,rtl"),
+        read<{ code: string; trick: { name: string } }>(
           "trick_steps?select=code,trick:mathgen_models(name)",
-        )).map(({ code, trick }) => [trick.name, code]),
-      ),
+        ),
+      ]);
+      const byName = new Map(tricks.map((trick) => [trick.name, trick]));
+      const ways = new Map(rows.map(({ code, trick }) => [trick.name, code]));
+      return new Map(tricks.map(({ name }) => [name, methodsOf(byName, ways.get(name), name)]));
+    },
     trickNames: async () =>
       (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
     printsOf: (user) =>

@@ -5,6 +5,18 @@ from pydantic import AfterValidator, BaseModel, Field, TypeAdapter
 PREFIXES = ["var", "condition", "question", "textquestion", "answer", "choices", "numchoices", "order", "key", "units", "format"]
 
 
+def problem_lines(code: str) -> list[str]:
+    """What makes the problems. How to solve them, from the first @way on, is for the Edge Function alone."""
+    lines = []
+    for line in code.splitlines():
+        line = line.strip()
+        if line.split(maxsplit=1)[:1] == ["@way"]:
+            break
+        if line and not line.startswith(("#", "@read ", "@plain ")):
+            lines.append(line)
+    return lines
+
+
 def split_prefix(line: str) -> Optional[Tuple[str, str]]:
     line = line.strip()
     for prefix in PREFIXES:
@@ -16,8 +28,7 @@ def split_prefix(line: str) -> Optional[Tuple[str, str]]:
 def mathgen_validator(code: str) -> str:
     if code.strip().startswith("@group"):
         return code
-    lines = (x for x in code.splitlines() if x.strip())
-    for line in lines:
+    for line in problem_lines(code):
         if split_prefix(line) is None:
             raise ValueError(f"invalid line, must start with one of {PREFIXES}")
     return code

@@ -1,20 +1,74 @@
-// Turns a trick's code into problems.
+// Turns a trick's code into problems, and knows how to solve them.
+//
+// A trick is one text, read from top to bottom:
+//
+//   # How the numbers are picked
+//   @var a = rand(20, 100)
+//   @var b = rand(3, 10)
+//   @condition a % 10
+//   @question {a} \times {b}
+//
+//   # The problem itself. Everything below knows only the numbers named here
+//   @read times(a, b)
+//   @answer {a * b}
+//
+//   # How to solve it
+//   @plain a < 30
+//   @way b == 5
+//   @step Halve {a}, then write a zero.
+//   ...
+//   @way
+//   @step Split {a} into tens and ones.
+//   ...
+//
+// - `@read` hands over the numbers. A problem that we made brings its own, and nothing is read from
+//   its text. The same line finds them in a problem that somebody typed, or that was saved without
+//   them, so a trick has one solution for both. The patterns are those of search.ts: `a` stands for a
+//   whole number, and `any a` for any number.
+//   `with` adds what the pattern leaves out, from the text: `question`, `units` and `numbers`, the
+//   whole numbers in it from left to right, without their signs:
+//     @read compare(any a, any b) with word = "larger" if "larger" in question else "smaller"
+//   A trick that asks several kinds of questions has a @read for each. One that can be worked out
+//   without the text says which kind it is, and the first that agrees with the picked numbers counts:
+//     @read sale(price, off) with kind = "sale"
+//     @read taxed(price, tax) with kind = "tax"
+// - `@way` says when a way fits. The first that does is used. ways.ts has the lines of a way.
+// - `@plain` says which problems are plain schoolwork, where only the answer helps.
+// - `test` is where the steps are for: "number sense" (quizzes too), "general math" or "choices",
+//   which makes the wrong choices of general math. Those are made for plain problems too.
+//
+// Tricks without a @read still have their ways in the table `trick_steps`: see steps.ts.
 
 import {
   compileExpression,
   compileTemplate,
   equal,
+  fromJson,
   GLOBALS,
+  type Json,
   isList,
   iterate,
   newVars,
   show,
+  toJson,
   truthy,
   type Scope,
   type Value,
 } from "./language.ts";
 import { Num } from "./number.ts";
+import type { Part } from "./question.ts";
 import { type RandomInt, secureRandomInt } from "./random.ts";
+import { compilePattern, matches, namesIn, type Pattern } from "./search.ts";
+import {
+  compileLines,
+  compileVar,
+  type Line,
+  readLines,
+  runLines,
+  type Source,
+  type Step,
+  tidy,
+} from "./ways.ts";
 
 export interface Trick {
   name: string;
@@ -22,7 +76,17 @@ export interface Trick {
   format: string;
   units: string;
   rtl: boolean;
+  /** More conditions on the picked numbers, such as only the easy ones. */
+  rules?: string;
 }
+
+/** The numbers of a problem, and the trick or the part of one that made it. */
+export interface Made {
+  by: string;
+  numbers: Record<string, Json>;
+}
+
+export type Test = "number sense" | "general math" | "choices";
 
 export interface Problem {
   name: string;
@@ -46,9 +110,11 @@ interface Draft extends Problem {
 export interface Asked {
   problem: Problem;
   key: Value[] | null;
+  /** It must not reach the browser with the question. */
+  made?: Made;
 }
 
-type Step = (scope: Scope, draft: Draft) => boolean | void;
+type Directive = (scope: Scope, draft: Draft) => boolean | void;
 
 // Some tricks reject over 90% of attempts, so a low limit makes requests fail at random.
 const MAX_TRIES = 1000;
@@ -81,12 +147,9 @@ const needsChoices = (draft: Draft) => {
     throw new Error("choices only work in multiple choice tricks");
 };
 
-const DIRECTIVES: Record<string, (text: string) => Step> = {
+const DIRECTIVES: Record<string, (text: string) => Directive> = {
   var: (text) => {
-    const split = text.indexOf("=");
-    if (split < 0) throw new Error("@var needs a name and a value");
-    const name = text.slice(0, split).trim();
-    const value = compileExpression(text.slice(split + 1));
+    const { name, value } = compileVar(text);
     return (scope) => {
       scope.vars[name] = value(scope);
     };
@@ -165,17 +228,132 @@ const DIRECTIVES: Record<string, (text: string) => Step> = {
 export const groupOf = (code: string): string[] | null =>
   /^\s*@group\s/.test(code) ? code.trim().split(/\s+/).slice(1) : null;
 
-const compileTrick = (code: string): Step[] =>
-  code
-    .split(/\r\n|\r|\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [, name, text] = /^@(\w+)\s+(.*)$/.exec(line) ?? [];
-      if (!name || !Object.hasOwn(DIRECTIVES, name))
-        throw new Error(`cannot read the line "${line}"`);
-      return DIRECTIVES[name](text.trim());
-    });
+const noRandom: RandomInt = () => {
+  throw new Error("only the lines above @read can be random");
+};
+
+interface Read {
+  pattern: Pattern;
+  names: string[];
+  /** After `with`. `fixed` is undefined where the value comes from the problem's text. */
+  others: { name: string; value: ReturnType<typeof compileExpression>; fixed?: Value }[];
+}
+
+const compileRead = (text: string): Read => {
+  const [source, ...rest] = text.split(/\s+with\s+/);
+  const pattern = compilePattern(source);
+  const others = rest.length
+    ? rest.join(" with ").split(/,\s*(?=[A-Za-z_]\w*\s*=(?!=))/).map((part) => {
+      const { name, value } = compileVar(part);
+      try {
+        return { name, value, fixed: value({ vars: newVars(GLOBALS), random: noRandom }) };
+      } catch {
+        return { name, value };
+      }
+    })
+    : [];
+  return { pattern, names: [...namesIn(pattern)], others };
+};
+
+interface Way {
+  fits: ReturnType<typeof compileExpression> | null;
+  lines: Line[];
+}
+interface Compiled {
+  /** All lines of a trick without a @read. */
+  pick: Directive[];
+  reads: Read[];
+  problem: Directive[];
+  plain: ReturnType<typeof compileExpression>[];
+  ways: Way[];
+}
+
+const compileDirectives = (lines: Source[]) =>
+  lines.map(({ name, text }) => {
+    if (!Object.hasOwn(DIRECTIVES, name)) throw new Error(`cannot read the line "@${name} ${text}"`);
+    return DIRECTIVES[name](text);
+  });
+
+const compileTrick = (code: string): Compiled => {
+  const lines = readLines(code);
+  const indexOr = (index: number, other: number) => index < 0 ? other : index;
+  const start = indexOr(lines.findIndex(({ name }) => name === "read"), lines.length);
+  const end = indexOr(lines.findIndex(({ name }) => name === "way"), lines.length);
+  if (end < start) throw new Error("a @way needs a @read before it");
+  const middle = lines.slice(start, end);
+  const isAsking = ({ name }: Source) => name === "question" || name === "textquestion";
+  // Its words can be random, and what they say must be in the @read.
+  if (middle.some(isAsking)) throw new Error("the question must stand above @read");
+
+  const ways: { fits: string; lines: Source[] }[] = [];
+  for (const line of lines.slice(end))
+    if (line.name === "way") ways.push({ fits: line.text, lines: [] });
+    else ways[ways.length - 1].lines.push(line);
+  return {
+    pick: compileDirectives(lines.slice(0, start)),
+    reads: middle.filter(({ name }) => name === "read").map(({ text }) => compileRead(text)),
+    problem: compileDirectives(middle.filter(({ name }) => name !== "read" && name !== "plain")),
+    plain: middle.filter(({ name }) => name === "plain").map(({ text }) => compileExpression(text)),
+    ways: ways.map(({ fits, lines }) => ({
+      fits: fits ? compileExpression(fits) : null,
+      lines: compileLines(lines),
+    })),
+  };
+};
+
+const compiled = new Map<string, Compiled>();
+const compile = (code: string) => {
+  let trick = compiled.get(code);
+  if (!trick) {
+    trick = compileTrick(code);
+    compiled.set(code, trick);
+  }
+  return trick;
+};
+
+const newDraft = ({ name, format, units, rtl }: Trick): Draft => ({
+  name,
+  question: "",
+  choices: null,
+  answer: "",
+  format,
+  units,
+  rtl,
+  any_form: false,
+  questions: new Set(),
+  numChoices: 5,
+  order: null,
+  key: null,
+});
+
+type Names = Record<string, Value>;
+
+/** Everything below @read starts from these numbers alone, whoever made or typed the problem. */
+const scopeOf = (numbers: Names): Scope => ({
+  vars: Object.assign(newVars(GLOBALS), numbers),
+  random: noRandom,
+});
+
+const run = (lines: Directive[], scope: Scope, draft: Draft) =>
+  lines.every((line) => line(scope, draft) !== false);
+
+const isFixed = ({ others }: Read, numbers: Names) =>
+  others.every(({ name, fixed }) =>
+    fixed === undefined || numbers[name] !== undefined && equal(numbers[name], fixed)
+  );
+
+/** What the first fitting @read hands over. */
+const handOver = (reads: Read[], picked: Scope): Names => {
+  const read = reads.find((read) => isFixed(read, picked.vars));
+  if (!read) throw new Error("no @read fits these numbers");
+  return Object.fromEntries(
+    [...read.names, ...read.others.map(({ name }) => name)].map((name) => {
+      const value = picked.vars[name];
+      if (value === undefined) throw new Error(`@read needs "${name}"`);
+      return [name, value];
+    }),
+  );
+};
 
 const sample = (items: string[], count: number, random: RandomInt) => {
   const pool = [...items];
@@ -204,14 +382,16 @@ const placeChoices = (draft: Draft, random: RandomInt) => {
 };
 
 export class Generator {
-  private steps: Step[];
+  private lines: Compiled;
+  private rules: Directive[];
 
   constructor(
     private trick: Trick,
     private random: RandomInt = secureRandomInt,
     private onError: (error: unknown) => void = () => {},
   ) {
-    this.steps = compileTrick(trick.code);
+    this.lines = compile(trick.code);
+    this.rules = compileDirectives(readLines(trick.rules ?? ""));
   }
 
   generate(): Asked {
@@ -232,36 +412,111 @@ export class Generator {
   }
 
   private attempt(): Asked | null {
-    const { name, format, units, rtl } = this.trick;
-    const { random } = this;
+    const { trick, random } = this;
+    const { pick, reads, problem } = this.lines;
     const scope: Scope = { vars: newVars(GLOBALS), random };
-    const draft: Draft = {
-      name,
-      question: "",
-      choices: null,
-      answer: "",
-      format,
-      units,
-      rtl,
-      any_form: false,
-      questions: new Set(),
-      numChoices: 5,
-      order: null,
-      key: null,
-    };
-    if (!this.steps.every((step) => step(scope, draft) !== false)) return null;
+    const draft = newDraft(trick);
+    if (!run(pick, scope, draft)) return null;
+    let made: Made | undefined;
+    if (reads.length) {
+      const numbers = handOver(reads, scope);
+      const known = scopeOf(numbers);
+      if (!run(problem, known, draft)) return null;
+      made = {
+        by: trick.name,
+        numbers: Object.fromEntries(
+          Object.entries(numbers).map(([name, value]) => [name, toJson(value)]),
+        ),
+      };
+      Object.assign(scope.vars, known.vars);
+    }
+    if (!run(this.rules, scope, draft)) return null;
 
     const questions = [...draft.questions].sort();
     if (questions.length) draft.question = questions[random(questions.length)];
     if (draft.format === "multiplechoice") placeChoices(draft, random);
-    const { question, choices, answer } = draft;
-    const any_form = takesAnyForm(format, draft);
+    const { name, question, choices, answer, format, units, rtl } = draft;
+    const any_form = takesAnyForm(trick.format, draft);
     return {
-      problem: { name, question, choices, answer, format: draft.format, units: draft.units, rtl, any_form },
+      problem: { name, question, choices, answer, format, units, rtl, any_form },
       key: draft.key,
+      ...(made && { made }),
     };
   }
 }
+
+/** Every way to find the numbers of a trick in the text of a problem. */
+export function* readNumbers(trick: Trick, find: (pattern: Pattern) => Iterable<Names>, text: Names) {
+  for (const { pattern, others } of compile(trick.code).reads)
+    for (const found of find(pattern)) {
+      const { vars } = scopeOf({ ...text, ...found });
+      const more = others.map(({ name, value }) => [name, value({ vars, random: noRandom })]);
+      yield { ...found, ...Object.fromEntries(more) } as Names;
+    }
+}
+
+/**
+ * The saved numbers of a problem, in each order that its @read allows. So 22 × 35 has one solution,
+ * whichever of its numbers was picked first and whether it was read from its text or not.
+ */
+export function* savedNumbers(trick: Trick, made: Made): IterableIterator<Names> {
+  const numbers = Object.fromEntries(
+    Object.entries(made.numbers).map(([name, value]) => [name, fromJson(value)]),
+  );
+  const read = compile(trick.code).reads.find((read) => isFixed(read, numbers));
+  if (!read) return;
+  const fill = (pattern: Pattern): Part => {
+    if ("value" in pattern) return pattern.value;
+    if ("kind" in pattern) return { kind: pattern.kind, parts: pattern.parts.map(fill) };
+    const value = numbers[pattern.name];
+    if (!(value instanceof Num)) throw new Error(`"${pattern.name}" is missing`);
+    return value;
+  };
+  for (const names of matches(read.pattern, fill(read.pattern), {})) yield { ...numbers, ...names };
+}
+
+export const hasWays = ({ code }: Trick) => compile(code).reads.length > 0;
+
+/**
+ * Works out a problem from its numbers. When there are several readings of its text, the first way
+ * that fits one of them is used. `undefined` when none of them leads to the answer, so this isn't a
+ * problem of the trick, and `null` when only the answer helps.
+ */
+export const solveFrom = (
+  trick: Trick,
+  readings: Iterable<Names>,
+  answer: string,
+  test: Test,
+): Step[] | null | undefined => {
+  const { problem, plain, ways } = compile(trick.code);
+  const scopes = [...readings].map((numbers) => scopeOf({ ...numbers, test })).filter((scope) => {
+    const draft = newDraft(trick);
+    return run(problem, scope, draft) && draft.answer === answer;
+  });
+  if (!scopes.length) return undefined;
+  if (test !== "choices" && scopes.some((scope) => plain.some((isPlain) => truthy(isPlain(scope)))))
+    return null;
+  for (const { fits, lines } of ways)
+    for (const { vars } of scopes) {
+      const scope: Scope = { vars: newVars(vars), random: noRandom };
+      const steps: Step[] = [];
+      if ((!fits || truthy(fits(scope))) && runLines(lines, scope, steps)) return tidy(steps);
+    }
+  return null;
+};
+
+/** The parts of a trick: itself, or the tricks in its group, which may be groups too. */
+export const partsOf = <T extends Trick>(
+  tricks: Map<string, T>,
+  name: string,
+  seen = new Set<string>(),
+): T[] => {
+  const trick = tricks.get(name);
+  if (!trick || seen.has(name)) return [];
+  seen.add(name);
+  const group = groupOf(trick.code);
+  return group ? group.flatMap((x) => partsOf(tricks, x, seen)) : [trick];
+};
 
 /** Avoids repeats within a quiz. As a trick runs out of new problems, repeats are allowed further apart. */
 export const generateQuiz = (

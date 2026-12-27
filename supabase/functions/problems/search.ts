@@ -7,7 +7,7 @@ import { type Part, type Question, readQuestion } from "./question.ts";
 
 /**
  * `match` is a kind of question with names for its numbers, such as `times(a, 25)`.
- * A small letter stands for a whole number and a capital for any number.
+ * A small letter stands for a whole number, and a capital for any number. So does `any a`.
  * The other texts are written in the trick language and can use those names.
  */
 export interface SearchRule {
@@ -29,10 +29,10 @@ export interface FoundTrick {
   start?: string;
 }
 
-export type Pattern = { kind: string; parts: Pattern[] } | { name: string } | { value: Num };
+export type Pattern = { kind: string; parts: Pattern[] } | { name: string; isWhole: boolean } | { value: Num };
 type Names = Record<string, Num>;
 
-const TOKEN = /\s*(?:(\d+)|([A-Za-z_]+)|([(),]))/y;
+const TOKEN = /\s*(?:(\d+)|([A-Za-z_]\w*)|([(),]))/y;
 
 export const compilePattern = (source: string): Pattern => {
   const tokens: string[] = [];
@@ -47,7 +47,9 @@ export const compilePattern = (source: string): Pattern => {
     const token = tokens[at++];
     if (/^\d/.test(token)) return { value: new Num(BigInt(token)) };
     if (!/^[A-Za-z]/.test(token ?? "")) throw new Error(`cannot read the pattern "${source}"`);
-    if (tokens[at] !== "(") return { name: token };
+    if (token === "any" && /^[A-Za-z]/.test(tokens[at] ?? ""))
+      return { name: tokens[at++], isWhole: false };
+    if (tokens[at] !== "(") return { name: token, isWhole: /^[a-z]/.test(token) };
     const parts: Pattern[] = [];
     do {
       at++;
@@ -62,6 +64,11 @@ export const compilePattern = (source: string): Pattern => {
   return pattern;
 };
 
+export const namesIn = (pattern: Pattern): Set<string> =>
+  "kind" in pattern
+    ? new Set(pattern.parts.flatMap((part) => [...namesIn(part)]))
+    : new Set("name" in pattern ? [pattern.name] : []);
+
 const ANY_ORDER = new Set(["times", "plus", "gcd", "lcm", "compare"]);
 
 /** Every way to give the names in a pattern a value. */
@@ -70,8 +77,8 @@ export function* matches(pattern: Pattern, part: Part, names: Names): IterableIt
     if (part instanceof Num && part.cmp(pattern.value) === 0) yield names;
   } else if ("name" in pattern) {
     if (!(part instanceof Num)) return;
-    const { name } = pattern;
-    if (/^[a-z]/.test(name) && !part.isInteger) return;
+    const { name, isWhole } = pattern;
+    if (isWhole && !part.isInteger) return;
     if (!(name in names)) yield { ...names, [name]: part };
     else if (names[name].cmp(part) === 0) yield names;
   } else {

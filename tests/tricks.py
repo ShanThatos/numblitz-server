@@ -106,5 +106,35 @@ TRICKS = {t["name"]: t for t in [
 @answer {sum(ends) / 4:money}
 @key ["list", data[1:]]
 """, "money"),
+    # The Python engine makes these problems too, but only the Edge Function solves them.
+    trick("test_with_ways", r"""
+# A sale, or the tax on a price
+@var kind = choice(["sale", "tax"])
+@var price = rand(10, 200, 5)
+@var off = choice([10, 25, 50])
+@textquestion {"A bike" if kind == "sale" else "A tent"} costs ${price}$ dollars{f". What does it cost at ${off}$% off?" if kind == "sale" else ", plus 10% sales tax. What is the total?"}
+@key [kind, [price, off]]
+
+@read sale(price, off) with kind = "sale"
+@read taxed(price, 10) with kind = "tax"
+@var total = price * 11 / 10 if kind == "tax" else price * (100 - off) / 100
+@condition is_integer(total * 100)
+@answer {total:price}
+@units {"" if is_integer(total) else f"{1 / 2:simple} cents"}
+@format {"number" if is_integer(total) else "money"}
+@plain kind == "sale" and off == 50
+
+@way kind == "tax"
+@step Add a tenth.
+@math ${price} + {price / 10:price} = {total:price}$
+
+@way
+@step Pay {100 - off}%.
+@if total > 20
+  @math That is more than $20$
+@else
+  @math That is not much
+@end
+""", "money"),
     trick("group_of_two", "@group multiplying_by_11 test_lcm"),
 ]}

@@ -40,6 +40,7 @@ import {
   TEST_LENGTH,
   type TestKind,
   type Version,
+  withoutNumbers,
 } from "./build.ts";
 import { gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
 import {
@@ -54,6 +55,7 @@ import {
   signInMail,
 } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
+import type { Methods } from "../problems/steps.ts";
 import { stepsFor } from "./plain.ts";
 import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
 
@@ -336,7 +338,7 @@ export interface Store {
   /** The latest quizzes and practices that the account saved. */
   quizzesOf(user: string): Promise<Quiz[]>;
   /** How to work out problems, for the tricks that have it: see steps.ts of the problems function. */
-  stepsCode(): Promise<Map<string, string>>;
+  methods(): Promise<Map<string, Methods>>;
   /** The names of the tricks that have a page. */
   trickNames(): Promise<string[]>;
   /** The tests that the account made to print, newest first. */
@@ -497,7 +499,7 @@ export const buildClear = (
   recent: Question[][],
   secret: Question[],
   avoided: Question[],
-  steps?: Map<string, string>,
+  steps?: Map<string, Methods>,
 ) => {
   const build = (old: Question[]) => buildTest(versions, kind, recent, old, secureRandomInt, steps);
   try {
@@ -557,8 +559,14 @@ export const createHandler = (
     milliseconds_left: Math.max(0, deadlineOf(entry, contest) - now()),
     answers: entry.answers,
     points: POINTS[entry.subject],
-    questions: entry.questions.map(({ name: _, answer: __, written: ___, exact, ...question }) => ({
-      ...question,
+    // Named one by one, so that nothing new gets out by itself.
+    questions: entry.questions.map(({ question, choices, format, units, rtl, any_form, exact }) => ({
+      question,
+      choices,
+      format,
+      units,
+      rtl,
+      any_form,
       estimate: exact !== undefined,
     })),
   });
@@ -632,8 +640,8 @@ export const createHandler = (
       const kind = subject === "math" ? "math" : level;
       const [versions, steps, recent, printed] = await Promise.all([
         store.versions(kind),
-        // Not `stepsCode`: this can wait until the steps can be read, and the choices need them.
-        subject === "math" ? store.stepsCode() : undefined,
+        // Not `methods`: this can wait until the steps can be read, and the choices need them.
+        subject === "math" ? store.methods() : undefined,
         store.recentTests(subject, level, RECENT_TESTS),
         // A whole class may have seen these, with their answers.
         store.printedQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
@@ -916,17 +924,17 @@ export const createHandler = (
     const early = { contest: id, title, results_at, score, points: POINTS[entry.subject] };
     // Others may still take the same test.
     if (!isOut(contest)) return { ...early, out: false };
-    const codes = await stepsCode();
+    const known = await methods();
     return {
       ...early,
       out: true,
       ...grade,
       /** The trick to learn for each question, "estimate" or "warmup". */
       tricks: questions.map(({ name }) => name),
-      questions,
+      questions: questions.map(withoutNumbers),
       answers,
       /** For each miss, how to work it out, or null without steps. */
-      steps: questions.map((x, i) => isMiss(i) ? stepsFor(codes, x) : null),
+      steps: questions.map((x, i) => isMiss(i) ? stepsFor(known, x) : null),
     };
   };
 
@@ -1049,7 +1057,7 @@ export const createHandler = (
     const [versions, secret, steps] = await Promise.all([
       store.versions(kind),
       store.secretQuestions(new Date(now()).toISOString()),
-      isMath ? stepsCode() : undefined,
+      isMath ? methods() : undefined,
     ]);
     const recent = tests.slice(0, RECENT_TESTS).map(({ questions }) => questions);
     const questions = buildTest(versions, kind, recent, secret, secureRandomInt, steps);
@@ -1075,15 +1083,15 @@ export const createHandler = (
     return Math.max(0, MOST_PRINTS_A_MONTH - made);
   };
 
-  const stepsCode = () =>
-    store.stepsCode().catch((error) => {
+  const methods = () =>
+    store.methods().catch((error) => {
       // Everything else matters more than the steps.
       console.error(error);
-      return new Map<string, string>();
+      return new Map<string, Methods>();
     });
 
   const showPrint = ({ id, subject, level, created_at, questions }: Print) =>
-    ({ id, subject, level, created_at, questions });
+    ({ id, subject, level, created_at, questions: questions.map(withoutNumbers) });
 
   const printOf = async (id: unknown, user: string) => {
     const print = await store.print(readId(id));
@@ -1123,11 +1131,11 @@ export const createHandler = (
     const file = url.searchParams.get("file");
     if (file !== null) return { pdf: await store.printFile(print.id, readPrintFile(file)) };
     // Without the steps this must fail, because the website stores the solutions that it draws.
-    const codes = await store.stepsCode();
+    const known = await store.methods();
     return {
       ...showPrint(print),
       /** For each question, how to work it out, or null without steps. */
-      steps: print.questions.map((question) => stepsFor(codes, question)),
+      steps: print.questions.map((question) => stepsFor(known, question)),
     };
   };
 
@@ -1149,7 +1157,7 @@ export const createHandler = (
     const kind = isMath ? "math" : level;
     const [versions, steps, recent, secret, old] = await Promise.all([
       store.versions(kind),
-      isMath ? stepsCode() : undefined,
+      isMath ? methods() : undefined,
       store.recentPrints(user, { subject, level }, RECENT_TESTS),
       store.secretQuestions(new Date(now()).toISOString()),
       store.secretQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
