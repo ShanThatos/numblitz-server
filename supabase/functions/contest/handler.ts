@@ -448,10 +448,19 @@ const isMember = ({ free_until, paid_until }: Membership, app: string | null) =>
 
 const canDraw = (figures: unknown) => Number(figures) >= FIGURES;
 
-/** Older apps, and pages that were opened before a release. */
-const refuseUndrawn = (questions: Question[], figures: unknown) => {
-  if (!canDraw(figures) && questions.some(({ figure }) => figure))
-    throw new Refusal(409, "This test has drawings. Update NumBlitz or reload the page, then open it again");
+/**
+ * Older apps, and pages that were opened before a release. An iPhone app fetches its new code while it
+ * is open and uses it from the next start, so the message says how to get there, and the way around it.
+ */
+const refuseUndrawn = (questions: Question[], figures: unknown, app: string | null) => {
+  if (canDraw(figures) || !questions.some(({ figure }) => figure)) return;
+  throw new Refusal(
+    409,
+    app
+      ? "This test has drawings, so the app needs its newest update. Close NumBlitz completely, open it, wait a " +
+        "minute, then close and open it once more. You can also take the test in a browser at numblitz.app"
+      : "This test has drawings, so this page needs to be newer. Reload it, then open the test again",
+  );
 };
 
 const withoutFigures = (versions: Version[]) =>
@@ -912,7 +921,7 @@ export const createHandler = (
       const questions = await store.questions(contest.id);
       if (!questions) throw new Refusal(403, "This test isn't ready yet. Try again later");
       // Before the clock starts.
-      refuseUndrawn(questions, body.figures);
+      refuseUndrawn(questions, body.figures, app);
       entry =
         (await store.addEntry({
           contest_id: contest.id,
@@ -926,7 +935,7 @@ export const createHandler = (
       if (!entry) throw new Error("the new entry is missing");
     }
     if (entry.finished_at) throw new Refusal(409, "You already took this test");
-    refuseUndrawn(entry.questions, body.figures);
+    refuseUndrawn(entry.questions, body.figures, app);
     return running(entry, contest);
   };
 
@@ -1092,7 +1101,7 @@ export const createHandler = (
     const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];
     if (latest && !latest.finished_at) {
       if (!isOver(latest, rules)) {
-        refuseUndrawn(latest.questions, figures);
+        refuseUndrawn(latest.questions, figures, app);
         return running(latest, rules);
       }
       await finish(latest, latest, deadlineOf(latest, rules));
@@ -1183,7 +1192,7 @@ export const createHandler = (
     const print = await printOf(id, user);
     const file = url.searchParams.get("file");
     if (file !== null) return { pdf: await store.printFile(print.id, readPrintFile(file)) };
-    refuseUndrawn(print.questions, url.searchParams.get("figures"));
+    refuseUndrawn(print.questions, url.searchParams.get("figures"), null);
     // Without the steps this must fail, because the website stores the solutions that it draws.
     const known = await store.methods();
     return {

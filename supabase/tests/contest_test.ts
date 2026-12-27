@@ -2075,7 +2075,10 @@ Deno.test("starts no competition with drawings on an app that can't show them", 
   const start = (body: object = {}) => call("ann", "/start", { contest: contest.id, ...body });
   const refused = await start();
   same(refused.status, 409);
-  ok(/drawings/.test(refused.body.error ?? refused.body.detail ?? JSON.stringify(refused.body)));
+  ok(/drawings.*Reload/.test(JSON.stringify(refused.body)));
+  const inApp = await call("ann", "/start", { contest: contest.id }, "ios");
+  same(inApp.status, 409);
+  ok(/open it.*numblitz\.app/.test(JSON.stringify(inApp.body)));
   // The clock isn't running.
   same(entries.length, 0);
   same((await start({ figures: 1 })).status, 200);
