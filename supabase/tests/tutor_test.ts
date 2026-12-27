@@ -2,13 +2,14 @@
 
 import { deepStrictEqual as same, ok } from "node:assert/strict";
 import { givesAway, isSameAnswer, withoutChoices } from "../functions/tutor/answer.ts";
-import { draw, wordsIn } from "../functions/tutor/drawing.ts";
+import { hasClaim } from "../functions/tutor/check.ts";
+import { draw, labelsIn, wordsIn } from "../functions/tutor/drawing.ts";
 import { createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
 import { createGemini } from "../functions/tutor/gemini.ts";
 import { type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
 import { ModelError, type Order, readJson } from "../functions/tutor/model.ts";
 import type { Engine } from "../functions/tutor/solve.ts";
-import { isComparison, SAFE_WORDS } from "../functions/tutor/teach.ts";
+import { isComparison, namesTopic, SAFE_WORDS } from "../functions/tutor/teach.ts";
 
 const OWNER = "owner";
 const PASS = "00000000-0000-4000-8000-000000000000";
@@ -28,7 +29,7 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null } = {}) => {
+const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null } = {}) => {
   const orders: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
   let asked = 0;
@@ -57,6 +58,7 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
         // It is asked for beside the solutions, so its place in the order isn't certain.
         if (JSON.stringify(order.schema).includes("has_picture"))
           return Promise.resolve({ has_picture: !!picture, ...picture });
+        if (JSON.stringify(order.schema).includes("other step")) return Promise.resolve(check);
         orders.push(order);
         const answer = answers.shift();
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
@@ -359,6 +361,54 @@ const fakeFetch = (status: number, answer: unknown) => {
 };
 const reasonOf = (promise: Promise<unknown>) =>
   promise.then(() => "worked", (error) => error instanceof ModelError ? error.reason : "other");
+
+Deno.test("looks again when a check of the student's message says otherwise", async () => {
+  const no = { ...SAID, judged: "wrong", say: "Not quite. What is $10 \\times 12$?" };
+  const yes = { ...SAID, judged: "right", say: "Yes. What is left?" };
+  const talk = start([SOLVED, SOLVED, SAID, no, yes, yes], { check: { fits: "asked", why: "10 x 12 is 120." } });
+  const { body: { id } } = await talk.send("/say", { text: "12 x 12" });
+  same((await talk.send("/say", { chat: id, text: "120" })).body.messages.at(-1).text, yes.say);
+  ok(talk.orders.at(-1)!.text.includes("10 x 12 is 120."));
+  // They agree, so nothing is written again.
+  same((await talk.send("/say", { chat: id, text: "24" })).body.messages.at(-1).text, yes.say);
+  same(talk.orders.length, 6);
+  same(["idk", "?", "i dont get it", "5t + 7", "x", "it's 12", "the two short ones must be longer"].map(hasClaim), [
+    ...[false, false, false],
+    ...[true, true, true, true],
+  ]);
+});
+
+Deno.test("teaches from the topic and the plan, and links its page once it is named", async () => {
+  const solved = { ...SOLVED, topic: "Square Numbers", meaning: "n x n", routine: "adding", challenge: "splitting", plan: ["ASK: the squares"] };
+  const linked = { ...SAID, page: "squares" };
+  const { send, orders } = start([solved, solved, linked, { ...linked, say: "Those are **square numbers**." }, linked, { fits: true }, linked]);
+  const { body } = await send("/say", { text: "12 x 12" });
+  same(body.messages[1].page, undefined);
+  for (const part of ["Square Numbers. n x n", "1. ASK: the squares", "adding", "splitting"]) ok(orders[2].text.includes(part));
+  ok(!orders[2].text.includes("Nobody has named"));
+  await send("/say", { chat: body.id, text: "idk" });
+  ok(orders[3].text.includes("Nobody has named the Square Numbers yet"));
+  same((await send("/say", { chat: body.id, text: "idk" })).body.messages.at(-1).page, PAGE);
+  same((await send("/say", { chat: body.id, text: "idk" })).body.messages.at(-1).page, undefined);
+  ok(namesTopic("the **triangle inequality**: a + b > c", "Triangle Inequality Theorem (strict)"));
+  ok(!namesTopic("Is it a triangle?", "Triangle Inequality Theorem"));
+  ok(!namesTopic("anything", ""));
+});
+
+Deno.test("writes a label once, though the model repeats it nearby", () => {
+  const figure = draw({
+    about: "Two circles",
+    lines: ["circle (0, 0), 3", "circle (3, 0), 3", 'text (1.5, 0), "both 7"', 'text (1.5, -1), "7 both"', 'text (-1.5, 0), "7"', 'text (1.5, 1), "7"'],
+  });
+  same(figure.items.flatMap((x) => "text" in x ? [x.text] : []).sort(), ["7", "7", "7 both"]);
+});
+
+Deno.test("draws a number line, whose numbers give nothing away", () => {
+  const range = { about: "A range", lines: ["numberline -2, 11", "ring (3, 0)", "red thick (3, 0), (9, 0)", 'name (3, 0), "start"'] };
+  same(wordsIn(draw(range)).split("\n").includes("8"), true);
+  same(labelsIn(range), "A range\nstart");
+  same(labelsIn({ about: "Only a line", lines: ["numberline 0, 10"] }), "Only a line");
+});
 
 Deno.test("asks a model through the gateway, and lets nobody keep it", async () => {
   const { sent, send } = fakeFetch(200, {

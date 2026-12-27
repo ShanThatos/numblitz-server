@@ -1,8 +1,9 @@
 // The tutor's next words. How it teaches is private: those instructions are in the database, in
 // private.tutor_setup, never in this repo.
 
-import { givesAway, says, withoutChoices } from "./answer.ts";
-import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, SKETCH_SCHEMA, wordsIn } from "./drawing.ts";
+import { givesAway, isSameAnswer, says, withoutChoices } from "./answer.ts";
+import { check, hasClaim, type Verdict, VERDICTS } from "./check.ts";
+import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKETCH_SCHEMA } from "./drawing.ts";
 import type { Model, Photo } from "./model.ts";
 import { makeDrawable } from "./picture.ts";
 import type { Notes } from "./solve.ts";
@@ -26,6 +27,7 @@ export interface Reply {
   message: Message | null;
   /** The student went on to another problem, which has to be solved first. */
   isNewProblem: boolean;
+  judged?: Verdict;
 }
 
 export interface Page {
@@ -49,7 +51,13 @@ const SCHEMA = {
     },
     missing: {
       type: "string",
-      description: "In a few words, the next thing between that point and the answer, on the student's own way. You ask about this",
+      description: "In a few words, the next thing between that point and the answer, on the student's own way or else on " +
+        "your plan. It is an idea. Routine work before it isn't missing: you do that yourself, in the equations. You ask about this",
+    },
+    judged: {
+      type: "string",
+      enum: VERDICTS,
+      description: "Whether the student's last message is true for this problem, also when it isn't the step you asked for",
     },
     is_math: {
       type: "boolean",
@@ -75,7 +83,9 @@ const SCHEMA = {
     },
     drawing: {
       type: "object",
-      description: "Left out if nothing needs to be seen now",
+      description: "What you talk about now, to look at: the shape with the part in color, the sticks that don't close, the " +
+        "graph, the range on a number line, the bars, the boxes to fill. Most messages have one, and it is new or has " +
+        "something new in it. Left out only when the equations show it all",
       properties: {
         starts_from: {
           type: "string",
@@ -92,7 +102,7 @@ const SCHEMA = {
       description: "Left out, unless a NumBlitz page from the list practices exactly the idea you are teaching. Then its name",
     },
   },
-  required: ["understood", "missing", "is_math", "new_problem", "say"],
+  required: ["understood", "missing", "judged", "is_math", "new_problem", "say"],
 };
 
 const FITS_SCHEMA = {
@@ -135,12 +145,25 @@ const countWords = (text: string) => text.replace(/\$[^$]*\$/g, "x").split(/\s+/
 /** "I won't hand over the answer" only starts an argument. "I can't tell how you got it" is fine. */
 const REFUSES = /\bI (?:won[’']t|will not) |\bI (?:can[’']t|cannot) (?:just )?(?:hand|give|share)/i;
 
+/** Whether a topic was named: "triangle inequality" is enough for the Triangle Inequality Theorem. */
+export const namesTopic = (text: string, topic: string) => {
+  const words = (x: string): string[] => x.toLowerCase().replace(/[’']s\b/g, "").match(/[a-z]+/g) ?? [];
+  const wanted = words(topic.replace(/\(.*?\)/g, "")).filter((x) => !FILLERS.includes(x));
+  const heard = words(text);
+  return wanted.length > 0 && wanted.every((x) => heard.includes(x));
+};
+const FILLERS = ["the", "a", "an", "of", "for", "and", "in", "to", "with", "theorem", "formula", "property", "rule", "principle", "method"];
+
 const aboutProblem = (notes: Notes | null) =>
   notes
     ? [
       "YOUR PRIVATE NOTES. The student can't see them.",
       `Problem: ${notes.problem}`,
       `Answer: ${notes.answer}`,
+      notes.topic && `It rests on: ${notes.topic}. ${notes.meaning ?? ""}`,
+      notes.challenge && `What makes it hard, and is worth asking about: ${notes.challenge}`,
+      notes.routine && `Routine for a student who brings this, so write it down for them, until they slip on it: ${notes.routine}`,
+      notes.plan?.length && `Your plan, unless the student has another way:\n${notes.plan.map((x, i) => `${i + 1}. ${x}`).join("\n")}`,
       `One way to solve it: ${notes.solution}`,
       notes.isSure
         ? "This answer was checked."
@@ -179,6 +202,10 @@ export const teach = async (
   // Models miss it when the answer comes early, and ask on as if it was wrong.
   const isAnswered = !!notes && !says(asked, notes.answer) &&
     says(said.at(-1) ?? "", notes.answer) && !said.slice(0, -1).some((x) => says(x, notes.answer));
+  const isNamed = !!notes?.topic && namesTopic(messages.map((x) => x.text).join("\n"), notes.topic);
+  const told = messages.filter(({ who }) => who === "tutor");
+  // It can also be the answer to a smaller question, so this is only a hint.
+  const isRepeated = !!notes && !isAnswered && !!told.length && isSameAnswer(said.at(-1) ?? "", notes.answer);
   const last = messages.findLast((x) => x.sketch)?.sketch;
   const picture = notes?.picture;
   const text = [
@@ -188,9 +215,17 @@ export const teach = async (
     `THE CONVERSATION SO FAR\n\n${transcript(messages)}`,
     isAnswered && "The student's last message has the final answer from your notes in it, for the first time. " +
       "Begin by saying that it is right, also when it doesn't fit your last question, because they may have worked ahead.",
+    isRepeated && "The student's last message is the same as the final answer in your notes. Unless it only answers your " +
+      "last question, it is their final answer: say that it is right.",
+    told.length > 0 && !isAnswered && "Before you call the last message wrong, compare it with your earlier questions and with " +
+      "every step of your plan. It may answer another one. Then it is right.",
+    notes?.topic && !isNamed && told.length > 0 &&
+      `Nobody has named the ${notes.topic} yet. Name it now if the student has just seen or said the idea.`,
+    told.length > 1 && told.slice(-2).every((x) => !x.figure) &&
+      "Your last two messages had no drawing. Draw something now, unless nothing here can be seen.",
   ].filter(Boolean).join("\n\n");
   // Before that, a page's title could say how to do it.
-  const mayLink = !notes || said.some((x) => says(x, notes.answer));
+  const mayLink = !notes || isNamed || said.some((x) => says(x, notes.answer));
 
   /** What the model drew, ready for the app. The problem's picture stands in for one that can't be drawn. */
   const drawingOf = async (value: unknown): Promise<Pick<Message, "figure" | "sketch">> => {
@@ -221,12 +256,14 @@ export const teach = async (
       : [];
     // The app shows a line that is only a formula as an equation.
     const say = [words, ...equations.map((x) => `$${x.replace(/(?<!\\)\$/g, "").trim()}$`)].join("\n").slice(0, MOST_LETTERS);
-    const page = mayLink && pages.find(({ name }) => name === answer?.page)?.name;
+    const page = mayLink && !messages.some((x) => x.page === answer?.page) &&
+      pages.find(({ name }) => name === answer?.page)?.name;
     if (answer?.is_math === false) return { isNewProblem: false, message: null };
     const insight = [answer?.understood, answer?.missing].filter((x) => typeof x === "string" && x).join(" / ");
     const isNewProblem = stopsAtNew && answer?.new_problem === true;
     return {
       isNewProblem,
+      judged: VERDICTS.find((x) => x === answer?.judged),
       message: {
         who: "tutor",
         text: words ? say : "",
@@ -238,9 +275,9 @@ export const teach = async (
   };
   const problemWith = ({ message }: Reply) => {
     if (!message) return null;
-    const { text, figure } = message;
+    const { text, sketch } = message;
     if (!text) return "Your last draft was empty.";
-    const all = [text, figure && wordsIn(figure)].join("\n");
+    const all = [text, sketch && labelsIn(sketch)].join("\n");
     if (text.split("\n").some(isComparison) && !NAMES_SIGNS.test(text))
       return `Your last draft has a blank where a sign goes, and doesn't say so: "${text}" Name the choices, such as $<$ or $>$.`;
     return notes && givesAway(all, notes.answer, known)
@@ -257,9 +294,20 @@ export const teach = async (
     return { ...reply, message };
   };
 
-  const first = await attempt();
-  if (first.isNewProblem) return first;
+  // At the same time, so that nobody waits for it.
+  const isChecked = !!notes && told.length > 0 && !isAnswered && hasClaim(said.at(-1) ?? "");
+  const [first, other] = await Promise.all([
+    attempt(),
+    isChecked ? check(model, aboutProblem(notes), transcript(messages), said.at(-1)!, Math.min(20_000, timeLeft())) : null,
+  ]);
+  if (first.isNewProblem || !first.message) return first;
+  const misjudged = other && other.verdict !== "neither" && first.judged !== other.verdict;
   const problem = problemWith(first) ??
+    (misjudged
+      ? `Someone who checked the student's last message says that it is ${other.verdict}: ${other.why} Your last ` +
+        `draft took it for ${first.judged ?? "something else"}: "${first.message.text}" Look again. If they are right, go on from ` +
+        "what the student said" + (other.verdict === "right" ? ", on their way." : ", and let them find the mistake.")
+      : null) ??
     (REFUSES.test(first.message?.text ?? "")
       ? `Don't say what you won't do. Only ask your question. Your last draft was: "${first.message?.text}"`
       : countWords(first.message?.text ?? "") > MOST_WORDS
