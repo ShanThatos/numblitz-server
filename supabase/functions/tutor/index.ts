@@ -1,4 +1,4 @@
-import { createGateway } from "./gateway.ts";
+import { createGateway, readGatewayCredit } from "./gateway.ts";
 import { createGemini } from "./gemini.ts";
 import { createHandler } from "./handler.ts";
 import { createEngine, createStore } from "./store.ts";
@@ -17,5 +17,6 @@ Deno.serve(
       : geminiKey
       ? (model) => createGemini(geminiKey, model)
       : null,
+    gatewayKey ? () => readGatewayCredit(gatewayKey) : null,
   ),
 );

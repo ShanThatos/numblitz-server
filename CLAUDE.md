@@ -117,6 +117,7 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 - It answers only math. To anything else it says nothing at all, not even that it can't answer (the owner's wish, December 27, 2026).
 - `solve.ts` works a problem out twice in private before the tutor speaks, and checks it with the function `problems` where a trick fits. `teach.ts` writes the next words, and `answer.ts` stops them if they give the answer away before the student said it.
 - The model is a name in the table. `gateway.ts` reaches most of them with one key, the function secret `AI_GATEWAY_API_KEY`. `gemini.ts` is used only without that key, with `GEMINI_API_KEY`.
+- To try it without the owner's account, or to see what is left to spend: `insert into private.tutor_passes default values returning id`, then `curl -H "x-tutor-pass: <id>" https://uhfwvrttwkpkezltxzpv.supabase.co/functions/v1/tutor/credit`, or `POST /tutor/try` (see `handler.ts`). A pass is good for a day. Tries are saved nowhere, but cost money and count for the day's limit.
 - Photos go to the model and aren't kept. Conversations are in `tutor_chats`, and go with the account.
 - Deploy it with `verify_jwt` off, like the others: it checks the sign-in itself. It imports `contest/rest.ts` and `problems/retry.ts`.
 

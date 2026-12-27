@@ -6,7 +6,7 @@
 
 import { type Model, ModelError, readJson } from "./model.ts";
 
-const ADDRESS = "https://ai-gateway.vercel.sh/v1/chat/completions";
+const ADDRESS = "https://ai-gateway.vercel.sh/v1";
 /** So that one answer can't cost much. It counts what the model thinks too. */
 const MOST_TOKENS = 16_000;
 
@@ -19,7 +19,7 @@ export const createGateway = (key: string, model: string, send = fetch): Model =
     let response: Response;
     let body: string;
     try {
-      response = await send(ADDRESS, {
+      response = await send(`${ADDRESS}/chat/completions`, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -55,3 +55,14 @@ export const createGateway = (key: string, model: string, send = fetch): Model =
       throw new ModelError("failed", `the model stopped early: ${choice?.finish_reason}`);
     return readJson(choice.message.content);
   };
+
+/** In dollars: what is left, and what was spent since the beginning. */
+export const readGatewayCredit = async (key: string, send = fetch) => {
+  const response = await send(`${ADDRESS}/credits`, {
+    headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw ModelError.of(response.status, await response.text());
+  const { balance, total_used } = await response.json();
+  return { left: Number(balance), spent: Number(total_used) };
+};

@@ -6,6 +6,13 @@
 //   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a conversation
 //   POST /tutor/note { chat, index, note }  what the owner would have said instead of a message
 //
+// Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
+// private.tutor_passes, which only someone who can write to the database can make, good for a day.
+//
+//   GET  /tutor/credit                   what is left to spend on the model
+//   POST /tutor/try { chat, text, photo }  like `say`, but saves nothing and shows its notes
+//   POST /tutor/ask { model, … }         one `Order` to a model, to try new words before a deploy
+//
 // No student may use it yet: the makers of the models have rules about children, and so does the law.
 
 import { type Model, ModelError, type Photo } from "./model.ts";
@@ -42,6 +49,8 @@ export interface Store {
   /** Makes the chat if it has no id yet, and gives its id. */
   save(user: string, chat: Omit<Chat, "id"> & { id: string | null }): Promise<string>;
   pages(): Promise<Page[]>;
+  /** The account that a pass stands for, or null if it isn't good. */
+  holder(pass: string): Promise<string | null>;
 }
 
 class Refusal extends Error {
@@ -79,12 +88,13 @@ export const createHandler = (
   engine: Engine,
   /** Null without a key. */
   createModel: ((name: string) => Model) | null,
+  readCredit: (() => Promise<unknown>) | null = null,
   now = Date.now,
 ) => {
-  /** What the app may see: neither the answer nor what the tutor thought. */
+  /** What the app may see: neither the answer nor what the tutor thinks of the student. */
   const show = ({ id, messages }: Chat, pages: Page[]) => ({
     id,
-    messages: messages.map(({ thought: _, page, ...message }) => {
+    messages: messages.map(({ insight: _, page, ...message }) => {
       const found = pages.find(({ name }) => name === page);
       return { ...message, ...(found && { page: found }) };
     }),
@@ -97,14 +107,18 @@ export const createHandler = (
     return chat;
   };
 
-  const say = async (user: string, setup: Setup, body: Record<string, unknown>) => {
+  /** The conversation after the student's next message, not saved yet. */
+  const goOn = async (
+    user: string,
+    setup: Setup,
+    chat: Pick<Chat, "notes" | "messages">,
+    body: Record<string, unknown>,
+  ) => {
     if (!createModel) throw new Refusal(409, "The tutor has no key for its AI model yet");
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const photo = readPhoto(body.photo);
     if (!text && !photo) throw new Refusal(422, "Type something first");
     if (text.length > MOST_LETTERS) throw new Refusal(422, "This message is too long");
-    const isNew = body.chat === undefined || body.chat === null;
-    const chat = isNew ? { id: null, notes: null, messages: [] } : await read(user, body.chat);
     if (chat.messages.length >= MOST_MESSAGES)
       throw new Refusal(422, "This conversation is too long. Start a new one");
 
@@ -133,9 +147,27 @@ export const createHandler = (
       answer = await next(false);
     }
 
-    const saved = { notes, messages: answer.message ? [...messages, answer.message] : messages };
-    const id = await store.save(user, { id: chat.id, ...saved });
-    return show({ id, ...saved }, pages);
+    return { notes, messages: answer.message ? [...messages, answer.message] : messages };
+  };
+
+  const say = async (user: string, setup: Setup, body: Record<string, unknown>) => {
+    const isNew = body.chat === undefined || body.chat === null;
+    const chat = isNew ? { id: null, notes: null, messages: [] } : await read(user, body.chat);
+    const next = await goOn(user, setup, chat, body);
+    const id = await store.save(user, { id: chat.id, ...next });
+    return show({ id, ...next }, await store.pages());
+  };
+
+  const lookAfter = async (route: string, pass: string, request: Request) => {
+    const user = /^[0-9a-f-]{36}$/.test(pass) ? await store.holder(pass) : null;
+    const setup = user && await store.setup(user);
+    if (!user || !setup) return null;
+    if (route === "GET /credit" && readCredit) return readCredit();
+    if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
+    const { chat, model = setup.model, ...body } = await request.json();
+    if (route === "POST /ask")
+      return await store.count(user) ? { answer: await createModel(model)(body) } : null;
+    return goOn(user, setup, chat ?? { notes: null, messages: [] }, body);
   };
 
   const note = async (user: string, body: Record<string, unknown>) => {
@@ -155,6 +187,11 @@ export const createHandler = (
       .replace(/^\/(functions\/v1\/)?tutor/, "")
       .replace(/\/$/, "");
     try {
+      const pass = request.headers.get("x-tutor-pass");
+      if (pass) {
+        const answer = await lookAfter(`${request.method} ${path}`, pass, request);
+        return answer ? reply(answer) : nothing();
+      }
       const user = await store.userId(request);
       const setup = user && await store.setup(user);
       if (!user || !setup) return nothing();

@@ -54,7 +54,8 @@ const SCHEMA = {
     doubt: {
       type: "string",
       description:
-        "Empty if the problem is clear. Otherwise what can't be read, what is missing, or how else it can be read",
+        "Usually empty, also when the student or their book is wrong. Only when the answer could be another one: " +
+        "what can't be read, what is missing, or how else the problem can be read",
     },
   },
   required: ["has_problem", "problem", "typed", "solution", "answer", "doubt"],
