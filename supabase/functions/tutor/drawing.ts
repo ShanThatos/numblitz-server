@@ -178,7 +178,7 @@ const stepFor = (length: number) =>
 const stretchOf = (args: Value[]) => {
   const [left, right, bottom, top] = args.map(fromNum);
   const shape = (right - left) / (top - bottom);
-  return shape > 0.4 && shape < 2.5 ? 1 : 1.2 / shape;
+  return shape > 0.75 && shape < 2.5 ? 1 : 1.2 / shape;
 };
 const stretched = (item: Item, by: number): Item => {
   const move = ([x, y]: Point): Point => [x * by, y];
@@ -216,6 +216,26 @@ const plane = (args: Value[]): Item[] => {
     { type: "line", points: [[x0, bottom], [x0, top + half]], arrows: "end" },
     ...xs.filter((x) => x !== x0).map((x): Item => ({ type: "text", at: [x, y0 - half * 1.7], text: text(x) })),
     ...ys.filter((y) => y !== y0).map((y): Item => ({ type: "text", at: [x0 - half * (0.8 + text(y).length * 0.65) / by, y], text: text(y) })),
+  ];
+};
+
+/** A line with its numbers under it, for a range of values. */
+const numberline = ([left, right]: Value[]): Item[] => {
+  const [from, to] = [left, right].map(fromNum);
+  if (!(from < to)) throw new Error("a numberline needs its first and its last number");
+  const letter = (to - from) / SIZE[0];
+  const step = stepFor(to - from);
+  const first = Math.ceil(from / step - 1e-9);
+  const numbers = Array.from(
+    { length: Math.floor(to / step + 1e-9) - first + 1 },
+    (_, i) => Math.round((first + i) * step * 1000) / 1000,
+  );
+  return [
+    { type: "line", points: [[from - letter, 0], [to + letter, 0]], arrows: "both" },
+    ...numbers.flatMap((x): Item[] => [
+      { type: "line", points: [[x, -0.3 * letter], [x, 0.3 * letter]] },
+      { type: "text", at: [x, -1.2 * letter], text: String(x).replace("-", "\u2212") },
+    ]),
   ];
 };
 
@@ -349,6 +369,14 @@ const makeRoom = (items: Item[]) => {
   const lines = paths.flatMap((path) => path.slice(1).map((p, i): [Point, Point] => [scaled(path[i]), scaled(p)]));
   const center: Point = [(right - left) * scale / 2, (top - bottom) * scale / 2];
   const placed: Box[] = items.flatMap((x) => x.type === "dot" ? [{ middle: scaled(x.at), half: [0.25, 0.25] }] : []);
+  // "7 both" beside "both: 7": the model wrote again what is there already.
+  const sayingOf = (item: Item) => textOf(item).split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(" ");
+  const labels = items.flatMap((item) => (item.type === "name" || item.type === "text") && sayingOf(item).includes(" ") ? [item] : []);
+  const again = labels.filter((one, i) =>
+    labels.slice(i + 1).some((other) => sayingOf(one) === sayingOf(other) && isNear(scaled(one.at), scaled(other.at), 4))
+  );
+  for (const one of again) items.splice(items.indexOf(one), 1);
+
   const faults = (box: Box) =>
     lines.filter((line) => isCut(box, line)).length + 2 * placed.filter((x) => !areApart(box, x)).length;
 
@@ -444,6 +472,7 @@ export const draw = ({ about, lines }: Sketch): Figure => {
         figure.items.push(...all.flatMap(plane));
         stretch = stretchOf(all[0]);
       }
+      else if (kind === "numberline") figure.items.push(...all.flatMap(numberline));
       else if (kind === "clock") figure.items.push(...all.flatMap(clock));
       else compileDraw(`each ${kind} all`)({ ...scope, vars: Object.assign(newVars(vars), { all }) }, figure);
       if (color) for (const item of figure.items.slice(before)) item.color = color as Color;
@@ -468,6 +497,16 @@ export const draw = ({ about, lines }: Sketch): Figure => {
   return figure;
 };
 
+/** Like `wordsIn`, without the numbers on axes and clocks, which say nothing about the answer. */
+export const labelsIn = ({ about, lines }: Sketch) => {
+  try {
+    return wordsIn(draw({ about, lines: lines.filter((x) => !/^\s*(?:\w+\s+)?(?:plane|numberline|clock)\s/.test(x)) }));
+  } catch {
+    // Nothing else is in it.
+    return about;
+  }
+};
+
 /** For the model. */
 export const HOW_TO_DRAW = `HOW TO WRITE A DRAWING
 Each line gives something a name, or draws one thing. Names, + - * / **, lists, x[0] and "for" work as in
@@ -481,7 +520,8 @@ square(a, b)        the 4 corners of the square on the side a to b, on the LEFT 
                     So on a side of a counterclockwise shape it lies inside
 box(x, y, w, h)     the 4 corners of a rectangle from its lower left corner
 cells(x, y, n, m, w, h)  n by m boxes of w by h, from the lower left corner, row by row, for bars, tiles
-                    and grids. bar = cells(0, 0, 5, 1, 2, 1) is a bar of 5 parts, and bar[0:2] its first two
+                    and grids. bar = cells(0, 0, 5, 1, 2, 1) is a bar of 5 parts, and bar[0:2] its first two.
+                    Bars that are compared lie close together, and are cut into the same parts if they can be
 overlap(s, t, ...)  the corners of what is inside all of these shapes. Also of one list of shapes
 polar(p, deg, r)    the point r away from p in that direction
 mid(a, b)  along(a, b, .25)  foot(p, a, b)  the middle, a part of the way, and the closest point to p on a line
@@ -505,7 +545,11 @@ marks a, b, 1       a small stroke on a side. Sides with as many strokes are equ
 side a, b, "$x$"    a label beside the middle of a line, on the right of the way from a to b
 name p, "A"         a label beside a point. name p, "A", 90 puts it above
 text p, "4"         a label with its middle at p
-plane -2, 6, -1, 8  the grid, axes and numbers for x from -2 to 6 and y from -1 to 8. Use it for every graph
+plane -2, 6, -1, 8  the grid, axes and numbers for x from -2 to 6 and y from -1 to 8. Use it for every graph.
+                    A curve is a line through many points: red line [(x / 4, (x / 4) ** 2) for x in range(-8, 9)]
+numberline -2, 11   a line at y = 0 with the numbers from -2 to 11, for ranges, inequalities and distances. On it,
+                    ring (3, 0) is an end that doesn't count, dot (9, 0) one that does, and
+                    red thick (3, 0), (9, 0) what lies between
 clock p, r, 3, 40   a clock that shows 3:40. Its hands end at polar(p, 90 - 30 * 3 - 40 / 2, .45 * r) and
                     polar(p, 90 - 6 * 40, .68 * r)
 A color in front changes it: red, blue, green, gold or gray, such as: red outline squares[0]
@@ -516,7 +560,20 @@ large = box(2, 1, 6, 6)
 blue shaded overlap(small, large)
 outline small, large
 side small[0], small[1], "4"
-side large[1], large[2], "6"`;
+side large[1], large[2], "6"
+
+Example, sticks of 2 and 4 that can't close over a side of 9
+line (0, 0), (9, 0)
+side (0, 0), (9, 0), "9"
+red line (0, 0), polar((0, 0), 20, 2)
+blue line (9, 0), polar((9, 0), 160, 4)
+side polar((0, 0), 20, 2), (0, 0), "2"
+side (9, 0), polar((9, 0), 160, 4), "4"
+
+Example, where (x - 1)(x - 4) is below 0
+plane -1, 6, -3, 5
+red line [(x / 4, (x / 4 - 1) * (x / 4 - 4)) for x in range(-1, 22)]
+blue thick (1, 0), (4, 0)`;
 
 export const SKETCH_SCHEMA = {
   type: "object",

@@ -14,6 +14,16 @@ export interface Notes {
   problem: string;
   answer: string;
   solution: string;
+  /** The theorem, formula or idea that it rests on, by its name. Older conversations have none. */
+  topic?: string;
+  /** What that says. */
+  meaning?: string;
+  /** What a student who brings this problem surely does with ease, so the tutor does it for them. */
+  routine?: string;
+  /** What makes it hard: worth asking about. */
+  challenge?: string;
+  /** How to teach it, from the topic to the answer. */
+  plan?: string[];
   isSure: boolean;
   /** Why it isn't sure, or how else the problem can be read. */
   doubt: string;
@@ -29,6 +39,11 @@ interface Try {
   typed: string;
   solution: string;
   answer: string;
+  topic: string;
+  meaning: string;
+  routine: string;
+  challenge: string;
+  plan: string[];
   doubt: string;
 }
 
@@ -54,6 +69,29 @@ const SCHEMA = {
     },
     solution: { type: "string", description: "Each step, short, for a tutor who must check a student's work" },
     answer: { type: "string", description: "Only the final value, without units or words. Lowest terms" },
+    topic: {
+      type: "string",
+      description: "The theorem, formula, property or method that the problem rests on, by the name that a math book " +
+        "gives it, such as Triangle Inequality Theorem, Multiplication Principle or Difference of Squares. Only the name. Empty if it needs only plain skills, such as adding fractions, percents, an equation or the order of operations",
+    },
+    meaning: { type: "string", description: "What it says, in one short sentence, and with letters where that is usual" },
+    routine: {
+      type: "string",
+      description: "Judge from the problem who brings it: the grade, and how strong in competitions. Then the skills in it " +
+        "that such a student has done a hundred times, in a few words, such as: simplifying, factoring, plugging in values. " +
+        "For an easy problem that is little or nothing, because there the basic steps are the point",
+    },
+    challenge: { type: "string", description: "In a few words, the one or two ideas that make this problem hard for that student" },
+    plan: {
+      type: "array",
+      items: { type: "string" },
+      description: "How a good teacher gets from the topic to the answer with a student in 2 to 6 steps, one short line each. " +
+        "A step begins with ASK when the student should find it, because it is part of the challenge, or with SHOW when it is " +
+        "routine and the teacher just writes it down. Then: " +
+        "what to find, its equation or inequality, and what a drawing would show. The topic comes first. Then the " +
+        "shortest algebra with letters, wherever the problem has an unknown, never trying one number after another. " +
+        "For plain arithmetic, the shortcut and the property behind it",
+    },
     doubt: {
       type: "string",
       description:
@@ -61,7 +99,7 @@ const SCHEMA = {
         "what can't be read, what is missing, or how else the problem can be read",
     },
   },
-  required: ["has_problem", "problem", "typed", "solution", "answer", "doubt"],
+  required: ["has_problem", "problem", "typed", "solution", "answer", "topic", "meaning", "routine", "challenge", "plan", "doubt"],
 };
 
 const INSTRUCTIONS = `You prepare competition math problems for a tutor. Solve the problem that the
@@ -79,6 +117,11 @@ const readTry = (value: unknown): Try => {
     typed: text("typed"),
     solution: text("solution"),
     answer: text("answer"),
+    topic: text("topic"),
+    meaning: text("meaning"),
+    routine: text("routine"),
+    challenge: text("challenge"),
+    plan: Array.isArray(given.plan) ? given.plan.filter((x): x is string => typeof x === "string" && !!x.trim()) : [],
     doubt: text("doubt"),
   };
 };
@@ -130,6 +173,11 @@ export const solve = async (
     problem: chosen.problem,
     answer: chosen.answer,
     solution: chosen.solution,
+    topic: chosen.topic,
+    meaning: chosen.meaning,
+    routine: chosen.routine,
+    challenge: chosen.challenge,
+    plan: chosen.plan,
     isSure,
     doubt,
     tricks: [],
