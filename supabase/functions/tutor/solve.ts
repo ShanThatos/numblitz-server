@@ -5,6 +5,7 @@
 // and a third time if the two disagree. If that doesn't settle it, the tutor knows that it isn't sure.
 
 import { isSameAnswer } from "./answer.ts";
+import type { Sketch } from "./drawing.ts";
 import type { Model, Photo } from "./model.ts";
 
 /** What the tutor knows, and the student must not see. */
@@ -18,6 +19,8 @@ export interface Notes {
   doubt: string;
   /** Names of tricks that surely work on it. */
   tricks: string[];
+  /** The problem's own picture, which the tutor's drawings can start from. */
+  picture?: Sketch;
 }
 
 interface Try {

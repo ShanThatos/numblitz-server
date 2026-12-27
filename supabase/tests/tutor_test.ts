@@ -2,7 +2,7 @@
 
 import { deepStrictEqual as same, ok } from "node:assert/strict";
 import { givesAway, isSameAnswer } from "../functions/tutor/answer.ts";
-import { readDrawing } from "../functions/tutor/drawing.ts";
+import { draw, wordsIn } from "../functions/tutor/drawing.ts";
 import { createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
 import { createGemini } from "../functions/tutor/gemini.ts";
 import { type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
@@ -28,7 +28,7 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true } = {}) => {
+const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null } = {}) => {
   const orders: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
   let asked = 0;
@@ -54,6 +54,9 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
     engine,
     hasKey
       ? () => (order) => {
+        // It is asked for beside the solutions, so its place in the order isn't certain.
+        if (JSON.stringify(order.schema).includes("has_picture"))
+          return Promise.resolve({ has_picture: !!picture, ...picture });
         orders.push(order);
         const answer = answers.shift();
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
@@ -129,7 +132,7 @@ Deno.test("never says the answer first", async () => {
   const leak = { ...SAID, say: "It is $144$, right?" };
   const drawn = {
     ...SAID,
-    drawing: { width: 50, height: 50, about: "", shapes: [{ kind: "text", look: "plain", points: [5, 5], text: "144" }] },
+    drawing: { starts_from: "nothing", about: "", lines: ['text (0, 0), "144"'] },
   };
   const once = start([SOLVED, SOLVED, leak, SAID]);
   same((await once.send("/say", { text: "12 x 12" })).body.messages[1].text, SAID.say);
@@ -234,19 +237,101 @@ Deno.test("notices an answer that is given away", () => {
   ok(!givesAway("Yes, 47", "$47$", "is it 47?"));
 });
 
-Deno.test("draws only what can be drawn whole", () => {
-  const line = { kind: "line", look: "dashed", points: [0, 0, 50, 0] };
-  const drawing = { width: 50, height: 30, about: "A line", shapes: [line] };
-  same(readDrawing(drawing), drawing);
-  const broken = [
-    { ...line, points: [0, 0, 50] },
-    { ...line, points: [0, 0, 500, 0] },
-    { kind: "circle", look: "plain", points: [10, 10] },
-    { kind: "text", look: "plain", points: [10, 10] },
-    { kind: "cat", look: "plain", points: [10, 10] },
-  ];
-  for (const shape of broken) same(readDrawing({ ...drawing, shapes: [line, shape] }), null);
-  same(readDrawing(undefined), null);
+const drawn = (...lines: string[]) => draw({ about: "x", lines }).items;
+
+Deno.test("works out the places in a drawing", () => {
+  const [shaded, , ...squares] = drawn(
+    "hex = regular((0, 0), 1, 6, 0)",
+    "squares = [square(hex[i], hex[(i + 1) % 6]) for i in range(6)]",
+    "outline hex",
+    "outline squares",
+    "blue shaded overlap(squares)",
+  );
+  same(squares.length, 6);
+  // What all six have in common is a small hexagon, under all the lines.
+  ok(shaded.type === "shaded" && shaded.color === "blue");
+  const [loop] = shaded.loops;
+  ok(Array.isArray(loop) && loop.length === 6);
+  for (const [x, y] of loop) ok(Math.abs(Math.hypot(x, y) - 0.155) < 0.001);
+
+  const [line] = drawn("a = (0, 0)", "b, c = (4, 0), (0, 3)", "red line foot(a, b, c), cross(a, (1, 1), b, (4, 1))");
+  same(line, { type: "line", points: [[1.44, 1.92], [4, 4]], color: "red" });
+  same(drawn("outline cells(0, 0, 3, 2, 1, 1)").length, 6);
+});
+
+Deno.test("puts labels where nothing else is", () => {
+  // The model put it on the wrong side of the edge.
+  const side = drawn("t = [(0, 0), (4, 0), (0, 3)]", "outline t", 'side t[1], t[0], "4"').at(-1);
+  ok(side?.type === "side");
+  same(side.points, [[0, 0], [4, 0]]);
+  const name = drawn("line (0, 0), (0, 9)", "dot (0, 5)", 'name (0, 5), "A", 90').at(-1);
+  ok(name?.type === "name" && Math.abs(Math.cos(name.toward! * Math.PI / 180)) > 0.4);
+  const [price] = drawn('text (0, 0), "$5"', "line (3, 3), (4, 4)");
+  ok(price?.type === "text" && price.text === "\\$5");
+});
+
+Deno.test("draws a repeated thing once, in its last color", () => {
+  same(drawn("line (0, 0), (1, 1)", "red line (0, 0), (1, 1)"), [{ type: "line", points: [[0, 0], [1, 1]], color: "red" }]);
+});
+
+Deno.test("draws graphs and clocks", () => {
+  const texts = (...lines: string[]) => wordsIn(draw({ about: "", lines })).split("\n");
+  same(texts("plane 0, 30, 0, 20"), ["5", "10", "15", "20", "25", "30", "2", "4", "6", "8", "10", "12", "14", "16", "18", "20"]);
+  same(texts("clock (0, 0), 5, 3, 40").length, 12);
+  // One mile isn't as long as one minute.
+  const items = drawn("plane 0, 60, 0, 400", "red line (0, 0), (60, 400)");
+  const last = items.at(-1);
+  ok(last?.type === "line" && last.points[1][0] === 480);
+});
+
+Deno.test("says what is wrong with a drawing", () => {
+  const broken = ["line (0, 0)", "cat (0, 0)", "line p, q", "x = sqrt(0 - 1)", 'text (0, 0), "' + "x".repeat(50) + '"', "a = 1"];
+  for (const line of broken) {
+    try {
+      drawn(line);
+    } catch (error) {
+      ok(error instanceof Error && error.name === "Error", line);
+      continue;
+    }
+    ok(false, line);
+  }
+});
+
+const TRIANGLE = { about: "A triangle", lines: ["t = [(0, 0), (4, 0), (0, 3)]", "outline t"] };
+
+Deno.test("shows the problem's picture first, and goes on from it", async () => {
+  const more = { ...SAID, drawing: { starts_from: "problem", about: "One side is red", lines: ["red line t[0], t[1]"] } };
+  const { send, orders } = start([SOLVED, SOLVED, SAID, more], { picture: TRIANGLE });
+  const { body: { id, messages } } = await send("/say", { text: "12 x 12" });
+  same(messages[1].figure.items.length, 1);
+  same(messages[1].sketch, undefined);
+  const last = (await send("/say", { chat: id, text: "idk" })).body.messages.at(-1);
+  same([last.figure.about, last.figure.items.length], ["One side is red", 2]);
+  ok(orders[3].text.includes("outline t"));
+});
+
+Deno.test("has a broken drawing corrected, or goes on without it", async () => {
+  const broken = { starts_from: "nothing", about: "A line", lines: ["line p"] };
+  const { send, orders } = start([SOLVED, SOLVED, { ...SAID, drawing: broken }, { about: "A line", lines: ["line (0, 0), (1, 1)"] }]);
+  same((await send("/say", { text: "12 x 12" })).body.messages[1].figure.items.length, 1);
+  ok(orders[3].text.includes('"line p" can\'t be drawn'));
+  const never = start([SOLVED, SOLVED, { ...SAID, drawing: broken }, broken, broken]);
+  same((await never.send("/say", { text: "12 x 12" })).body.messages[1], { who: "tutor", text: SAID.say });
+});
+
+Deno.test("puts equations on lines of their own", async () => {
+  const { send } = start([SOLVED, SOLVED, { ...SAID, say: "What is $q$?", equations: ["2q = 8", "$q = $"] }]);
+  same((await send("/say", { text: "12 x 12" })).body.messages[1].text, "What is $q$?\n$2q = 8$\n$q =$");
+});
+
+Deno.test("says it again in fewer words, and draws when it is asked to", async () => {
+  const long = { ...SAID, say: "word ".repeat(50) };
+  const talk = start([SOLVED, SOLVED, long, SAID, SAID, { ...SAID, drawing: { starts_from: "nothing", ...TRIANGLE } }]);
+  const { body } = await talk.send("/say", { text: "12 x 12" });
+  same(body.messages[1].text, SAID.say);
+  ok(talk.orders[3].text.includes("far too long"));
+  const next = await talk.send("/say", { chat: body.id, text: "can you show me" });
+  ok(next.body.messages.at(-1).figure);
 });
 
 const ORDER: Order = {
@@ -342,9 +427,9 @@ Deno.test("notices the answer at once, and links a page only then", async () => 
   same(first.messages.at(-1).page, undefined);
   const say = async (text: string) => (await send("/say", { chat: first.id, text })).body.messages.at(-1);
   same((await say("144")).page, PAGE);
-  same(orders.at(-2)!.text.includes("begin by saying that it is right"), true);
+  same(orders.at(-2)!.text.includes("Begin by saying that it is right"), true);
   same((await say("what now?")).page, undefined);
-  same(orders.at(-2)!.text.includes("begin by saying that it is right"), false);
+  same(orders.at(-2)!.text.includes("Begin by saying that it is right"), false);
 });
 
 Deno.test("doesn't say what it won't do", async () => {

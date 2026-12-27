@@ -2,8 +2,9 @@
 // private.tutor_setup, never in this repo.
 
 import { givesAway, names } from "./answer.ts";
-import { type Drawing, DRAWING_SCHEMA, readDrawing } from "./drawing.ts";
+import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, SKETCH_SCHEMA, wordsIn } from "./drawing.ts";
 import type { Model, Photo } from "./model.ts";
+import { makeDrawable } from "./picture.ts";
 import type { Notes } from "./solve.ts";
 
 export interface Message {
@@ -11,7 +12,9 @@ export interface Message {
   text: string;
   /** The photo itself isn't kept. */
   has_photo?: boolean;
-  drawing?: Drawing;
+  figure?: Figure;
+  /** How the model wrote it, so that it can go on from there. Never sent to the app. */
+  sketch?: Sketch;
   /** The name of a trick whose page is linked. */
   page?: string;
   /** Where the student stands, in the tutor's eyes. Never sent to the app. */
@@ -33,6 +36,10 @@ export interface Page {
   category_name: string;
 }
 
+/** Children don't read long messages. */
+const GOOD_WORDS = 25;
+const MOST_WORDS = 32;
+
 const SCHEMA = {
   type: "object",
   properties: {
@@ -53,9 +60,29 @@ const SCHEMA = {
     },
     say: {
       type: "string",
-      description: "What you say to the student. Math in LaTeX between dollar signs, a price as \\$5, **bold** if needed",
+      description: `What you say to the student, in ${GOOD_WORDS} words or fewer. It stands above the equations and the ` +
+        "drawing. Math in LaTeX between dollar signs, a price as \\$5, **bold** if needed",
     },
-    drawing: DRAWING_SCHEMA,
+    equations: {
+      type: "array",
+      items: { type: "string" },
+      description: "Math to look at, large and under each other, one line each: LaTeX without dollar signs. " +
+        "\\underline{\\quad} is a blank for the student. Empty if there is none",
+    },
+    drawing: {
+      type: "object",
+      description: "Left out if nothing needs to be seen now",
+      properties: {
+        starts_from: {
+          type: "string",
+          enum: ["nothing", "problem", "last"],
+          description: "What your lines are added to, with all its names: an empty page, the problem's picture, " +
+            "or your last drawing. To take something away, start from nothing",
+        },
+        ...SKETCH_SCHEMA.properties,
+      },
+      required: ["starts_from", ...SKETCH_SCHEMA.required],
+    },
     page: {
       type: "string",
       description: "Left out, unless a NumBlitz page from the list practices exactly the idea you are teaching. Then its name",
@@ -91,6 +118,9 @@ const fits = async (model: Model, page: Page, topic: string, timeoutMs: number) 
 /** Says nothing about the problem, for when two tries both gave the answer away. */
 export const SAFE_WORDS = "Let’s go one step back. Which part are you sure about so far, and where does it get unclear?";
 const MOST_LETTERS = 1500;
+const MOST_EQUATIONS = 6;
+const WANTS_TO_SEE = /\b(?:show me|draw|drawing|picture|pic|diagram|what does (?:it|that) look like)\b/i;
+const countWords = (text: string) => text.replace(/\$[^$]*\$/g, "x").split(/\s+/).filter(Boolean).length;
 /** "I won't hand over the answer" only starts an argument. "I can't tell how you got it" is fine. */
 const REFUSES = /\bI (?:won[’']t|will not) |\bI (?:can[’']t|cannot) (?:just )?(?:hand|give|share)/i;
 
@@ -110,11 +140,11 @@ const aboutProblem = (notes: Notes | null) =>
 
 export const transcript = (messages: Message[]) =>
   messages
-    .map(({ who, text, has_photo, drawing, page }) =>
+    .map(({ who, text, has_photo, figure, page }) =>
       [
         `${who === "student" ? "STUDENT" : "YOU"}: ${text}`,
         has_photo ? "(with a photo)" : "",
-        drawing ? `(with your sketch: ${drawing.about})` : "",
+        figure ? `(with your drawing: ${figure.about})` : "",
         page ? `(with a link to the page ${page})` : "",
       ].filter(Boolean).join(" ")
     )
@@ -137,34 +167,57 @@ export const teach = async (
   // Models miss it when the answer comes early, and ask on as if it was wrong.
   const isAnswered = !!notes && !names(notes.problem, notes.answer) &&
     names(said.at(-1) ?? "", notes.answer) && !said.slice(0, -1).some((x) => names(x, notes.answer));
+  const last = messages.findLast((x) => x.sketch)?.sketch;
+  const picture = notes?.picture;
   const text = [
     aboutProblem(notes),
+    picture && `THE PROBLEM'S PICTURE, which you can start a drawing from\n${picture.lines.join("\n")}`,
+    last && last !== picture && `YOUR LAST DRAWING\n${last.lines.join("\n")}`,
     `THE CONVERSATION SO FAR\n\n${transcript(messages)}`,
     isAnswered && "The student's last message has the final answer from your notes in it, for the first time. " +
-      "Unless they clearly mean something else, begin by saying that it is right.",
+      "Begin by saying that it is right, also when it doesn't fit your last question, because they may have worked ahead.",
   ].filter(Boolean).join("\n\n");
   // Before that, a page's title could say how to do it.
   const mayLink = !notes || said.some((x) => names(x, notes.answer));
 
+  /** What the model drew, ready for the app. The problem's picture stands in for one that can't be drawn. */
+  const drawingOf = async (value: unknown): Promise<Pick<Message, "figure" | "sketch">> => {
+    const added = readSketch(value);
+    // The first message shows the problem, so that both look at the same thing.
+    const isFirst = !!picture && !messages.some((x) => x.figure);
+    if (!added && !isFirst) return {};
+    const { starts_from } = (value ?? {}) as Record<string, unknown>;
+    const base = starts_from === "problem" ? picture : starts_from === "last" ? last ?? picture : null;
+    const wanted = added && { about: added.about, lines: [...new Set([...base?.lines ?? [], ...added.lines])] };
+    const made = wanted && await makeDrawable(model, wanted, timeLeft).catch(() => null);
+    if (made) return made;
+    return picture ? { sketch: picture, figure: draw(picture) } : {};
+  };
+
   const attempt = async (more = ""): Promise<Reply> => {
     const answer = await model({
-      instructions: `${instructions}\n\nPAGES ON NUMBLITZ\n${list}`,
+      instructions: `${instructions}\n\n${HOW_TO_DRAW}\n\nPAGES ON NUMBLITZ\n${list}`,
       text: text + more,
       photo,
       schema: SCHEMA,
       effort: "medium",
       timeoutMs: Math.min(60_000, timeLeft()),
     }) as Record<string, unknown> | null;
-    const say = typeof answer?.say === "string" ? answer.say.trim().slice(0, MOST_LETTERS) : "";
-    const drawing = readDrawing(answer?.drawing);
+    const words = typeof answer?.say === "string" ? answer.say.trim() : "";
+    const equations = Array.isArray(answer?.equations)
+      ? answer.equations.filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, MOST_EQUATIONS)
+      : [];
+    // The app shows a line that is only a formula as an equation.
+    const say = [words, ...equations.map((x) => `$${x.replace(/(?<!\\)\$/g, "").trim()}$`)].join("\n").slice(0, MOST_LETTERS);
     const page = mayLink && pages.find(({ name }) => name === answer?.page)?.name;
     if (answer?.is_math === false) return { isNewProblem: false, message: null };
+    const isNewProblem = stopsAtNew && answer?.new_problem === true;
     return {
-      isNewProblem: stopsAtNew && answer?.new_problem === true,
+      isNewProblem,
       message: {
         who: "tutor",
-        text: say,
-        ...(drawing && { drawing }),
+        text: words ? say : "",
+        ...(!isNewProblem && await drawingOf(answer?.drawing)),
         ...(page && { page }),
         ...(typeof answer?.insight === "string" && { insight: answer.insight }),
       },
@@ -172,9 +225,9 @@ export const teach = async (
   };
   const problemWith = ({ message }: Reply) => {
     if (!message) return null;
-    const { text, drawing } = message;
+    const { text, figure } = message;
     if (!text) return "Your last draft was empty.";
-    const all = [text, drawing?.about ?? "", ...(drawing?.shapes ?? []).map((x) => x.text ?? "")].join("\n");
+    const all = [text, figure && wordsIn(figure)].join("\n");
     return notes && givesAway(all, notes.answer, known)
       ? `Your last draft had the answer in it, which the student hasn't said yet: "${text}" Ask for something smaller, without that number.`
       : null;
@@ -194,6 +247,11 @@ export const teach = async (
   const problem = problemWith(first) ??
     (REFUSES.test(first.message?.text ?? "")
       ? `Don't say what you won't do. Only ask your question. Your last draft was: "${first.message?.text}"`
+      : countWords(first.message?.text ?? "") > MOST_WORDS
+      ? `Your last draft was far too long for a child: "${first.message?.text}" Keep one idea and one question, in ` +
+        `${GOOD_WORDS} words or fewer. Let equations or the drawing say the rest.`
+      : first.message && !first.message.figure && WANTS_TO_SEE.test(said.at(-1) ?? "")
+      ? `The student asked to see it, and your last draft had no drawing: "${first.message.text}" Draw what you talk about.`
       : null);
   if (!problem) return checked(first);
   const second = await attempt(`\n\nWRITE IT AGAIN. ${problem}`);

@@ -116,10 +116,12 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 - **No student may use it yet.** First come a parent's yes, the privacy policy, and what the model's maker asks for children. Google doesn't allow Gemini for people under 18.
 - It answers only math. To anything else it says nothing at all, not even that it can't answer (the owner's wish, December 27, 2026).
 - `solve.ts` works a problem out twice in private before the tutor speaks, and checks it with the function `problems` where a trick fits. `teach.ts` writes the next words, and `answer.ts` stops them if they give the answer away before the student said it.
+- **Few words, equations and drawings** (the owner's wish, December 27, 2026): about 25 words a message, which `teach.ts` checks, algebra on lines of its own, and a drawing wherever seeing helps.
+- `drawing.ts` draws. The model names points and shapes in the lines of `@draw`, with colors and functions such as `square(a, b)` or `overlap(…)`, and the code works out every place and moves labels to free spots. `picture.ts` draws a new problem's own picture, also from a photo, and has the model correct a drawing that fails. The colors are only for the tutor: test questions don't use them.
 - The model is a name in the table. `gateway.ts` reaches most of them with one key, the function secret `AI_GATEWAY_API_KEY`. `gemini.ts` is used only without that key, with `GEMINI_API_KEY`.
 - To try it without the owner's account, or to see what is left to spend: `insert into private.tutor_passes default values returning id`, then `curl -H "x-tutor-pass: <id>" https://uhfwvrttwkpkezltxzpv.supabase.co/functions/v1/tutor/credit`, or `POST /tutor/try` (see `handler.ts`). A pass is good for a day. Tries are saved nowhere, but cost money and count for the day's limit.
 - Photos go to the model and aren't kept. Conversations are in `tutor_chats`, and go with the account.
-- Deploy it with `verify_jwt` off, like the others: it checks the sign-in itself. It imports `contest/rest.ts` and `problems/retry.ts`.
+- Deploy it with `verify_jwt` off, like the others: it checks the sign-in itself. It imports `contest/rest.ts` and, from `problems`, `retry.ts`, `figure.ts`, `language.ts` and `number.ts`.
 
 ## Emails to the owner
 

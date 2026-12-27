@@ -16,6 +16,7 @@
 // No student may use it yet: the makers of the models have rules about children, and so does the law.
 
 import { type Model, ModelError, type Photo } from "./model.ts";
+import { drawProblem } from "./picture.ts";
 import { type Engine, type Notes, solve } from "./solve.ts";
 import { type Message, type Page, teach, transcript } from "./teach.ts";
 
@@ -94,7 +95,7 @@ export const createHandler = (
   /** What the app may see: neither the answer nor what the tutor thinks of the student. */
   const show = ({ id, messages }: Chat, pages: Page[]) => ({
     id,
-    messages: messages.map(({ insight: _, page, ...message }) => {
+    messages: messages.map(({ insight: _, sketch: __, page, ...message }) => {
       const found = pages.find(({ name }) => name === page);
       return { ...message, ...(found && { page: found }) };
     }),
@@ -137,7 +138,18 @@ export const createHandler = (
     ];
     const pages = await store.pages();
     // Only the newest messages are about a new problem.
-    const solveIt = () => solve(model, engine, transcript(messages.slice(-6)), photo, timeLeft);
+    const solveIt = async () => {
+      const newest = transcript(messages.slice(-6));
+      const [solved, picture] = await Promise.all([
+        solve(model, engine, newest, photo, timeLeft),
+        drawProblem(model, newest, photo, timeLeft).catch((error) => {
+          // It only helps, so the tutor goes on without it.
+          console.error("the problem wasn't drawn", error);
+          return null;
+        }),
+      ]);
+      return solved && { ...solved, ...(picture && { picture }) };
+    };
     let notes = chat.notes ?? await solveIt();
     const next = (stopsAtNew: boolean) =>
       teach(model, setup.instructions, notes, messages, pages, photo, timeLeft, stopsAtNew);
