@@ -1803,9 +1803,11 @@ Deno.test("runs a general math contest beside number sense", async () => {
   same([progress.tests, progress.math_tests.map(({ score }: Ranked) => score)], [[], [10]]);
 });
 
-Deno.test("keeps general math contests to grades 6 to 8", async () => {
-  const { start } = setUp({ subject: "math", level: "middle", minutes: 40 });
-  same((await start("ann")).status, 403);
+Deno.test("keeps each general math contest to the grades of its level", async () => {
+  const middle = setUp({ subject: "math", level: "middle", minutes: 40 });
+  same((await middle.start("ann")).status, 403);
+  const elementary = setUp({ subject: "math", level: "elementary", minutes: 40 });
+  same((await elementary.start("ann")).status, 200);
 });
 
 Deno.test("keeps how long each question took", async () => {
