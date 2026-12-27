@@ -139,6 +139,10 @@ type Earlier = Pick<Question, "name" | "question" | "choices" | "written" | "mad
 /** What a place in the test allows, whatever comes before it. Null where it is taken. */
 type Place = { suited: Version[]; recentTricks: Set<string> } | null;
 
+/** Whether a version of this trick made the question. A question without a page names only its part. */
+const isFrom = ({ trick, makers }: Version, question: Earlier[number]) =>
+  [trick, ...makers.map(({ name }) => name)].includes(trickOf(question));
+
 const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[], length: number) =>
   Array.from({ length }, (_, i): Place => {
     const place = i + 1;
@@ -146,7 +150,7 @@ const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[], 
     const around = recent.flatMap((test) => test.slice(Math.max(0, i - NEAR), place + NEAR));
     return {
       suited: versions.filter((x) =>
-        x.from <= place && place <= x.to && !recent.some((test) => test[i] && trickOf(test[i]) === x.trick)
+        x.from <= place && place <= x.to && !recent.some((test) => test[i] && isFrom(x, test[i]))
       ),
       recentTricks: new Set(around.map(trickOf)),
     };

@@ -564,12 +564,15 @@ const estimateSquare = (n: number): [Step[], number] | null => {
 };
 
 /** What a number that isn't its own rounding costs: nobody thinks of 1700 for 1519. */
-const UNEXPECTED = 1.3;
-/** Whether `n` rounds to `near`, up or down: 1519 to 1500, 1600, 1000 or 2000. */
-const isRounding = (n: number, near: number) => {
-  const unit = 10 ** zerosOf(near);
-  return near === n || near === Math.floor(n / unit) * unit || near === Math.ceil(n / unit) * unit;
+const UNEXPECTED = 2.5;
+/** `n` rounded down and up with `digits` digits, and to a 5 at the end: 24 is about 25. */
+const roundings = (n: number, digits: number) => {
+  const unit = 10 ** Math.max(0, String(Math.round(n)).length - digits);
+  return [unit, unit / 2].flatMap((x) => [Math.floor(n / x) * x, Math.ceil(n / x) * x]);
 };
+/** Whether `n` rounds to `near`, up or down: 1519 to 1500, 1600, 1000 or 2000. */
+const isRounding = (n: number, near: number) =>
+  near === n || [1, 2, digitsOf(near)].some((digits) => roundings(n, digits).includes(near));
 
 /** Two round numbers with about the same product: 540 × 84 is about 500 × 90. */
 const roundTwo = (factors: number[], exact: number) => {
@@ -578,13 +581,14 @@ const roundTwo = (factors: number[], exact: number) => {
   const pairs = [[a, b], [b, a]].flatMap(([x, y], i) =>
     [1, 2].flatMap((digits) => {
       const round = shorten(x, digits);
-      return [y, shorten(y, 1), shorten(y, 2), shorten(exact / round, 1), shorten(exact / round, 2)]
+      const other = exact / round;
+      return [y, ...roundings(y, 1), ...roundings(y, 2), shorten(other, 1), shorten(other, 2)]
         .map((other) => i ? [other, round] : [round, other]);
     })
   ).filter((pair) => pair.every((n) => n > 0 && Number.isInteger(n)));
   // Few digits are easy to multiply, and a number that moves little is easy to find.
   const costOf = (near: number[]) =>
-    1.5 * digitsOf(near[0]) * digitsOf(near[1]) + 10 * moved(factors, near) +
+    1.5 * digitsOf(near[0]) * digitsOf(near[1]) + 14 * moved(factors, near) +
     UNEXPECTED * near.filter((x, i) => !isRounding(factors[i], x)).length;
   const error = ([x, y]: number[]) => Math.abs(x * y - exact);
   return pairs.filter(([x, y]) => isClose(x * y, exact)).sort((x, y) => costOf(x) - costOf(y))[0] ??
@@ -699,7 +703,7 @@ const estimateQuotient = (a: number, b: number): [Step[], number] => {
         const answer = roundTo(quotient, unit);
         const near = answer * divisor;
         // 14000 ÷ 28 is easy, and 16650 ÷ 37 is not.
-        const isHard = divisor % 10 === 0 ? 0 : unit === 100 ? 2.5 : 5;
+        const isHard = divisor % 10 === 0 || digitsOf(answer) === 1 ? 0 : unit === 100 ? 2.5 : 5;
         return {
           divisor,
           answer,
@@ -1098,7 +1102,7 @@ const estimateHeight = (side: number): [Step[], number] => {
   return [
     [
       step(
-        "The height is √3 ÷ 2 times the side, and that is about .87. It is almost the whole side without an eighth.",
+        "The height is √3 ÷ 2 times the side, and that is about .87. That is almost 7/8, so an eighth of the side is missing.",
         `1 - ${frac(1, 8)} = ${frac(7, 8)} ≈ .87`,
       ),
       step(
