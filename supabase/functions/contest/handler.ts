@@ -55,8 +55,8 @@ import {
   signInMail,
 } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
-import type { Methods } from "../problems/steps.ts";
-import { stepsFor } from "./plain.ts";
+import { type Methods, sendSolutions } from "../problems/steps.ts";
+import { solutionsFor } from "./plain.ts";
 import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
@@ -934,7 +934,7 @@ export const createHandler = (
       questions: questions.map(withoutNumbers),
       answers,
       /** For each miss, how to work it out, or null without steps. */
-      steps: questions.map((x, i) => isMiss(i) ? stepsFor(known, x) : null),
+      ...sendSolutions(questions.map((x, i) => isMiss(i) ? solutionsFor(known, x) : null)),
     };
   };
 
@@ -1135,7 +1135,7 @@ export const createHandler = (
     return {
       ...showPrint(print),
       /** For each question, how to work it out, or null without steps. */
-      steps: print.questions.map((question) => stepsFor(known, question)),
+      ...sendSolutions(print.questions.map((question) => solutionsFor(known, question))),
     };
   };
 

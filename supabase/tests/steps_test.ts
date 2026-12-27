@@ -2,7 +2,7 @@
 
 import { deepStrictEqual as same, throws } from "node:assert/strict";
 import { Generator, type Trick } from "../functions/problems/generator.ts";
-import { compileWays, methodsOf, solve, trySolve } from "../functions/problems/steps.ts";
+import { compileWays, methodsOf, sendSolutions, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
 
 const TIMES_12 = String.raw`
   @match times(a, 12)
@@ -33,6 +33,11 @@ const TO_BASE = `
   @step From {b} to 10.
 `;
 const byTable = (ways: string) => ({ ways, parts: [] });
+/** The steps of the first way. */
+const solve = (...x: Parameters<typeof solveAll>) => {
+  const solutions = solveAll(...x);
+  return solutions && solutions[0].steps;
+};
 const problem = (question: string, answer: string, units = "") => ({ question, answer, units });
 
 Deno.test("works out a problem with the first way that fits", () => {
@@ -44,6 +49,22 @@ Deno.test("works out a problem with the first way that fits", () => {
     { do: "Split 12 into 10 and 2.", math: ["$34 \\times 10 = 340$", "$34 \\times 2 = 68$"] },
     { do: "Add.", math: ["$340 + 68 = 408$"], soFar: "[408]" },
   ]);
+});
+
+Deno.test("names the trick, and shows another way beside it", () => {
+  const start = "@match times(a, b)\n@answer {a * b}\n";
+  const names = (ways: string, title?: string) =>
+    solveAll({ title, ways: start + ways, parts: [] }, problem("$7 \\times 12$", "$84$"))
+      ?.map(({ name, steps }) => [name, steps.length]);
+  same(names("@step Go."), [[undefined, 1]]);
+  same(names("@step Go.", "Times 12"), [["Times 12", 1]]);
+  // A way that isn't the trick has no name.
+  same(names("@name\n@step Go.", "Times 12"), [[undefined, 1]]);
+  const both = "@step Split it.\n@step Add.\n@name {f\"Easier here: {a} × {b}\"}\n@step {\"\" if b > 12 else \"Know it.\"}";
+  same(names(both, "Times 12"), [["Times 12", 2], ["Easier here: 7 × 12", 1]]);
+  // Left out when it has no steps.
+  same(names(both.replace("b > 12", "b > 11"), "Times 12"), [["Times 12", 2]]);
+  same(sendSolutions([[{ name: "A", steps: [] }, { steps: [] }], null]).steps, [[], null]);
 });
 
 Deno.test("reads a base that stands in the units", () => {

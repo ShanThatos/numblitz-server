@@ -32,9 +32,18 @@ import { compileTemplate, GLOBALS, newVars, type Scope } from "./language.ts";
 import { Num } from "./number.ts";
 import { readQuestion } from "./question.ts";
 import { compilePattern, matches, type Pattern } from "./search.ts";
-import { compileLines, type Line, readLines, runLines, type Source, type Step, tidy } from "./ways.ts";
+import {
+  compileLines,
+  type Line,
+  readLines,
+  runLines,
+  type Solution,
+  type Source,
+  type Step,
+  tidy,
+} from "./ways.ts";
 
-export type { Step, Test };
+export type { Solution, Step, Test };
 
 /** What someone must have to see the steps: the problem and its answer. */
 export interface Solved {
@@ -48,6 +57,8 @@ export interface Solved {
 
 /** How to solve the problems of one trick. */
 export interface Methods {
+  /** What people call the trick, on its page and above its steps. */
+  title?: string;
   /** Its row in the table `trick_steps`. */
   ways?: string;
   /** Its parts that have a @read. */
@@ -107,7 +118,12 @@ const textOf = ({ question, units, choices }: Solved) => ({
   choices: choices ?? [],
 });
 
-const solveByTable = (code: string, problem: Solved, test: Test): Step[] | null => {
+const solveByTable = (
+  code: string,
+  problem: Solved,
+  test: Test,
+  title?: string,
+): Solution[] | null => {
   const reading = readQuestion(withUnits(problem));
   if (!reading) return null;
   for (const { pattern, answer, lines } of waysOf(code))
@@ -118,22 +134,22 @@ const solveByTable = (code: string, problem: Solved, test: Test): Step[] | null 
           throw new Error("steps can't be random");
         },
       };
-      const steps: Step[] = [];
-      if (!runLines(lines, scope, steps)) continue;
-      return answer(scope) === answerOf(problem) ? tidy(steps) : null;
+      const solutions: Solution[] = [];
+      if (!runLines(lines, scope, solutions)) continue;
+      return answer(scope) === answerOf(problem) ? tidy(solutions, title) : null;
     }
   return null;
 };
 
 /** `undefined` when it isn't a problem of these parts. */
-const solveByTrick = (parts: Trick[], problem: Solved, test: Test) => {
+const solveByTrick = ({ parts, title }: Methods, problem: Solved, test: Test) => {
   const answer = answerOf(problem);
   const { made } = problem;
   const maker = made && parts.find(({ name }) => name === made.by);
   if (maker) {
     try {
-      const steps = solveFrom(maker, savedNumbers(maker, made), answer, test);
-      if (steps !== undefined) return steps;
+      const solutions = solveFrom(maker, savedNumbers(maker, made), answer, test, title);
+      if (solutions !== undefined) return solutions;
     } catch (error) {
       // The trick may have changed since then, and its text can still be read.
       console.warn(`${made.by}: can't use the saved numbers`, error);
@@ -143,29 +159,42 @@ const solveByTrick = (parts: Trick[], problem: Solved, test: Test) => {
   if (!reading) return undefined;
   for (const part of parts) {
     const readings = readNumbers(part, (x) => matches(x, reading.question, {}), textOf(problem));
-    const steps = solveFrom(part, readings, answer, test);
-    if (steps !== undefined) return steps;
+    const solutions = solveFrom(part, readings, answer, test, title);
+    if (solutions !== undefined) return solutions;
   }
   return undefined;
 };
 
-/** `null` when no way fits, or when it doesn't lead to the answer. */
+/**
+ * How to work out a problem, mostly in one way, and in another one too where that is as easy. `null`
+ * when no way fits, or when it doesn't lead to the answer.
+ */
 export const solve = (
-  { ways, parts }: Methods,
+  methods: Methods,
   problem: Solved,
   test: Test = "number sense",
-): Step[] | null => {
-  const steps = parts.length ? solveByTrick(parts, problem, test) : undefined;
-  if (steps !== undefined) return steps;
-  return ways ? solveByTable(ways, problem, test) : null;
+): Solution[] | null => {
+  const { ways, parts, title } = methods;
+  const solutions = parts.length ? solveByTrick(methods, problem, test) : undefined;
+  if (solutions !== undefined) return solutions;
+  return ways ? solveByTable(ways, problem, test, title) : null;
 };
+
+/** What the apps get, for each problem: `null` where only the answer helps. */
+export const sendSolutions = (solutions: (Solution[] | null)[]) => ({
+  solutions,
+  /** Only the first way, without its name, for iPhone apps from before 2027. */
+  steps: solutions.map((ways) => ways?.[0]?.steps ?? null),
+});
 
 /** `ways` is the trick's row in `trick_steps`, if it has one. */
 export const methodsOf = (
   tricks: Map<string, Trick>,
   ways: string | undefined,
   name: string,
+  title?: string,
 ): Methods => ({
+  title,
   ways,
   parts: partsOf(tricks, name).filter((part) => {
     try {
@@ -183,7 +212,7 @@ export const trySolve = (
   methods: Methods | undefined,
   problem: Solved,
   test?: Test,
-): Step[] | null => {
+): Solution[] | null => {
   if (!methods) return null;
   try {
     return solve(methods, problem, test);
