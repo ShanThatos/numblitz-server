@@ -337,10 +337,10 @@ const buildOnce = (
   }
 
   /** How the test asks a problem. Null if it can't. */
-  const ask = (problem: Question): Question | null => {
+  const ask = (problem: Question, wrong?: Asked["wrong"]): Question | null => {
     if (!isMath) return problem;
     const [solution] = solutionsFor(steps, problem, "choices") ?? [];
-    const asked = withChoices(problem, solution?.steps ?? null, random);
+    const asked = withChoices(problem, solution?.steps ?? null, random, wrong);
     return asked && !problem.choices ? { ...asked, written: problem.answer } : asked;
   };
 
@@ -348,7 +348,7 @@ const buildOnce = (
     const generators = version.makers.map((maker) => new Generator(maker, random));
     let repeats = 0;
     for (let tries = 0; tries < QUESTION_TRIES && repeats < SENTENCE_TRIES; tries++) {
-      const { problem: asked, key, made } = pick(generators, random).generate();
+      const { problem: asked, key, made, wrong } = pick(generators, random).generate();
       const problem = isMath ? asked : withoutChoices(asked);
       if (!problem) continue;
       if (parts.has(partsOf(problem)) || key && keys.some((x) => x && equal(x, key))) continue;
@@ -365,7 +365,7 @@ const buildOnce = (
         ...problem,
         name: version.hasPage === false ? NO_TRICK : version.trick,
         ...(made && { made }),
-      });
+      }, wrong);
       if (!question) continue;
       parts.add(partsOf(problem));
       if (sentence) sentences.add(sentence);

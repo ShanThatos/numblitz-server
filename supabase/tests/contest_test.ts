@@ -42,6 +42,7 @@ import {
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
 import { solutionsFor, solvePlain } from "../functions/contest/plain.ts";
+import { Generator } from "../functions/problems/generator.ts";
 import type { Solution } from "../functions/problems/steps.ts";
 import {
   MOST_TRICKS,
@@ -468,7 +469,15 @@ Deno.test("makes wrong choices that look like the answer", () => {
   // Among round numbers, 3199 would stand out.
   every(ask("$200 \\times 16$", "$3200$"), /0\$$/);
   const signed = ask("If $3x - 4 = -19$, what is $x$?", "$-5$");
-  ok(signed.every(({ choices }) => choices!.includes("$5$")));
+  // The opposite comes often, but not always, or the answer would always be one of two opposites.
+  const opposites = signed.filter(({ choices }) => choices!.includes("$5$")).length;
+  ok(opposites > 10 && opposites < 50, `${opposites} of 50 have the opposite`);
+  // The sign alone tells nothing, and neither does which number comes with its opposite.
+  const pairs = signed.filter((x) => numbers(x).some((n) => n > 0 && n !== 5 && numbers(x).includes(-n)));
+  ok(pairs.length > 10, `only ${pairs.length} of 50 have another pair`);
+  every(ask("What is the positive root of $x^2 - 4x - 96 = 0$?", "$12$"), /^\$\d+\$$/);
+  // Beside 30 edges, nobody would believe 3 or 300.
+  every(ask("How many edges does a regular icosahedron have?", "$30$"), /^\$[1-6]\d\$$/);
   every(ask("How many are left?", "$5$"), /^\$\d+\$$/);
   // A number of any place can be right, not mostly the one in the middle.
   const places = new Set(ask("How many are there?", "$52$").map(({ choices }) =>
@@ -479,12 +488,59 @@ Deno.test("makes wrong choices that look like the answer", () => {
   const work = [{ do: "Add.", math: ["$20 + 17 = 37$"] }, { do: "Double it.", math: ["$37 \\times 2 = 74$"] }];
   const problem = { name: "x", question: "$(20 + 17) \\times 2$", choices: null, answer: "$74$", format: "number", units: "", rtl: false, any_form: false };
   const made = Array.from({ length: 50 }, () => withChoices(problem, work, secureRandomInt)!.choices!);
-  ok(made.filter((choices) => choices.includes("$37$")).length > 25);
+  ok(made.filter((choices) => choices.includes("$37$")).length > 12);
   // It keeps a problem's own choices, but only if there are five.
   const own = { ...problem, answer: "B", choices: ["a", "b", "c", "d", "e"], format: "multiplechoice" };
   same(withChoices(own, null, secureRandomInt), own);
   same(withChoices({ ...own, choices: ["a", "b"] }, null, secureRandomInt), null);
   same(withChoices({ ...problem, answer: "$x + 1$" }, null, secureRandomInt), null);
+});
+
+Deno.test("doesn't give the answer away by how close the choices are to each other", () => {
+  // Picks the choice that most others look made from: 1, 2, 5, 10, 20 away, or twice as large.
+  const guess = (values: number[]) => {
+    const near = values.map((x) =>
+      values.filter((y) => x !== y && (/^[125]0*$/.test(`${Math.abs(x - y)}`) || x === 2 * y || y === 2 * x)).length
+    );
+    const best = values.filter((_, i) => near[i] === Math.max(...near));
+    return best[secureRandomInt(best.length)];
+  };
+  let right = 0;
+  for (let i = 0; i < 1000; i++) {
+    const answer = 40 + secureRandomInt(300);
+    const problem = { name: "x", question: "How many are left?", choices: null, answer: `$${answer}$`, format: "number", units: "", rtl: false, any_form: false };
+    if (guess(withChoices(problem, null, secureRandomInt)!.choices!.map((x) => +x.slice(1, -1))) === answer) right++;
+  }
+  // Blind guesses are right 200 times.
+  ok(right < 330, `${right} of 1000 guesses are right`);
+});
+
+Deno.test("takes the wrong choices that a trick names first", () => {
+  const ducks = maker(
+    "ducks",
+    "@var a = rand(3, 7)\n@textquestion $10$ ducks and geese. How many are ducks?\n@given a\n@answer {a}\n" +
+      "@way\n@step Count.\n@wrong [10 - a, a]\n@wrong [x for x in range(1, 10) if x != 2]",
+  );
+  const generator = new Generator(ducks);
+  const seen = new Set<string>();
+  for (let i = 0; i < 100; i++) {
+    const { problem, wrong } = generator.generate();
+    const { choices } = withChoices(problem, null, secureRandomInt, wrong)!;
+    const other = `$${10 - Number(problem.answer.slice(1, -1))}$`;
+    ok(choices!.includes(other), "the first list comes first");
+    same(new Set(choices).size, 5);
+    ok(!choices!.includes("$2$") && choices!.every((x) => /^\$\d\$$/.test(x)), `${choices}`);
+    choices!.forEach((x) => seen.add(x));
+  }
+  same(seen.size, 8);
+  // Too few are filled up with small slips. A decimal can stand beside whole numbers if the trick says so.
+  const few = { ...ducks, code: ducks.code.replace(/@wrong[^]*/, "@wrong [a + 1 / 2]") };
+  const { problem, wrong } = new Generator(few).generate();
+  const mixed = withChoices(problem, null, secureRandomInt, wrong)!.choices!;
+  same(mixed.filter((x) => /^\$\d\.5\$$/.test(x)).length, 1);
+  ok(mixed.every((x) => /^\$\d+(\.5)?\$$/.test(x)), `${mixed}`);
+  // Only general math has choices, so a test in number sense never shows them.
+  same(problem.choices, null);
 });
 
 Deno.test("makes each test different from the latest ones", () => {
