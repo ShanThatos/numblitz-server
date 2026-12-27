@@ -2,6 +2,7 @@
 // The result says what is asked, so that search rules can match it.
 
 import { Num } from "./number.ts";
+import { readStrategy } from "./strategies.ts";
 
 /** What is asked: `times(32, 25)` is `{ kind: "times", parts: [32, 25] }`. */
 export interface Question {
@@ -18,7 +19,7 @@ export interface Reading {
   shown: string;
 }
 
-const MAX_LENGTH = 160;
+const MAX_LENGTH = 300;
 
 const ask = (kind: string, ...parts: Part[]): Question => ({ kind, parts });
 const whole = (text: string | number) => new Num(BigInt(text));
@@ -1605,6 +1606,11 @@ export const readQuestion = (typed: string): Reading | null => {
   const joined = /\([\s-]*\d+\s*,|\bterm\b|common|gcd|gcf|hcf|lcm|mean|average|median|range|quartile/.test(text)
     ? text
     : text.replace(/\b\d{1,3}(,\d{3})+\b(?!,)/g, (number) => number.replace(/,/g, ""));
+  const strategy = readStrategy(joined);
+  if (strategy) {
+    const [kind, numbers, shown] = strategy;
+    return { question: ask(kind, ...numbers.map(whole)), shown };
+  }
   for (const [pattern, read] of READERS) {
     const m = pattern.exec(joined);
     const reading = m && read(m, typed);
