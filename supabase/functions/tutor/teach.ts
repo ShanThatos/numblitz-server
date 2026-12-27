@@ -1,7 +1,7 @@
 // The tutor's next words. How it teaches is private: those instructions are in the database, in
 // private.tutor_setup, never in this repo.
 
-import { givesAway, says } from "./answer.ts";
+import { givesAway, says, withoutChoices } from "./answer.ts";
 import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, SKETCH_SCHEMA, wordsIn } from "./drawing.ts";
 import type { Model, Photo } from "./model.ts";
 import { makeDrawable } from "./picture.ts";
@@ -167,10 +167,11 @@ export const teach = async (
   stopsAtNew: boolean,
 ): Promise<Reply> => {
   const list = pages.map(({ name, title }) => `${name}: ${title}`).join("\n");
-  const said = messages.filter(({ who }) => who === "student").map((x) => x.text);
-  const known = [notes?.problem ?? "", ...said].join("\n");
+  const said = messages.filter(({ who }) => who === "student").map((x) => withoutChoices(x.text));
+  const asked = withoutChoices(notes?.problem ?? "");
+  const known = [asked, ...said].join("\n");
   // Models miss it when the answer comes early, and ask on as if it was wrong.
-  const isAnswered = !!notes && !says(notes.problem, notes.answer) &&
+  const isAnswered = !!notes && !says(asked, notes.answer) &&
     says(said.at(-1) ?? "", notes.answer) && !said.slice(0, -1).some((x) => says(x, notes.answer));
   const last = messages.findLast((x) => x.sketch)?.sketch;
   const picture = notes?.picture;
