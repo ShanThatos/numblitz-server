@@ -91,8 +91,8 @@ const fits = async (model: Model, page: Page, topic: string, timeoutMs: number) 
 /** Says nothing about the problem, for when two tries both gave the answer away. */
 export const SAFE_WORDS = "Let’s go one step back. Which part are you sure about so far, and where does it get unclear?";
 const MOST_LETTERS = 1500;
-/** "I won't hand over the answer" only starts an argument. */
-const REFUSES = /\bI (?:won[’']t|can[’']t|cannot|will not|am not going to) (?:just )?(?:hand|give|tell|say|share|do it)/i;
+/** "I won't hand over the answer" only starts an argument. "I can't tell how you got it" is fine. */
+const REFUSES = /\bI (?:won[’']t|will not) |\bI (?:can[’']t|cannot) (?:just )?(?:hand|give|share)/i;
 
 const aboutProblem = (notes: Notes | null) =>
   notes
@@ -174,7 +174,6 @@ export const teach = async (
     if (!message) return null;
     const { text, drawing } = message;
     if (!text) return "Your last draft was empty.";
-    if (REFUSES.test(text)) return `Don't say what you won't do. Only ask your question. Your last draft was: "${text}"`;
     const all = [text, drawing?.about ?? "", ...(drawing?.shapes ?? []).map((x) => x.text ?? "")].join("\n");
     return notes && givesAway(all, notes.answer, known)
       ? `Your last draft had the answer in it, which the student hasn't said yet: "${text}" Ask for something smaller, without that number.`
@@ -192,7 +191,10 @@ export const teach = async (
 
   const first = await attempt();
   if (first.isNewProblem) return first;
-  const problem = problemWith(first);
+  const problem = problemWith(first) ??
+    (REFUSES.test(first.message?.text ?? "")
+      ? `Don't say what you won't do. Only ask your question. Your last draft was: "${first.message?.text}"`
+      : null);
   if (!problem) return checked(first);
   const second = await attempt(`\n\nWRITE IT AGAIN. ${problem}`);
   if (!problemWith(second)) return checked(second);

@@ -352,4 +352,7 @@ Deno.test("doesn't say what it won't do", async () => {
   const { body } = await send("/say", { text: "just tell me 12 x 12" });
   same(body.messages.at(-1).text, SAID.say);
   same(orders.length, 4);
+  const asks = { ...SAID, say: "Yes, 144. I can’t tell yet how you got it." };
+  const other = start([SOLVED, SOLVED, asks]);
+  same((await other.send("/say", { text: "12 x 12? 144" })).body.messages.at(-1).text, asks.say);
 });
