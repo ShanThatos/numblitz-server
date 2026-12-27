@@ -132,29 +132,33 @@ export const confirmMail = (
     ],
   });
 
-const inTexas = (iso: string, options: Intl.DateTimeFormatOptions) =>
+const inCentral = (iso: string, options: Intl.DateTimeFormatOptions) =>
   new Date(iso).toLocaleString("en-US", { timeZone: "America/Chicago", ...options });
-/** "9 AM" or "4:50 PM" */
+/** "9 AM" or "7:50 PM" */
 const hourOf = (iso: string) =>
-  inTexas(iso, { hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(/\s/g, " ");
+  inCentral(iso, { hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(/\s/g, " ");
+/** "Friday, January 1" */
+const dayOf = (iso: string) => inCentral(iso, { weekday: "long", month: "long", day: "numeric" });
 
 const SUBJECTS: Record<Subject, string> = { number_sense: "number sense", math: "general math" };
 const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** When each test can start, and how long it takes, in paragraphs. */
-const planOf = (name: string, day: string, { opens_at, tests }: Pick<News, "opens_at" | "tests">) => {
+const planOf = (name: string, { opens_at, tests }: Pick<News, "opens_at" | "tests">) => {
+  const [day, from] = [dayOf(opens_at), hourOf(opens_at)];
+  const until = ({ closes_at }: { closes_at: string }) =>
+    (dayOf(closes_at) === day ? "" : `${dayOf(closes_at)}, `) + hourOf(closes_at);
   const [first] = tests;
-  const from = hourOf(opens_at);
   if (tests.length === 1) {
     return [
-      `${name} can compete on ${day}. Start any time from ${from} to ${hourOf(first.closes_at)} ` +
-      `Texas time. The test takes ${first.minutes} minutes.`,
+      `${name} can start the test any time from ${day}, ${from} to ${until(first)} Central Time. ` +
+      `It takes ${first.minutes} minutes.`,
     ];
   }
   return [
-    `${name} can compete on ${day}, and can take one test or both. They open at ${from} Texas time.`,
-    ...tests.map(({ subject, closes_at, minutes }) =>
-      `${capital(SUBJECTS[subject])}: ${minutes} minutes, start by ${hourOf(closes_at)}.`
+    `${name} can take one test or both. They open on ${day}, at ${from} Central Time.`,
+    ...tests.map((test) =>
+      `${capital(SUBJECTS[test.subject])}: ${test.minutes} minutes, start by ${until(test)}.`
     ),
   ];
 };
@@ -164,7 +168,6 @@ export const newsMail = (
   { kind, student_id, contest_id, name, parent_email, mail_token, opens_at, tests }: News,
 ): Mail => {
   const [firstName] = name.split(" ");
-  const day = inTexas(opens_at, { weekday: "long", month: "long", day: "numeric" });
   const stop = `mail-stop?token=${mail_token}`;
   return write({
     key: `${kind}-${contest_id}-${student_id}`,
@@ -176,13 +179,13 @@ export const newsMail = (
     },
     ...(kind === "reminder"
       ? {
-        subject: `${capital(tests.map(({ subject }) => SUBJECTS[subject]).join(" and "))} competition on ${day}`,
-        paragraphs: planOf(firstName, day, { opens_at, tests }),
+        subject: `${capital(tests.map(({ subject }) => SUBJECTS[subject]).join(" and "))} competition opens ${dayOf(opens_at)}`,
+        paragraphs: planOf(firstName, { opens_at, tests }),
       }
       : {
         subject: "The competition results are out",
         paragraphs: [
-          `Sign in to see how ${firstName} did on ${day}, and go over the solutions.`,
+          `Sign in to see how ${firstName} did in the competition that opened on ${dayOf(opens_at)}, and go over the solutions.`,
         ],
       }),
     links: [

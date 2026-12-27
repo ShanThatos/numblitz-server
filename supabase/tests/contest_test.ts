@@ -1158,7 +1158,7 @@ Deno.test("says when no more emails can go out today, and doesn't count that cod
     const { status, body } = await send();
     same([status, body.detail.replace(/\d+/, "N")], [
       429,
-      "We can't send more emails today. Try again after N PM Texas time",
+      "We can't send more emails today. Try again after N PM Central Time",
     ]);
   }
   same(codes, []);
@@ -1219,8 +1219,8 @@ const newsFor = (n: number, kind: News["kind"]): News => ({
   name: "Maya Patel",
   parent_email: `parent${n}@example.com`,
   mail_token: id(90),
-  opens_at: "2027-02-20T15:00:00+00:00",
-  tests: [{ subject: "number_sense", closes_at: "2027-02-20T22:50:00+00:00", minutes: 10 }],
+  opens_at: "2027-02-19T15:00:00+00:00",
+  tests: [{ subject: "number_sense", closes_at: "2027-02-21T01:50:00+00:00", minutes: 10 }],
 });
 
 Deno.test("reminds a parent, and says when results are out, without telling them", async () => {
@@ -1228,8 +1228,12 @@ Deno.test("reminds a parent, and says when results are out, without telling them
   news.push(newsFor(11, "reminder"), newsFor(11, "results"));
   same((await call(null, "/mail", {})).body, { done: true });
   const [reminder, results] = mails;
-  same(reminder.subject, "Number sense competition on Saturday, February 20");
-  ok(reminder.text.includes("from 9 AM to 4:50 PM Texas time. The test takes 10 minutes."));
+  same(reminder.subject, "Number sense competition opens Friday, February 19");
+  ok(reminder.text.startsWith(
+    "Maya can start the test any time from Friday, February 19, 9 AM to Saturday, February 20, 7:50 PM " +
+      "Central Time. It takes 10 minutes.\n\n",
+  ));
+  ok(results.text.includes("did in the competition that opened on Friday, February 19, and"));
   same(results.subject, "The competition results are out");
   for (const mail of mails) {
     ok(mail.text.includes("Maya ") && !mail.text.includes("Patel") && !mail.text.includes("play"));
@@ -1242,18 +1246,27 @@ Deno.test("reminds a parent, and says when results are out, without telling them
 Deno.test("names each test of the competition in the reminder", async () => {
   const { call, mails, news } = setUp();
   const reminder = newsFor(11, "reminder");
-  const math = { subject: "math" as const, closes_at: "2027-02-20T22:20:00+00:00", minutes: 40 };
+  const math = { subject: "math" as const, closes_at: "2027-02-21T01:20:00+00:00", minutes: 40 };
   news.push({ ...reminder, tests: [...reminder.tests, math] }, { ...reminder, tests: [math] });
   await call(null, "/mail", {});
   same(mails.map(({ subject }) => subject), [
-    "Number sense and general math competition on Saturday, February 20",
-    "General math competition on Saturday, February 20",
+    "Number sense and general math competition opens Friday, February 19",
+    "General math competition opens Friday, February 19",
   ]);
   ok(mails[0].text.startsWith(
-    "Maya can compete on Saturday, February 20, and can take one test or both. They open at 9 AM Texas time.\n\n" +
-      "Number sense: 10 minutes, start by 4:50 PM.\n\nGeneral math: 40 minutes, start by 4:20 PM.\n\n",
+    "Maya can take one test or both. They open on Friday, February 19, at 9 AM Central Time.\n\n" +
+      "Number sense: 10 minutes, start by Saturday, February 20, 7:50 PM.\n\n" +
+      "General math: 40 minutes, start by Saturday, February 20, 7:20 PM.\n\n",
   ));
-  ok(mails[1].text.includes("from 9 AM to 4:20 PM Texas time. The test takes 40 minutes."));
+  ok(mails[1].text.includes("to Saturday, February 20, 7:20 PM Central Time. It takes 40 minutes."));
+});
+
+Deno.test("names the day once when a competition is on one day", async () => {
+  const { call, mails, news } = setUp();
+  const tests = [{ subject: "math" as const, closes_at: "2027-02-19T22:20:00+00:00", minutes: 40 }];
+  news.push({ ...newsFor(11, "reminder"), tests });
+  await call(null, "/mail", {});
+  ok(mails[0].text.includes("from Friday, February 19, 9 AM to 4:20 PM Central Time. It takes"));
 });
 
 Deno.test("leaves emails for codes, and tries only what can still arrive again", async () => {
