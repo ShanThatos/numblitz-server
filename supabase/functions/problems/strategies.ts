@@ -218,6 +218,8 @@ const STRATEGIES: Strategy[] = [
   // Powers
   [/^(\d+) ?\^ ?\(?(-)? ?(\d)\/(\d)\)?$/, (_, m) =>
     ["fraction_power", m[2] ? [m[1], m[3], m[4], 1] : [m[1], m[3], m[4]], `${m[1]} to the power ${m[2] ? "−" : ""}${m[3]}/${m[4]}`]],
+  [/\bscientific notation\b/, (n) =>
+    n.length ? ["scientific", [n.length], "a number in scientific notation"] : null],
   [/^log ?_? ?(\d+)[ ,]+(\d+)$/, (n) => ["logarithm", n, `log base ${n[0]} of ${n[1]}`]],
 ];
 

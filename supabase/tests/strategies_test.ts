@@ -40,6 +40,7 @@ Deno.test("reads the problems of the strategy pages, also in other words", () =>
     ["How many divisors of 360 are perfect squares?", "divisors_squares(360)"],
     ["What day of the week will it be in 100 days?", "weekday(100)"],
     ["8^(2/3)", "fraction_power(8, 2, 3)"],
+    ["What is 45000 in scientific notation?", "scientific(1)"],
   ];
   same(cases.map(([typed]) => read(typed)), cases.map(([, expected]) => expected));
 });
