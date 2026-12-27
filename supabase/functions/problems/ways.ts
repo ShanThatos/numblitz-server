@@ -5,13 +5,15 @@
 //   @math ${b} - {x} = {b - x}$  its work, each line on its own
 //   @lines [f"${i}$" for i in range(x)]      the same, for a number of lines that changes
 //   @sofar __[{x}]               the answer's boxes so far, as in a lesson of numblitz-app
+//   @name Regular way            starts another solution. The first one has the trick's title, unless
+//                                it starts with a @name too. Without a name when it isn't the trick
 //   @var x = 100 - a
 //   @condition a < 100           without it, this way doesn't fit
 //   @if x > 9                    lines for some problems only. @else is optional
 //   @else
 //   @end
 //
-// A step or a line without any text is left out.
+// A step or a line without any text is left out, and so is a solution without steps.
 
 import {
   compileExpression,
@@ -29,8 +31,15 @@ export interface Step {
   soFar?: string;
 }
 
+/** One way to work out a problem, from beginning to end. */
+export interface Solution {
+  /** Its heading, such as the title of its trick. Without it, no trick was used. */
+  name?: string;
+  steps: Step[];
+}
+
 /** `false` when the way doesn't fit. */
-export type Line = (scope: Scope, steps: Step[]) => boolean | void;
+export type Line = (scope: Scope, solutions: Solution[]) => boolean | void;
 
 const NAME = /^([A-Za-z_]\w*)\s*=(?!=)(.*)$/s;
 
@@ -41,8 +50,8 @@ export const compileVar = (text: string) => {
   return { name, value: compileExpression(source) };
 };
 
-const lastOf = (steps: Step[]) => {
-  const step = steps.at(-1);
+const lastOf = (solutions: Solution[]) => {
+  const step = solutions.at(-1)?.steps.at(-1);
   if (!step) throw new Error("this line needs a @step before it");
   return step;
 };
@@ -58,28 +67,35 @@ const LINES: Record<string, (text: string) => Line> = {
       scope.vars[name] = value(scope);
     };
   },
+  name: (text) => {
+    const name = compileTemplate(text);
+    return (scope, solutions) => {
+      solutions.push({ name: name(scope), steps: [] });
+    };
+  },
   step: (text) => {
     const words = compileTemplate(text);
-    return (scope, steps) => {
-      steps.push({ do: words(scope), math: [] });
+    return (scope, solutions) => {
+      if (!solutions.length) solutions.push({ steps: [] });
+      solutions[solutions.length - 1].steps.push({ do: words(scope), math: [] });
     };
   },
   math: (text) => {
     const line = compileTemplate(text);
-    return (scope, steps) => {
-      lastOf(steps).math.push(line(scope));
+    return (scope, solutions) => {
+      lastOf(solutions).math.push(line(scope));
     };
   },
   lines: (text) => {
     const lines = compileExpression(text);
-    return (scope, steps) => {
-      lastOf(steps).math.push(...[...iterate(lines(scope))].map((line) => show(line)));
+    return (scope, solutions) => {
+      lastOf(solutions).math.push(...[...iterate(lines(scope))].map((line) => show(line)));
     };
   },
   sofar: (text) => {
     const boxes = compileTemplate(text);
-    return (scope, steps) => {
-      lastOf(steps).soFar = boxes(scope);
+    return (scope, solutions) => {
+      lastOf(solutions).soFar = boxes(scope);
     };
   },
 };
@@ -89,7 +105,7 @@ export interface Source {
   name: string;
   text: string;
 }
-const WITHOUT_TEXT = ["way", "else", "end"];
+const WITHOUT_TEXT = ["way", "else", "end", "name"];
 
 /** The lines of a trick. Empty ones and comments, which start with #, are left out. */
 export const readLines = (code: string): Source[] =>
@@ -104,8 +120,8 @@ export const readLines = (code: string): Source[] =>
       return { name, text };
     });
 
-export const runLines = (lines: Line[], scope: Scope, steps: Step[]) =>
-  lines.every((line) => line(scope, steps) !== false);
+export const runLines = (lines: Line[], scope: Scope, solutions: Solution[]) =>
+  lines.every((line) => line(scope, solutions) !== false);
 
 export const compileLines = (sources: Source[]): Line[] => {
   let at = 0;
@@ -123,7 +139,7 @@ export const compileLines = (sources: Source[]): Line[] => {
         if (hasElse) at++;
         const other = hasElse ? block(true) : [];
         if (sources[at].name !== "end") throw new Error("an @if can have only one @else");
-        lines.push((scope, steps) => runLines(truthy(test(scope)) ? then : other, scope, steps));
+        lines.push((scope, solutions) => runLines(truthy(test(scope)) ? then : other, scope, solutions));
       } else if (Object.hasOwn(LINES, name)) lines.push(LINES[name](text));
       else throw new Error(`cannot read the line "@${name} ${text}"`);
     }
@@ -133,8 +149,13 @@ export const compileLines = (sources: Source[]): Line[] => {
   return block(false);
 };
 
-/** Without the steps and lines that have no text. */
-export const tidy = (steps: Step[]): Step[] =>
-  steps
-    .filter((step) => step.do)
-    .map((step) => ({ ...step, math: step.math.filter(Boolean) }));
+/** Without the steps and lines that have no text. `title` is the trick's own. */
+export const tidy = (solutions: Solution[], title = ""): Solution[] =>
+  solutions
+    .map(({ name = title, steps }) => ({
+      ...(name && { name }),
+      steps: steps
+        .filter((step) => step.do)
+        .map((step) => ({ ...step, math: step.math.filter(Boolean) })),
+    }))
+    .filter(({ steps }) => steps.length);

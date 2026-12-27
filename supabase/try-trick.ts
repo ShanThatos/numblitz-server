@@ -6,7 +6,7 @@
 // that a problem somebody typed gets the solution that its trick has.
 
 import { Generator, type Test, type Trick } from "./functions/problems/generator.ts";
-import { solve, type Step } from "./functions/problems/steps.ts";
+import { type Solution, solve } from "./functions/problems/steps.ts";
 
 const PROBLEMS = 3000;
 const MOST_SHOWN = 12;
@@ -16,13 +16,18 @@ if (!file) throw new Error("which file has the trick?");
 const trick: Trick = { name: "trick", code: await Deno.readTextFile(file), format, units: "", rtl: false };
 const methods = { parts: [trick] };
 
-const show = (steps: Step[] | null) =>
-  steps?.map(({ do: words, math, soFar }, i) =>
-    [`${i + 1}. ${words}`, ...math, ...(soFar ? [soFar] : [])].join("\n     ")
-  ).join("\n  ") ?? "Only the answer.";
+const show = (solutions: Solution[] | null) =>
+  solutions?.flatMap(({ name, steps }) => [
+    ...(name ? [name] : []),
+    ...steps.map(({ do: words, math, soFar }, i) =>
+      [`${i + 1}. ${words}`, ...math, ...(soFar ? [soFar] : [])].join("\n     ")
+    ),
+  ]).join("\n  ") ?? "Only the answer.";
 /** Problems that differ only in their numbers look alike. */
-const shapeOf = (steps: Step[] | null) =>
-  JSON.stringify(steps?.map((step) => [step.do, step.math.length]) ?? null).replace(/\d+/g, "#");
+const shapeOf = (solutions: Solution[] | null) =>
+  JSON.stringify(
+    solutions?.map(({ name, steps }) => [name, steps.map((step) => [step.do, step.math.length])]) ?? null,
+  ).replace(/\d+/g, "#");
 
 const generator = new Generator(trick, undefined, (error) => console.warn("skipped one attempt:", error));
 const shapes = new Set<string>();

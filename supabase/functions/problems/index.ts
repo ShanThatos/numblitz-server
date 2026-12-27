@@ -9,7 +9,7 @@
 import { generateQuiz, partsOf, type Trick } from "./generator.ts";
 import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
-import { methodsOf, type Solved, trySolve } from "./steps.ts";
+import { methodsOf, sendSolutions, type Solved, trySolve } from "./steps.ts";
 
 const MAX_AMOUNT = 50;
 const MAX_TEXT = 1000;
@@ -61,6 +61,11 @@ const loadSearchRules = cachedRows(
     rows.map(({ rules, trick }) => ({ name: trick.name, rules })),
 );
 
+const loadTitles = cachedRows(
+  "tricks_view?select=name,title",
+  (rows: { name: string; title: string }[]) => new Map(rows.map((x) => [x.name, x.title])),
+);
+
 const loadWays = cachedRows(
   "trick_steps?select=code,trick:mathgen_models!inner(name)&trick.hidden=is.false",
   (rows: { code: string; trick: { name: string } }[]) =>
@@ -87,11 +92,17 @@ const steps = async (request: Request) => {
     problems.length <= MAX_AMOUNT && problems.every(isSolved);
   if (!isFine) return reply({ detail: "The problems can't be read" }, 422);
   try {
-    const [tricks, ways] = await Promise.all([loadTricks(), loadWays()]);
+    const [tricks, ways, titles] = await Promise.all([
+      loadTricks(),
+      loadWays(),
+      loadTitles(),
+    ]);
     // Hidden tricks are unfinished, or parts of a group.
     const isShown = tricks.get(trick)?.hidden === false;
-    const methods = isShown ? methodsOf(tricks, ways.get(trick), trick) : undefined;
-    return reply({ steps: problems.map((problem) => trySolve(methods, onlyText(problem))) });
+    const methods = isShown
+      ? methodsOf(tricks, ways.get(trick), trick, titles.get(trick))
+      : undefined;
+    return reply(sendSolutions(problems.map((problem) => trySolve(methods, onlyText(problem)))));
   } catch (error) {
     console.error("steps", error);
     return reply({ detail: "Internal Server Error" }, 500);

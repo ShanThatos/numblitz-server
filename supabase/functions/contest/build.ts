@@ -23,7 +23,7 @@ import type { Methods } from "../problems/steps.ts";
 import { withChoices } from "./choices.ts";
 import { makeEstimates } from "./estimate.ts";
 import { makeFractions } from "./fractions.ts";
-import { stepsFor } from "./plain.ts";
+import { solutionsFor } from "./plain.ts";
 import { makeWarmups } from "./warmup.ts";
 
 export const TEST_LENGTH = 80;
@@ -244,7 +244,8 @@ const buildOnce = (
   /** How the test asks a problem. Null if it can't. */
   const ask = (problem: Question): Question | null => {
     if (!isMath) return problem;
-    const asked = withChoices(problem, stepsFor(steps, problem, "choices"), random);
+    const [solution] = solutionsFor(steps, problem, "choices") ?? [];
+    const asked = withChoices(problem, solution?.steps ?? null, random);
     return asked && !problem.choices ? { ...asked, written: problem.answer } : asked;
   };
 

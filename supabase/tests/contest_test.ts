@@ -37,7 +37,8 @@ import {
 } from "../functions/contest/handler.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
-import { solvePlain, stepsFor } from "../functions/contest/plain.ts";
+import { solutionsFor, solvePlain } from "../functions/contest/plain.ts";
+import type { Solution } from "../functions/problems/steps.ts";
 import {
   MOST_TRICKS,
   type Quiz,
@@ -72,6 +73,9 @@ const VERSIONS: Version[] = Array.from({ length: 45 }, (_, i) =>
 const MATH_VERSIONS = VERSIONS.map((x) =>
   x.version === "easy" ? { ...x, to: 28 } : { ...x, from: 22, to: MATH_LENGTH }
 );
+
+/** The first way to work out a question. */
+const stepsFor = (...x: Parameters<typeof solutionsFor>) => solutionsFor(...x)?.[0].steps;
 
 Deno.test("puts each question where it belongs, away from others like it", () => {
   const taken = new Set([1, 2, 10, 20, 30, 40, 50, 60, 70, 80]);
@@ -259,7 +263,7 @@ Deno.test("gives plain schoolwork only its answer", () => {
     "@match plus(a, b)\n@condition test == \"general math\"\n@answer {a + b}\n@step Add.\n@math ${a} + {b} = {a + b}$",
   ].join("\n\n") }]]);
   const sum = { ...question("$5$"), name: "sum", question: "$2 + 3$" };
-  same(stepsFor(codes, sum), null);
+  same(stepsFor(codes, sum), undefined);
   same(stepsFor(codes, { ...sum, written: "$5$" })?.[0].do, "Add.");
   same(stepsFor(codes, sum, "choices")?.[0].do, "Hidden.");
 });
@@ -313,7 +317,7 @@ Deno.test("gives every general math question five choices", () => {
       same([choices!.length, new Set(choices).size, format], [5, 5, "multiplechoice"]);
       same(choices!["ABCDE".indexOf(answer)], written);
       ok(stepsFor(steps, question, "choices"), "a made choice hides the steps");
-      same(stepsFor(steps, question) === null, name === "warmup");
+      same(!stepsFor(steps, question), name === "warmup");
       const near = questions.slice(Math.max(0, i - MATH_TRICK_GAP), i);
       ok(name === "warmup" || near.every((x) => x.name !== name), "the trick came back too soon");
       ok(i === 0 || written !== questions[i - 1].written, "two answers in a row are the same");
@@ -875,10 +879,13 @@ Deno.test("works out the missed questions, but only once results are out", async
     const last = questions.findLastIndex(({ name }) => name.startsWith("trick_"));
     const answers = questions.slice(0, last + 1).map(({ answer }, i) => (i === last ? answer : ""));
     await call("ann", "/finish", { entry, answers });
-    same((await call("ann", `/review?entry=${entry}`)).body.steps, undefined);
+    const early = (await call("ann", `/review?entry=${entry}`)).body;
+    same([early.steps, early.solutions], [undefined, undefined]);
     wait(38 * HOUR);
-    const { steps, out } = (await call("ann", `/review?entry=${entry}`)).body;
+    const { steps, solutions, out } = (await call("ann", `/review?entry=${entry}`)).body;
     same([out, steps.length], [true, 80]);
+    // Older apps read only the steps.
+    same(solutions.map((x: Solution[] | null) => x?.[0].steps ?? null), steps);
     for (const [i, { name, question }] of questions.entries()) {
       // These need nothing from the database, and plain ones have no steps.
       if (["warmup", "estimate"].includes(name) && i < last) {
@@ -1659,7 +1666,7 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
     locked: false,
   });
   // It stays the same test, and nobody else's.
-  const { steps, ...again } = (await call("ann", `/prints?id=${id}`)).body;
+  const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${id}`)).body;
   same(again, test);
   same(steps.length, TEST_LENGTH);
   test.questions.forEach(({ name }: Question, i: number) => {
@@ -1687,7 +1694,7 @@ Deno.test("makes general math tests to print, which count toward the same ten", 
   ok(test.questions.every(({ choices, answer }: Question) => choices?.length === 5 && /^[A-E]$/.test(answer)));
   const { tests, left } = (await call("ann", "/prints")).body;
   same([tests.map((x: Print) => x.subject), left], [["math", "number_sense"], MOST_PRINTS_A_MONTH - 2]);
-  const { steps, ...again } = (await call("ann", `/prints?id=${test.id}`)).body;
+  const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${test.id}`)).body;
   same(again, test);
   same(steps.length, MATH_LENGTH);
   ok(steps.some(Boolean));
