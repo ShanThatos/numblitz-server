@@ -19,6 +19,8 @@ export const CHOICES = 5;
 const LETTERS = "ABCDE";
 /** At most this many wrong choices come from the work. The others are small slips. */
 const MOST_FROM_WORK = 2;
+/** At most this many of the choices that a trick names are close to the answer, in the way of areAlike. */
+const MOST_BESIDE = 2;
 /** Nobody would pick a number that is this many times too large or too small. */
 const MOST_TIMES_OFF = 12;
 
@@ -403,11 +405,22 @@ export const withChoices = (
         if (add(value, (side) => room[side] > 0 && isFit(value) && (!isRound || value[0] % (10 * value[1]) === 0))) taken++;
       }
     };
-    // The trick knows best which ones make sense.
-    for (const group of likely) {
-      const left = group.map(({ num, den }) => valueOf(Number(num), Number(den)));
-      while (left.length && chosen.length < CHOICES) add(left.splice(random(left.length), 1)[0], () => true, true);
-    }
+    // The trick knows best which ones make sense, and one of its first list always comes. In the first
+    // round the others keep the answer from being mostly in the middle. In both rounds they keep it
+    // from being the one that most others are close to.
+    let beside = 0;
+    for (const isAllowed of [(side: "true" | "false") => room[side] > 0, () => true])
+      likely.forEach((group, i) => {
+        const left = group.map(({ num, den }) => valueOf(Number(num), Number(den)));
+        while (left.length && chosen.length < CHOICES) {
+          const [value] = left.splice(random(left.length), 1);
+          // Small numbers are all close to each other.
+          const isBeside = Math.abs(right[0] / right[1]) >= 10 && areAlike(value, right, scale, base === 10 ? 0 : base);
+          const isFirst = !wrong.length && i === 0 && likely.length > 1;
+          if (isBeside && beside >= MOST_BESIDE) continue;
+          if (add(value, isFirst ? () => true : isAllowed, true) && isBeside) beside++;
+        }
+      });
     // The most common slip of all, but if it always came, the answer would always be one of two opposites.
     if (isSigned && random(2)) {
       const side = `${right[0] > 0}` as const;

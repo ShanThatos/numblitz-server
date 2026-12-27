@@ -623,6 +623,45 @@ Deno.test("takes the wrong choices that a trick names first", () => {
   same(problem.choices, null);
 });
 
+Deno.test("puts the answer in every place among the choices that a trick names", () => {
+  const long = [...Array(12).keys()].flatMap((i) => [-7 * (i + 1), 7 * (i + 1)]);
+  const eggs = maker(
+    "eggs",
+    "@var a = rand(200, 300)\n@textquestion A farm has ${a}$ hens. Each lays one egg. How many eggs are there?\n@given a\n@answer {a}\n" +
+      `@way\n@step Count.\n@wrong [a + i for i in [${long}]]`,
+  );
+  const generator = new Generator(eggs);
+  const places = [0, 0, 0, 0, 0];
+  for (let i = 0; i < 500; i++) {
+    const { problem, wrong } = generator.generate();
+    const { choices, answer } = withChoices(problem, null, secureRandomInt, wrong)!;
+    const numbers = choices!.map((x) => Number(x.slice(1, -1)));
+    const right = numbers["ABCDE".indexOf(answer)];
+    places[numbers.filter((x) => x < right).length]++;
+  }
+  // 100 each on average.
+  ok(places.every((x) => x > 50), `${places}`);
+});
+
+Deno.test("doesn't put the answer beside all choices that a trick names", () => {
+  const hens = maker(
+    "hens",
+    "@var a = rand(200, 300)\n@textquestion A farm has ${a}$ hens. Each lays one egg. How many eggs are there?\n@given a\n@answer {a}\n" +
+      "@way\n@step Count.\n@wrong [a + i for i in [-20, -10, -5, -2, -1, 1, 2, 5, 10, 20]]",
+  );
+  const generator = new Generator(hens);
+  const isNear = (x: number, y: number) => [1, 2, 5, 10, 20].includes(Math.abs(x - y));
+  let given = 0;
+  for (let i = 0; i < 400; i++) {
+    const { problem, wrong } = generator.generate();
+    const { choices, answer } = withChoices(problem, null, secureRandomInt, wrong)!;
+    const numbers = choices!.map((x) => Number(x.slice(1, -1)));
+    const near = numbers.map((x) => numbers.filter((y) => isNear(x, y)).length);
+    if (near.every((x, j) => x < near["ABCDE".indexOf(answer)] || "ABCDE"[j] === answer)) given++;
+  }
+  ok(given < 250, `${given} of 400 answers are the one that most others are close to`);
+});
+
 Deno.test("makes each test different from the latest ones", () => {
   const tests: Question[][] = [];
   let shared = 0;
