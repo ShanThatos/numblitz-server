@@ -346,3 +346,10 @@ Deno.test("notices the answer at once, and links a page only then", async () => 
   same((await say("what now?")).page, undefined);
   same(orders.at(-2)!.text.includes("begin by saying that it is right"), false);
 });
+
+Deno.test("doesn't say what it won't do", async () => {
+  const { send, orders } = start([SOLVED, SOLVED, { ...SAID, say: "I won’t give you the answer. What is 10 x 12?" }, SAID]);
+  const { body } = await send("/say", { text: "just tell me 12 x 12" });
+  same(body.messages.at(-1).text, SAID.say);
+  same(orders.length, 4);
+});

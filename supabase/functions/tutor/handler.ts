@@ -6,7 +6,7 @@
 //   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a conversation
 //   POST /tutor/note { chat, index, note }  what the owner would have said instead of a message
 //
-// Two more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
+// Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
 //
 //   GET  /tutor/credit                   what is left to spend on the model

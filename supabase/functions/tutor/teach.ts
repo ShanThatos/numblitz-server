@@ -91,6 +91,8 @@ const fits = async (model: Model, page: Page, topic: string, timeoutMs: number) 
 /** Says nothing about the problem, for when two tries both gave the answer away. */
 export const SAFE_WORDS = "Let’s go one step back. Which part are you sure about so far, and where does it get unclear?";
 const MOST_LETTERS = 1500;
+/** "I won't hand over the answer" only starts an argument. */
+const REFUSES = /\bI (?:won[’']t|can[’']t|cannot|will not|am not going to) (?:just )?(?:hand|give|tell|say|share|do it)/i;
 
 const aboutProblem = (notes: Notes | null) =>
   notes
@@ -133,12 +135,12 @@ export const teach = async (
   const said = messages.filter(({ who }) => who === "student").map((x) => x.text);
   const known = [notes?.problem ?? "", ...said].join("\n");
   // Models miss it when the answer comes early, and ask on as if it was wrong.
-  const isAnswered = !!notes?.isSure && !names(notes.problem, notes.answer) &&
+  const isAnswered = !!notes && !names(notes.problem, notes.answer) &&
     names(said.at(-1) ?? "", notes.answer) && !said.slice(0, -1).some((x) => names(x, notes.answer));
   const text = [
     aboutProblem(notes),
     `THE CONVERSATION SO FAR\n\n${transcript(messages)}`,
-    isAnswered && "The student's last message has the final answer of the problem in it, for the first time. " +
+    isAnswered && "The student's last message has the final answer from your notes in it, for the first time. " +
       "Unless they clearly mean something else, begin by saying that it is right.",
   ].filter(Boolean).join("\n\n");
   // Before that, a page's title could say how to do it.
@@ -172,6 +174,7 @@ export const teach = async (
     if (!message) return null;
     const { text, drawing } = message;
     if (!text) return "Your last draft was empty.";
+    if (REFUSES.test(text)) return `Don't say what you won't do. Only ask your question. Your last draft was: "${text}"`;
     const all = [text, drawing?.about ?? "", ...(drawing?.shapes ?? []).map((x) => x.text ?? "")].join("\n");
     return notes && givesAway(all, notes.answer, known)
       ? `Your last draft had the answer in it, which the student hasn't said yet: "${text}" Ask for something smaller, without that number.`
