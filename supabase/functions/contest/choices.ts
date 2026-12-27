@@ -1,10 +1,14 @@
 // Gives a problem the five choices of a general math test: its answer and four wrong ones that
 // someone could really get, such as a number from halfway through the work.
 //
+// A trick can name them itself, with @wrong (generator.ts). The others come from the work and from
+// small slips.
+//
 // Every choice is written like the answer, as a whole number, decimal, fraction, mixed number or
 // amount of money, and no two have the same value.
 
 import type { Problem } from "../problems/generator.ts";
+import type { Num } from "../problems/number.ts";
 import type { RandomInt } from "../problems/random.ts";
 import type { Step } from "../problems/steps.ts";
 
@@ -72,7 +76,8 @@ const isAboutList = (question: string) => /median|quartile|range|deviation/.test
 
 const swapped = (n: number) => {
   const digits = [...String(Math.abs(n))];
-  if (digits.length < 2) return n;
+  // Nobody reads 30 as 03.
+  if (digits.length < 2 || digits.length === 2 && digits[1] === "0") return n;
   digits.splice(-2, 2, ...digits.slice(-2).reverse());
   return Math.sign(n) * +digits.join("");
 };
@@ -159,8 +164,8 @@ const slips = (
       ...near(small ? [1, 2, 3] : Math.abs(top) < 40 ? [1, 2, 4, 5, 10] : isPlain && Math.abs(top) >= 400 ? [1, 2, 10, 20, 100] : [1, 2, 10, 20]),
       ...doubled,
       valueOf(swapped(top)),
-      // A slip with the zeros.
-      ...(top % 10 ? [] : [valueOf(top / 10), valueOf(top * 10)]),
+      // A slip with the zeros. In a story, 300 beside 30 would stand out.
+      ...(top % 10 || !isPlain ? [] : [valueOf(top / 10), valueOf(top * 10)]),
     ];
   }
   if (form === "fraction" || form === "mixed") {
@@ -225,7 +230,7 @@ const misaligned = (question: string): Value[] => {
 
 /** Whether a wrong answer could be below zero, as far as the question tells. */
 const canBeNegative = (question: string) =>
-  !/distance|how many|sum of all positive|\^2 \+ [a-z]\^2\$|whole number|probability|area|perimeter|circumference|volume|radius|angle/i.test(question) &&
+  !/distance|how many|positive (?:root|solution)|sum of all positive|\^2 \+ [a-z]\^2\$|whole number|probability|area|perimeter|circumference|volume|radius|angle/i.test(question) &&
   (/[(,$ ]-\d/.test(question) || /(^|[^a-z])x([^a-z]|$)/.test(question) && question.includes("-"));
 
 /** Nobody gets 0 here, however small the answer is. */
@@ -285,12 +290,13 @@ const unitsOf = (units: string) =>
 
 /**
  * The same problem with five choices, or null if it doesn't have them. `steps` is how to work it
- * out, if that is known.
+ * out, if that is known, and `likely` the wrong answers that its trick names: the first ones first.
  */
 export const withChoices = (
   problem: Problem,
   steps: Step[] | null,
   random: RandomInt,
+  likely: Num[][] = [],
 ): Problem | null => {
   if (problem.choices) return problem.choices.length === CHOICES ? problem : null;
   const text = problem.answer.replace(/^\$|\$$/g, "");
@@ -307,18 +313,28 @@ export const withChoices = (
   // So that the answer isn't mostly the one in the middle.
   const below = random(CHOICES);
   const room = { true: below, false: CHOICES - 1 - below };
+  const wrong: Value[] = [];
+  const add = (value: Value, isAllowed: (side: "true" | "false") => boolean) => {
+    const side = `${isBelow(value)}` as const;
+    const written = isAllowed(side) && write(value, form, places);
+    if (!written || chosen.includes(written)) return false;
+    chosen.push(written);
+    wrong.push(value);
+    room[side]--;
+    return true;
+  };
   const take = (values: Value[], most: number) => {
     const left = [...values];
     for (let taken = 0; left.length && taken < most && chosen.length < CHOICES;) {
       const [value] = left.splice(random(left.length), 1);
-      const side = `${isBelow(value)}` as const;
-      const written = room[side] > 0 && isFit(value) && write(value, form, places);
-      if (!written || chosen.includes(written)) continue;
-      chosen.push(written);
-      room[side]--;
-      taken++;
+      if (add(value, (side) => room[side] > 0 && isFit(value))) taken++;
     }
   };
+  // The trick knows best which ones make sense.
+  for (const group of likely) {
+    const left = group.map(({ num, den }) => valueOf(Number(num), Number(den)));
+    while (left.length && chosen.length < CHOICES) add(left.splice(random(left.length), 1)[0], () => true);
+  }
   const [work, given] = fromWork(question, steps);
   // A part of 2737 ÷ 17, such as 100, is much too small to be all of it.
   const share = (x: Value) => x[0] * right[1] / (x[1] * right[0]);
@@ -336,6 +352,14 @@ export const withChoices = (
   // The numbers of a list are good guesses at its median, but few others are asked for twice.
   if (isAboutList(question)) take(given, 1);
   const near = slips(right, form, places, problem);
+  // If only the answer had its opposite beside it, everybody could see which one is right. And if most
+  // choices had the same sign, that would be the right one.
+  if (isSigned) {
+    take(near, 1);
+    const other = wrong.find(([top, bottom]) => top && top * right[1] !== -right[0] * bottom);
+    if (other && random(3)) take([valueOf(-other[0], other[1])], 1);
+    near.push(...near.map(([top, bottom]) => valueOf(-top, bottom)));
+  }
   take(near, CHOICES);
   // One side can have too few.
   room.true = room.false = CHOICES;
@@ -343,13 +367,13 @@ export const withChoices = (
   take(moreSlips(right, form), CHOICES);
   if (chosen.length < CHOICES) return null;
 
-  const [answer, ...wrong] = chosen;
+  const [answer, ...choices] = chosen;
   const place = random(CHOICES);
-  wrong.splice(place, 0, answer);
+  choices.splice(place, 0, answer);
   const dollar = form === "money" ? "\\$" : "";
   return {
     ...problem,
-    choices: wrong.map((x) => `${dollar}$${x}$${unitsOf(problem.units)}`),
+    choices: choices.map((x) => `${dollar}$${x}$${unitsOf(problem.units)}`),
     answer: LETTERS[place],
     format: "multiplechoice",
     any_form: false,

@@ -42,6 +42,10 @@
 // - `@plain` says which problems are plain schoolwork, where only the answer helps.
 // - `test` is where the steps are for: "number sense" (quizzes too), "general math" or "choices",
 //   which makes the wrong choices of general math. Those are made for plain problems too.
+// - `@wrong [n - 1, 2 * n]` lists numbers that someone could really get, for the choices of general
+//   math. Without it, choices.ts takes them from the work and from small slips, and some of those can
+//   be easy to rule out, such as 40 ducks among 30 animals. It stands below the ways. The numbers of
+//   the first @wrong are taken first, and the right answer may be among them.
 //
 // Tricks without a @read still have their ways in the table `trick_steps`: see steps.ts.
 
@@ -118,6 +122,8 @@ export interface Asked {
   key: Value[] | null;
   /** It must not reach the browser with the question. */
   made?: Made;
+  /** What someone could get instead, the likeliest first: the numbers of each @wrong. */
+  wrong: Num[][];
 }
 
 type Directive = (scope: Scope, draft: Draft) => boolean | void;
@@ -315,6 +321,7 @@ interface Compiled {
   problem: Directive[];
   plain: ReturnType<typeof compileExpression>[];
   ways: Way[];
+  wrong: ReturnType<typeof compileExpression>[];
 }
 
 const compileDirectives = (lines: Source[]) =>
@@ -338,7 +345,7 @@ const compileTrick = (code: string): Compiled => {
   if (middle.some(isAsking)) throw new Error("the question must stand above @read and @given");
 
   const ways: { fits: string; lines: Source[] }[] = [];
-  for (const line of lines.slice(end))
+  for (const line of lines.slice(end).filter(({ name }) => name !== "wrong"))
     if (line.name === "way") ways.push({ fits: line.text, lines: [] });
     else ways[ways.length - 1].lines.push(line);
   return {
@@ -353,6 +360,9 @@ const compileTrick = (code: string): Compiled => {
       fits: fits ? compileExpression(fits) : null,
       lines: compileLines(lines),
     })),
+    wrong: lines.slice(end).filter(({ name }) => name === "wrong").map(({ text }) =>
+      compileExpression(text)
+    ),
   };
 };
 
@@ -478,7 +488,7 @@ export class Generator {
 
   private attempt(): Asked | null {
     const { trick, random } = this;
-    const { pick, reads, problem } = this.lines;
+    const { pick, reads, problem, wrong } = this.lines;
     const scope: Scope = { vars: newVars(GLOBALS), random };
     const draft = newDraft(trick);
     if (!run(pick, scope, draft)) return null;
@@ -506,6 +516,12 @@ export class Generator {
       problem: { name, question, choices, answer, format, units, rtl, any_form },
       key: draft.key,
       ...(made && { made }),
+      wrong: wrong.map((list) =>
+        [...iterate(list(scope))].map((value) => {
+          if (!(value instanceof Num)) throw new Error("@wrong needs a list of numbers");
+          return value;
+        })
+      ),
     };
   }
 }
