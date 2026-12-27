@@ -29,7 +29,7 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, review = {} } = {}) => {
+const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, review = {}, look = {} } = {}) => {
   const orders: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
   const photos = new Map<string, { chat: string; photo: Photo }>();
@@ -66,6 +66,7 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
         // It is asked for beside the solutions, so its place in the order isn't certain.
         if (JSON.stringify(order.schema).includes("has_picture"))
           return Promise.resolve({ has_picture: !!picture, ...picture });
+        if (JSON.stringify(order.schema).includes('"is_right"')) return Promise.resolve(look);
         if (JSON.stringify(order.schema).includes('"better"')) return Promise.resolve(review);
         if (JSON.stringify(order.schema).includes('"tells"')) return Promise.resolve({ tells });
         if (JSON.stringify(order.schema).includes("other step")) return Promise.resolve(check);
@@ -408,6 +409,17 @@ Deno.test("writes a draft again when its review finds something", async () => {
   ok(orders.at(-1)!.text.includes("should find: 10 + 2\nPerhaps instead: What would"));
 });
 
+Deno.test("corrects a drawing that doesn't fit its words", async () => {
+  const drawn = { ...SAID, drawing: { starts_from: "nothing", about: "Three", lines: ["dot (0, 0), (1, 0), (2, 0)"] } };
+  const said = async (look: object) =>
+    (await start([SOLVED, SOLVED, drawn], { look }).send("/say", { text: "12 x 12" })).body.messages[1];
+  same((await said({ is_right: true })).figure.about, "Three");
+  same((await said({ is_right: false, faults: "One was taken", about: "Two", lines: ["dot (0, 0), (1, 0)"] })).figure.items.length, 2);
+  const gone = await said({ is_right: false, faults: "It shows the answer", is_worth_it: false });
+  same([gone.text, gone.figure], [SAID.say, undefined]);
+  same((await said({ is_right: false, faults: "No label", about: "", lines: ["dot (0, 0)", 'name (0, 0), "144"'] })).figure, undefined);
+});
+
 Deno.test("mends drawings that would mislead", () => {
   const bar = draw({ about: "", lines: ["b = cells(0, 0, 5, 1, 1, 1)", "red shaded b[0:2]"] });
   same(bar.items.filter((x) => x.type === "outline").length, 5);
@@ -421,6 +433,7 @@ Deno.test("mends drawings that would mislead", () => {
   throws(() => draw({ about: "", lines: ['text (0, 0), "only words"'] }));
   const cell = draw({ about: "", lines: ["outline box(0, 0, 1, 1), box(1, 0, 1, 1)", 'text (1.5, 0.5), "1050"'] }).items.find((x) => x.type === "text");
   same(cell?.at, [1.5, 0.5]);
+  same(draw({ about: "", lines: ["dot (0, 0)", 'text (2, 2), "3 red"', 'text (2, 2), "2 red"'] }).items.flatMap((x) => "text" in x ? [x.text] : []), ["2 red"]);
   same(draw({ about: "", lines: ["dot (0, 0), (1, 0)", "crossed (1, 0)"] }).items.length, 4);
 });
 

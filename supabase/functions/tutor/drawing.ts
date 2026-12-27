@@ -274,9 +274,10 @@ const clock = ([center, size, hours, minutes]: Value[]): Item[] => {
   ];
 };
 
-/** Drawing the same thing again only changes its color, because models repeat what is there already. */
+/** Drawing the same thing again only changes its color, and writing in the same place replaces the words there,
+ * because models repeat what is there already. */
 const withoutTwins = (items: Item[]) => {
-  const keyOf = ({ color: _, ...item }: Item) => JSON.stringify(item);
+  const keyOf = ({ color: _, ...item }: Item) => JSON.stringify(item.type === "text" ? { at: item.at } : item);
   const last = new Map(items.map((item) => [keyOf(item), item]));
   return [...last.values()];
 };
