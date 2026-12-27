@@ -236,16 +236,16 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       (await read<{ questions: Question[] }>(
         `contests?select=questions&questions=not.is.null&results_at=gt.${now}`,
       )).flatMap(({ questions }) => questions),
-    async saveAnswers(entry, before, answers) {
+    async saveAnswers(entry, before, work) {
       const old = encodeURIComponent(JSON.stringify(before));
       const response = await send(
         `tournament_entries?id=eq.${entry}&finished_at=is.null&answers=eq.${old}&select=id`,
-        { method: "PATCH", body: { answers }, prefer: "return=representation" },
+        { method: "PATCH", body: work, prefer: "return=representation" },
       );
       return ((await response.json()) as unknown[]).length > 0;
     },
-    finish: (entry, answers, result) =>
-      change(`tournament_entries?id=eq.${entry}&finished_at=is.null`, { answers, ...result }),
+    finish: (entry, work, result) =>
+      change(`tournament_entries?id=eq.${entry}&finished_at=is.null`, { ...work, ...result }),
     unfinished: (contest) =>
       read<Entry>(`tournament_entries?contest_id=eq.${contest}&finished_at=is.null`),
     ranked: (contest) =>
