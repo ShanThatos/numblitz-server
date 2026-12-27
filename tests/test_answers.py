@@ -106,7 +106,18 @@ def check_half(p):
     assert p.any_form
 
 
+def check_with_ways(p):
+    if "off" in p.question:
+        price, off = numbers(p.question)
+        total = Fraction(price * (100 - off), 100)
+    else:
+        total = Fraction(numbers(p.question)[0] * 11, 10)
+    assert Fraction(p.answer.strip("$")) == total
+    assert (p.format, p.units) == (("number", "") if total.denominator == 1 else ("money", r"\frac{1}{2} cents"))
+
+
 CHECKS = {
+    "test_with_ways": check_with_ways,
     "test_cost": check_cost,
     "test_half": check_half,
     "multiplying_by_11": check_product,

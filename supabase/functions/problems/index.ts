@@ -6,10 +6,10 @@
 //   POST /problems/steps { trick, problems }           how to work out problems, step by step. Only
 //                                                      for someone who has their answers already
 
-import { generateQuiz, groupOf, type Trick } from "./generator.ts";
+import { generateQuiz, partsOf, type Trick } from "./generator.ts";
 import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
-import { type Solved, trySolve } from "./steps.ts";
+import { methodsOf, type Solved, trySolve } from "./steps.ts";
 
 const MAX_AMOUNT = 50;
 const MAX_TEXT = 1000;
@@ -61,11 +61,15 @@ const loadSearchRules = cachedRows(
     rows.map(({ rules, trick }) => ({ name: trick.name, rules })),
 );
 
-const loadSteps = cachedRows(
+const loadWays = cachedRows(
   "trick_steps?select=code,trick:mathgen_models!inner(name)&trick.hidden=is.false",
   (rows: { code: string; trick: { name: string } }[]) =>
     new Map(rows.map(({ code, trick }) => [trick.name, code])),
 );
+
+/** Only what stands on the screen: nobody can hand us numbers that aren't in the problem. */
+const onlyText = ({ question, units, answer, choices }: Solved): Solved =>
+  ({ question, units, answer, choices });
 
 const isSolved = (x: unknown): x is Solved => {
   if (typeof x !== "object" || x === null) return false;
@@ -83,21 +87,15 @@ const steps = async (request: Request) => {
     problems.length <= MAX_AMOUNT && problems.every(isSolved);
   if (!isFine) return reply({ detail: "The problems can't be read" }, 422);
   try {
-    const code = (await loadSteps()).get(trick);
-    return reply({ steps: problems.map((problem) => trySolve(code, problem)) });
+    const [tricks, ways] = await Promise.all([loadTricks(), loadWays()]);
+    // Hidden tricks are unfinished, or parts of a group.
+    const isShown = tricks.get(trick)?.hidden === false;
+    const methods = isShown ? methodsOf(tricks, ways.get(trick), trick) : undefined;
+    return reply({ steps: problems.map((problem) => trySolve(methods, onlyText(problem))) });
   } catch (error) {
     console.error("steps", error);
     return reply({ detail: "Internal Server Error" }, 500);
   }
-};
-
-/** A group is a trick made of other tricks, which may themselves be groups. */
-const expand = (tricks: Tricks, name: string, seen = new Set<string>()): Trick[] => {
-  const trick = tricks.get(name);
-  if (!trick || seen.has(name)) return [];
-  seen.add(name);
-  const group = groupOf(trick.code);
-  return group ? group.flatMap((x) => expand(tricks, x, seen)) : [trick];
 };
 
 Deno.serve(async (request) => {
@@ -131,7 +129,7 @@ Deno.serve(async (request) => {
     const tricks = await loadTricks();
     // Hidden tricks are unfinished, or parts of a group.
     if (tricks.get(name)?.hidden !== false) return reply({ detail: "Model not found" }, 404);
-    const problems = generateQuiz(expand(tricks, name), amount, undefined, (error) =>
+    const problems = generateQuiz(partsOf(tricks, name), amount, undefined, (error) =>
       console.warn(`${name}: skipped one attempt`, error));
     return reply({ problems });
   } catch (error) {

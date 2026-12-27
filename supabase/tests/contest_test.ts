@@ -14,6 +14,7 @@ import {
   TRICK_GAP,
   type Version,
   withoutChoices,
+  withoutNumbers,
 } from "../functions/contest/build.ts";
 import { withChoices } from "../functions/contest/choices.ts";
 import { isGoodEstimate, makeEstimates } from "../functions/contest/estimate.ts";
@@ -253,10 +254,10 @@ Deno.test("gives plain schoolwork only its answer", () => {
   ok(solvePlain(estimate("349^2", 349 ** 2)));
 
   // The ways of a trick can tell the tests apart. The wrong choices come from the first way.
-  const codes = new Map([["sum", [
+  const codes = new Map([["sum", { parts: [], ways: [
     "@match plus(a, b)\n@condition test == \"choices\"\n@answer {a + b}\n@step Hidden.\n@math ${a} + {b} = {a + b}$",
     "@match plus(a, b)\n@condition test == \"general math\"\n@answer {a + b}\n@step Add.\n@math ${a} + {b} = {a + b}$",
-  ].join("\n\n")]]);
+  ].join("\n\n") }]]);
   const sum = { ...question("$5$"), name: "sum", question: "$2 + 3$" };
   same(stepsFor(codes, sum), null);
   same(stepsFor(codes, { ...sum, written: "$5$" })?.[0].do, "Add.");
@@ -300,7 +301,7 @@ Deno.test("never makes a question multiple choice", () => {
 });
 
 Deno.test("gives every general math question five choices", () => {
-  const steps = new Map(VERSIONS.map(({ trick }) => [trick, STEPS]));
+  const steps = new Map(VERSIONS.map(({ trick }) => [trick, { parts: [], ways: STEPS }]));
   const recent: Question[][] = [];
   for (let run = 0; run < 20; run++) {
     const questions = buildTest(MATH_VERSIONS, "math", recent, [], secureRandomInt, steps);
@@ -733,10 +734,10 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
           .map((x) => ({ ...x, contest: x.contest_id ? contest : null })),
       ),
     quizzesOf: (user) => Promise.resolve(user === "ann" ? quizzes : []),
-    stepsCode: () =>
+    methods: () =>
       stepsFail
         ? Promise.reject(new Error("the database is down"))
-        : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, STEPS]))),
+        : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, { parts: [], ways: STEPS }]))),
     trickNames: () =>
       Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
     printsOf: (user) =>
@@ -888,6 +889,32 @@ Deno.test("works out the missed questions, but only once results are out", async
       same(steps[i]?.[0].math, isWorkedOut ? [question.replace(/\$$/, ` = ${questions[i].answer.slice(1)}`)] : undefined);
     }
   }
+});
+
+Deno.test("keeps the numbers of a problem on the server, for its steps", async () => {
+  const code = "@var a = rand(10, 90)\n@var b = rand(10, 90)\n@question {a} + {b}\n" +
+    "@read plus(a, b)\n@answer {a + b}\n@way\n@step Add {b} to {a}.";
+  const version = { ...VERSIONS[0], trick: "sums", kind: "sums", from: 1, to: 80, makers: [maker("sums_easy", code)] };
+  let asked: Question | undefined;
+  while (!asked) asked = buildTest([version, ...VERSIONS], "middle").find(({ name }) => name === "sums");
+  const [a, b] = asked.question.match(/\d+/g)!.map(Number);
+  same(asked.made, { by: "sums_easy", numbers: { a, b } });
+  const methods = new Map([["sums", { parts: version.makers }]]);
+  same(stepsFor(methods, asked), [{ do: `Add ${b} to ${a}.`, math: [] }]);
+  same("made" in withoutNumbers(asked), false);
+
+  const { call, entries, start, wait } = setUp();
+  const { entry, questions } = (await start("ann")).body;
+  entries[0].questions = entries[0].questions.map((x) => ({ ...x, made: asked.made }));
+  const again = (await start("ann")).body;
+  same(again.questions, questions);
+  for (const question of again.questions)
+    same(Object.keys(question), ["question", "choices", "format", "units", "rtl", "any_form", "estimate"]);
+  await call("ann", "/finish", { entry, answers: [] });
+  wait(38 * HOUR);
+  const review = (await call("ann", `/review?entry=${entry}`)).body;
+  same(review.questions.length, 80);
+  ok(!JSON.stringify(review).includes("sums_easy"));
 });
 
 Deno.test("gives everyone the same questions", async () => {

@@ -101,9 +101,11 @@ export class Num {
 
   /**
    * `spec` is what follows the colon in a trick: fraction, mixed, integer, all, decimal, decimal:r, decimal:3,
-   * comma (12,500) or money (8.00). Only decimal:3 rounds.
+   * comma (12,500), money (8.00), price (8 or 8.50) or simple (8 or 5/2). Only decimal:3 rounds.
    */
   format(spec = ""): string {
+    if (spec === "price") return this.format(this.isInteger ? "integer" : "money");
+    if (spec === "simple") return this.format(this.isInteger ? "integer" : "fraction");
     const colon = spec.indexOf(":");
     const kind = colon < 0 ? spec : spec.slice(0, colon);
     const options = colon < 0 ? "" : spec.slice(colon + 1);

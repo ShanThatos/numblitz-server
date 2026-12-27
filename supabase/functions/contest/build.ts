@@ -16,9 +16,10 @@
 //   question comes back, and some tricks of the last test sit this one out.
 // - A practice test has no question of a contest that isn't over yet.
 
-import { type Asked, Generator, type Problem, type Trick } from "../problems/generator.ts";
+import { type Asked, Generator, type Made, type Problem, type Trick } from "../problems/generator.ts";
 import { equal } from "../problems/language.ts";
 import { type RandomInt, secureRandomInt } from "../problems/random.ts";
+import type { Methods } from "../problems/steps.ts";
 import { withChoices } from "./choices.ts";
 import { makeEstimates } from "./estimate.ts";
 import { makeFractions } from "./fractions.ts";
@@ -67,7 +68,12 @@ export interface Question extends Problem {
   exact?: number;
   /** The answer itself, where the choices were made for a test and `answer` is only a letter. */
   written?: string;
+  /** The numbers it was made from, for its steps. Only the server needs them. */
+  made?: Made;
 }
+
+/** The question as anyone may see it once the answers are out. */
+export const withoutNumbers = ({ made: _, ...question }: Question): Question => question;
 
 /** Some of a trick's problems, all about equally hard. */
 export interface Version {
@@ -209,7 +215,7 @@ const buildOnce = (
   old: Set<string>,
   spent: Set<Version>,
   random: RandomInt,
-  steps: Map<string, string>,
+  steps: Map<string, Methods>,
 ): Question[] | null => {
   const isMath = kind === "math";
   const made = new Map([
@@ -245,15 +251,15 @@ const buildOnce = (
   const make = (version: Version): Question | null => {
     const generators = version.makers.map((maker) => new Generator(maker, random));
     for (let tries = 0; tries < QUESTION_TRIES; tries++) {
-      const { problem: made, key } = pick(generators, random).generate();
-      const problem = isMath ? made : withoutChoices(made);
+      const { problem: asked, key, made } = pick(generators, random).generate();
+      const problem = isMath ? asked : withoutChoices(asked);
       if (!problem) continue;
       if (parts.has(partsOf(problem)) || key && keys.some((x) => x && equal(x, key))) continue;
       const before = questions.at(-1);
       // Two letters in a row can be the same.
       if (before && !problem.choices && writtenAnswer(before) === problem.answer) continue;
       // Only the trick has a page, so its parts go by its name.
-      const question = ask({ ...problem, name: version.trick });
+      const question = ask({ ...problem, name: version.trick, ...(made && { made }) });
       if (!question) continue;
       parts.add(partsOf(problem));
       keys.push(key);
@@ -285,7 +291,7 @@ export const buildTest = (
   recent: Earlier[] = [],
   secret: Earlier = [],
   random: RandomInt = secureRandomInt,
-  steps: Map<string, string> = new Map(),
+  steps: Map<string, Methods> = new Map(),
 ): Question[] => {
   const old = new Set([...recent.flat(), ...secret].map(partsOf));
   const spent = new Set<Version>();

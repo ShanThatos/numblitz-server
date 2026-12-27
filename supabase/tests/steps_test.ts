@@ -1,7 +1,8 @@
 // The ways here are made up. The real ones are only in the database.
 
 import { deepStrictEqual as same, throws } from "node:assert/strict";
-import { compileWays, solve, trySolve } from "../functions/problems/steps.ts";
+import { Generator, type Trick } from "../functions/problems/generator.ts";
+import { compileWays, methodsOf, solve, trySolve } from "../functions/problems/steps.ts";
 
 const TIMES_12 = String.raw`
   @match times(a, 12)
@@ -31,27 +32,28 @@ const TO_BASE = `
   @answer {convert_base(str(n), b, 10)}
   @step From {b} to 10.
 `;
+const byTable = (ways: string) => ({ ways, parts: [] });
 const problem = (question: string, answer: string, units = "") => ({ question, answer, units });
 
 Deno.test("works out a problem with the first way that fits", () => {
-  same(solve(TIMES_12, problem("$7 \\times 12$", "$84$")), [
+  same(solve(byTable(TIMES_12), problem("$7 \\times 12$", "$84$")), [
     { do: "Know it by heart.", math: ["$7 \\times 12 = 84$"] },
   ]);
   // Lines and steps without text are left out.
-  same(solve(TIMES_12, problem("$12 \\times 34$", "$408$")), [
+  same(solve(byTable(TIMES_12), problem("$12 \\times 34$", "$408$")), [
     { do: "Split 12 into 10 and 2.", math: ["$34 \\times 10 = 340$", "$34 \\times 2 = 68$"] },
     { do: "Add.", math: ["$340 + 68 = 408$"], soFar: "[408]" },
   ]);
 });
 
 Deno.test("reads a base that stands in the units", () => {
-  const words = (...x: Parameters<typeof problem>) => solve(TO_BASE, problem(...x))?.[0].do;
+  const words = (...x: Parameters<typeof problem>) => solve(byTable(TO_BASE), problem(...x))?.[0].do;
   same(words("$156$", "$312$", "(base 7)"), "From 10 to 7.");
   same(words("$1011_{2}$", "$11$", "(base 10)"), "From 2 to 10.");
 });
 
 Deno.test("a form that is asked for doesn't change the question", () => {
-  const steps = solve(TIMES_12, problem("$7 \\times 12$", "$84$", "(fraction)"));
+  const steps = solve(byTable(TIMES_12), problem("$7 \\times 12$", "$84$", "(fraction)"));
   same(steps?.[0].do, "Know it by heart.");
 });
 
@@ -66,16 +68,16 @@ Deno.test("a way can use the problem's own text", () => {
     @answer {(D - B) / A}
     @step Take away {B}.
   `;
-  const words = (...x: Parameters<typeof problem>) => solve(code, problem(...x))?.[0].do;
+  const words = (...x: Parameters<typeof problem>) => solve(byTable(code), problem(...x))?.[0].do;
   same(words("If $4(x + 3) = 32$, what is $x$?", "$5$"), "Divide by 4, outside the brackets.");
   same(words("If $4(x + 3) = 32$, what is $x$?", "$5$", "cm"), "Divide by 4, outside the brackets of cm.");
   same(words("If $4x + 12 = 32$, what is $x$?", "$5$"), "Take away 12.");
 });
 
 Deno.test("shows no steps without the right answer, or when no way fits", () => {
-  same(solve(TIMES_12, problem("$7 \\times 12$", "$85$")), null);
-  same(solve(TIMES_12, problem("$7 \\times 13$", "$91$")), null);
-  same(solve(TIMES_12, problem("Hello", "$91$")), null);
+  same(solve(byTable(TIMES_12), problem("$7 \\times 12$", "$85$")), null);
+  same(solve(byTable(TIMES_12), problem("$7 \\times 13$", "$91$")), null);
+  same(solve(byTable(TIMES_12), problem("Hello", "$91$")), null);
   same(trySolve(undefined, problem("$7 \\times 12$", "$84$")), null);
 });
 
@@ -85,7 +87,7 @@ Deno.test("a mistake in the steps gives none", () => {
   const error = console.error;
   console.error = () => {};
   for (const line of ["@math Before a step.", "@step {c}", "@step {rand(1, 9)}"])
-    same(trySolve(`@match times(a, b)\n@answer {a * b}\n${line}`, problem("$7 \\times 12$", "$84$")), null);
+    same(trySolve(byTable(`@match times(a, b)\n@answer {a * b}\n${line}`), problem("$7 \\times 12$", "$84$")), null);
   console.error = error;
 });
 
@@ -98,8 +100,125 @@ Deno.test("a multiple choice question is worked out to the choice itself", () =>
   `;
   const asked = { question: "$7 \\times 12$", units: "", choices: ["$74$", "$84$"] };
   const steps = [{ do: "Multiply. 2 choices.", math: ["$7 \\times 12 = 84$"] }];
-  same(solve(way, { ...asked, answer: "B" }), steps);
-  for (const answer of ["A", "C", "", "$84$"]) same(solve(way, { ...asked, answer }), null);
+  same(solve(byTable(way), { ...asked, answer: "B" }), steps);
+  for (const answer of ["A", "C", "", "$84$"]) same(solve(byTable(way), { ...asked, answer }), null);
   // Without choices the answer is never a letter.
-  same(solve(way, { ...asked, choices: null, answer: "B" }), null);
+  same(solve(byTable(way), { ...asked, choices: null, answer: "B" }), null);
+});
+
+const trick = (code: string, name = "test"): Trick => ({ name, code, format: "auto", units: "", rtl: false });
+
+const HALVES = trick(String.raw`
+  # An even number times 5
+  @var n = 2 * rand(6, 50)
+  @question {n} \times 5
+  @question 5 \times {n}
+
+  @read times(n, 5)
+  @answer {n * 5}
+  @var half = n / 2
+  @plain n < 20
+
+  @way n % 20 == 0
+  @step Halve the tens.
+
+  @way
+  @var zero = half * 10
+  @step Halve {n}, and write a zero.
+  @math ${"$"}{n} \div 2 = {half}$
+  @if zero > 200
+    @if zero > 400
+      @math A lot
+    @end
+  @else
+    @math Not much
+  @end
+`);
+
+Deno.test("a trick solves its own problems, from their numbers or their text", () => {
+  const parts = [HALVES];
+  const from = (n: number, more = {}, test?: "general math" | "choices") =>
+    solve({ parts }, { ...problem(`$5 \\times ${n}$`, `$${n * 5}$`), ...more }, test);
+  same(from(24), [{ do: "Halve 24, and write a zero.", math: ["$24 \\div 2 = 12$", "Not much"] }]);
+  same(from(64)?.[0].math, ["$64 \\div 2 = 32$"]);
+  same(from(96)?.[0].math, ["$96 \\div 2 = 48$", "A lot"]);
+  same(from(40)?.[0].do, "Halve the tens.");
+  // Plain schoolwork gets only its answer, but wrong choices still come from the work.
+  same(from(18), null);
+  same(from(18, {}, "choices")?.[0].do, "Halve 18, and write a zero.");
+  same(from(24, { answer: "$121$" }), null);
+
+  // The saved numbers count, even where nobody could read the text.
+  const made = { by: "test", numbers: { n: 24 } };
+  same(from(24, { made, question: "?" }), from(24));
+  // Numbers from before a trick changed don't fit any more, so its text is read.
+  const { warn } = console;
+  console.warn = () => {};
+  for (const old of [{ by: "test", numbers: { x: 24 } }, { by: "gone", numbers: { n: 24 } }])
+    same(from(24, { made: old }), from(24));
+  console.warn = warn;
+
+  const generator = new Generator(HALVES);
+  for (let i = 0; i < 100; i++) {
+    const { problem: asked, made } = generator.generate();
+    same(Object.keys(made!.numbers), ["n"]);
+    same(solve({ parts }, { ...asked, made }), solve({ parts }, asked));
+  }
+});
+
+Deno.test("each kind of question hands over its own numbers", () => {
+  const part = trick(String.raw`
+    @var kind = choice(["compare", "times"])
+    @var a = rand(1, 10, 2) / 10
+    @condition a.den == 10
+    @var b = a + 1
+    @var n = b * 10
+    @var word = choice(["larger", "smaller"])
+    @textquestion {f"Which is {word}, ${"$"}{a:fraction}$ or ${"$"}{b:fraction}$?" if kind == "compare" else f"${"$"}{n} \\times 7$"}
+
+    @read times(n, 7) with kind = "times"
+    @read compare(any a, any b) with kind = "compare", word = "larger" if "larger" in question else "smaller"
+    @answer {n * 7 if kind == "times" else max(a, b) if word == "larger" else min(a, b):simple}
+
+    @way
+    @step {kind} {word if kind == "compare" else n}
+  `);
+  const parts = [part];
+  const seen = new Set<string>();
+  for (let i = 0; i < 200; i++) {
+    const { problem: asked, made } = new Generator(part).generate();
+    // The way it is saved.
+    const steps = solve({ parts }, { ...asked, made: JSON.parse(JSON.stringify(made)) });
+    same(steps, solve({ parts }, asked));
+    seen.add(steps![0].do.replace(/\d+/, "#"));
+    same(
+      Object.keys(made!.numbers),
+      made!.numbers.kind === "times" ? ["n", "kind"] : ["a", "b", "kind", "word"],
+    );
+  }
+  same([...seen].sort(), ["compare larger", "compare smaller", "times #"]);
+});
+
+Deno.test("what stands below @read knows only its numbers", () => {
+  const make = (lines: string) => () =>
+    new Generator(trick(`@var n = rand(2, 9)\n@var why = 3\n${lines}`)).generate();
+  const start = "@question {n} \\times 5\n@read times(n, 5)\n";
+  make(`${start}@answer {n * 5}`)();
+  throws(make(`${start}@answer {n * 5 + why}`), /rejected/);
+  throws(make(`${start}@answer {n * rand(5, 6)}`), /rejected/);
+  throws(make("@read times(n, 5)\n@question {n} \\times 5\n@answer {n * 5}"), /above @read/);
+  throws(make("@question {n}\n@answer {n}\n@way\n@step No."), /needs a @read/);
+  const way = `${start}@answer {n * 5}\n@way\n@step Go.\n`;
+  throws(make(`${way}@if n > 3\n@math Yes`), /never closed/);
+  throws(make(`${way}@end`), /cannot read/);
+});
+
+Deno.test("a trick that moved uses its own ways, and the table only for other problems", () => {
+  const all = [HALVES, trick("@group test other", "all"), trick("@question 1\n@answer 1", "other")];
+  const methods = methodsOf(new Map(all.map((x) => [x.name, x])), TIMES_12, "all");
+  same(methods.parts.map(({ name }) => name), ["test"]);
+  same(solve(methods, problem("$5 \\times 40$", "$200$"))?.[0].do, "Halve the tens.");
+  // Plain in the trick, so the table isn't asked.
+  same(solve(methods, problem("$5 \\times 12$", "$60$")), null);
+  same(solve(methods, problem("$7 \\times 12$", "$84$"))?.[0].do, "Know it by heart.");
 });

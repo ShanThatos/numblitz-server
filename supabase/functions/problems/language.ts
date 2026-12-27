@@ -110,6 +110,27 @@ export const show = (v: Value, spec = ""): string => {
   throw new Error("this value cannot be shown in a problem");
 };
 
+/** A value that is saved with a problem. */
+export type Json = number | string | boolean | null | { fraction: string } | Json[];
+
+export const toJson = (v: Value): Json => {
+  if (v instanceof Num) {
+    const number = Number(v.num);
+    return v.isInteger && Number.isSafeInteger(number) ? number : { fraction: `${v.num}/${v.den}` };
+  }
+  if (typeof v === "string" || typeof v === "boolean" || v === null) return v;
+  if (Array.isArray(v)) return v.map(toJson);
+  throw new Error("only numbers, text and lists of them can be saved with a problem");
+};
+
+export const fromJson = (v: Json): Value => {
+  if (typeof v === "number") return new Num(v);
+  if (Array.isArray(v)) return v.map(fromJson);
+  if (typeof v !== "object" || v === null) return v;
+  const [top, bottom] = v.fraction.split("/").map(BigInt);
+  return new Num(top, bottom);
+};
+
 const contains = (list: Value, item: Value): boolean => {
   if (list instanceof Dict) return list.has(item);
   if (typeof list === "string") return typeof item === "string" && list.includes(item);
@@ -281,6 +302,14 @@ const BUILTINS: Record<string, Func> = {
     return [...iterate(list)].map((x) => show(x)).join(between);
   },
   text: ([v]) => `\\text{${show(v)}}`,
+
+  // Only the last digit of a sum is written, and the others are carried.
+  write: ([v]) => {
+    const n = asNum(v);
+    const carry = n.floorDiv(new Num(10));
+    const digit = `Write $\\underline{${show(n.mod(new Num(10)))}}$`;
+    return truthy(carry) ? `${digit}, carry $\\boxed{${show(carry)}}$` : digit;
+  },
 
   PN: ([num, den]) => (den === undefined ? asNum(num) : asNum(num).div(asNum(den))),
   abs: ([v]) => asNum(v).abs(),

@@ -1,7 +1,7 @@
 // Works out the questions of a test that belong to no trick: the warm-ups and the estimates.
 // The steps look like those of a trick, which `steps.ts` of the function `problems` makes.
 
-import { type Step, type Test, trySolve } from "../problems/steps.ts";
+import { type Methods, type Step, type Test, trySolve } from "../problems/steps.ts";
 import type { Question } from "./build.ts";
 import { isGoodEstimate } from "./estimate.ts";
 import { commonDivisor, frac } from "./fractions.ts";
@@ -659,10 +659,10 @@ export const solvePlain = (
 };
 
 /** How to work out any question of a test, or `null` where only the answer helps. */
-export const stepsFor = (codes: Map<string, string>, question: Question, test?: Test) => {
+export const stepsFor = (methods: Map<string, Methods>, question: Question, test?: Test) => {
   const { written } = question;
   const asked = written ? { ...question, choices: null, answer: written } : question;
   // Only general math has choices beside an answer that is written out.
   const where = test ?? (written ? "general math" : "number sense");
-  return solvePlain(asked, where) ?? trySolve(codes.get(asked.name), asked, where);
+  return solvePlain(asked, where) ?? trySolve(methods.get(asked.name), asked, where);
 };

@@ -11,6 +11,7 @@ from .mathproblem import (
     MathProblem,
     MathProblemFormat,
     MathProblemModel,
+    problem_lines,
     split_prefix,
 )
 
@@ -54,10 +55,7 @@ class MathProblemGenerator:
             self.vars = {}
             self.questions = set()
             self.problem = MathProblem(name=self.model.name, format=self.model.format, units=self.model.units, rtl=self.model.rtl)
-            for line in self.model.code.splitlines():
-                line = line.strip()
-                if not line:
-                    continue
+            for line in problem_lines(self.model.code):
                 prefix_line = split_prefix(line)
                 assert prefix_line is not None
                 prefix, line = prefix_line

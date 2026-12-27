@@ -97,6 +97,10 @@ class PN:
         return self.num
 
     def __format__(self, spec: str):
+        if spec == "price":
+            spec = "integer" if self.is_integer else "money"
+        elif spec == "simple":
+            spec = "integer" if self.is_integer else "fraction"
         options = None
         if ":" in spec:
             spec, options = spec.split(":", 1)
