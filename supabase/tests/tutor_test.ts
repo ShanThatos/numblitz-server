@@ -1,7 +1,7 @@
 // The tutor, with a store in memory and a stand-in for the AI model.
 
 import { deepStrictEqual as same, ok } from "node:assert/strict";
-import { givesAway, isSameAnswer } from "../functions/tutor/answer.ts";
+import { givesAway, isSameAnswer, withoutChoices } from "../functions/tutor/answer.ts";
 import { draw, wordsIn } from "../functions/tutor/drawing.ts";
 import { createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
 import { createGemini } from "../functions/tutor/gemini.ts";
@@ -431,6 +431,16 @@ Deno.test("notices the answer at once, and links a page only then", async () => 
   same(orders.at(-2)!.text.includes("Begin by saying that it is right"), true);
   same((await say("what now?")).page, undefined);
   same(orders.at(-2)!.text.includes("Begin by saying that it is right"), false);
+});
+
+Deno.test("doesn't take the choices of a problem for its answer", async () => {
+  const problem = "What is 12 x 12? (A) 124 (B) 144 (C) $\\frac{1}{2}$ Round nothing.";
+  same(withoutChoices(problem), "What is 12 x 12?  Round nothing.");
+  same(withoutChoices("Triangle ABC has a right angle at A."), "Triangle ABC has a right angle at A.");
+  const { send, orders } = start([{ ...SOLVED, problem }, { ...SOLVED, problem }, SAID, SAID]);
+  const first = (await send("/say", { text: problem })).body;
+  await send("/say", { chat: first.id, text: "144" });
+  same(orders.at(-1)!.text.includes("Begin by saying that it is right"), true);
 });
 
 Deno.test("doesn't say what it won't do", async () => {
