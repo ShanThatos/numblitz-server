@@ -339,7 +339,9 @@ export const withChoices = (
   // A whole group of choices around one that is much too small would be easy to rule out.
   const isCloseTo = (a: Value, b: Value) => {
     const [x, y] = [a, b].map(([top, bottom]) => top / bottom);
-    return base > 0 || form === "number" && Math.abs(x - y) <= 5 || x / y > 0.65 && x / y < 1.55;
+    // Beside 21.69 + 8.4 = 30.09, three choices around 22 would be ruled out together.
+    const most = isCalculation(question) ? 1.25 : 1.55;
+    return base > 0 || form === "number" && Math.abs(x - y) <= 5 || x / y > 1 / most && x / y < most;
   };
 
   const pick = () => {
