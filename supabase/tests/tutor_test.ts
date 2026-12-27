@@ -1,7 +1,7 @@
 // The tutor, with a store in memory and a stand-in for the AI model.
 
-import { deepStrictEqual as same, ok } from "node:assert/strict";
-import { givesAway, isSameAnswer, withoutChoices } from "../functions/tutor/answer.ts";
+import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
+import { arithmeticIn, givesAway, isSameAnswer, withBlanks, withoutChoices } from "../functions/tutor/answer.ts";
 import { hasClaim } from "../functions/tutor/check.ts";
 import { draw, labelsIn, wordsIn } from "../functions/tutor/drawing.ts";
 import { createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
@@ -29,7 +29,7 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null } = {}) => {
+const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, review = {} } = {}) => {
   const orders: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
   const photos = new Map<string, { chat: string; photo: Photo }>();
@@ -66,6 +66,8 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
         // It is asked for beside the solutions, so its place in the order isn't certain.
         if (JSON.stringify(order.schema).includes("has_picture"))
           return Promise.resolve({ has_picture: !!picture, ...picture });
+        if (JSON.stringify(order.schema).includes('"better"')) return Promise.resolve(review);
+        if (JSON.stringify(order.schema).includes('"tells"')) return Promise.resolve({ tells });
         if (JSON.stringify(order.schema).includes("other step")) return Promise.resolve(check);
         orders.push(order);
         const answer = answers.shift();
@@ -147,7 +149,10 @@ Deno.test("never says the answer first", async () => {
   same((await once.send("/say", { text: "12 x 12" })).body.messages[1].text, SAID.say);
   ok(once.orders[3].text.includes("had the answer in it"));
   const twice = start([SOLVED, SOLVED, leak, drawn]);
-  same((await twice.send("/say", { text: "12 x 12" })).body.messages[1], { who: "tutor", text: SAFE_WORDS });
+  // Only its drawing said it.
+  same((await twice.send("/say", { text: "12 x 12" })).body.messages[1], { who: "tutor", text: SAID.say });
+  const always = start([SOLVED, SOLVED, leak, leak]);
+  same((await always.send("/say", { text: "12 x 12" })).body.messages[1], { who: "tutor", text: SAFE_WORDS.neither[0] });
 });
 
 Deno.test("a problem that the model calls new is guarded like any other", async () => {
@@ -368,6 +373,55 @@ Deno.test("keeps only a small copy of a photo, for its own account, without data
   ok(!JSON.stringify([...chats.values()]).includes(photo.data));
   chats.get(body.id)!.user = "someone else";
   same((await send(`/photo?id=${id}`)).status, 404);
+});
+
+Deno.test("a number like the answer can stand for something else", async () => {
+  const eight = { ...SAID, say: "Each side is $144$ cm. What now?" };
+  const { send } = start([SOLVED, SOLVED, eight], { tells: false });
+  same((await send("/say", { text: "12 x 12" })).body.messages[1].text, eight.say);
+});
+
+Deno.test("blanks out an answer that was given away twice", async () => {
+  const given = { ...SAID, say: "Yes. What is left?", equations: ["12 \\times 12 = 144", "10 \\times 12 = 120"] };
+  const { send } = start([SOLVED, SOLVED, given, given]);
+  same((await send("/say", { text: "12 x 12" })).body.messages[1].text, "Yes. What is left?\n$12 \\times 12 = \\underline{\\quad}$\n$10 \\times 12 = 120$");
+  same(withBlanks("It is 8.\n$x = 8$", "8"), null);
+  same(withBlanks("What?\n$8 = 2 \\cdot 4$", "8"), "What?");
+});
+
+Deno.test("asks a strong student for ideas, not for arithmetic", async () => {
+  const sum = { ...SAID, say: "How many are left?", equations: ["16 - 1 = \\underline{\\quad}"] };
+  const strong = start([{ ...SOLVED, level: 4, opening: "What stays the same?" }, SOLVED, sum, SAID]);
+  same((await strong.send("/say", { text: "12 x 12" })).body.messages[1].text, SAID.say);
+  ok(strong.orders[2].text.includes("What stays the same?") && strong.orders[3].text.includes("plain arithmetic, 16 - 1"));
+  const young = start([{ ...SOLVED, level: 1 }, SOLVED, sum]);
+  ok((await young.send("/say", { text: "12 x 12" })).body.messages[1].text.startsWith(sum.say));
+  const blank = "\\underline{\\quad}";
+  same(arithmeticIn(`$V = 12 \\times 10 \\times 5 = ${blank}$`), "12 \\times 10 \\times 5");
+  same([`$5t + 7 = ${blank}$`, `$x = ${blank}$`, `$a - 1 = 5 - 1$`, `$\\sqrt{x} = ${blank}$`].map(arithmeticIn), [null, null, null, null]);
+});
+
+Deno.test("writes a draft again when its review finds something", async () => {
+  const given = { ...SAID, say: "Think of it as $10 + 2$. What is $10 \\times 12$?" };
+  const { send, orders } = start([SOLVED, SOLVED, given, SAID], { review: { idea: "10 + 2", routine: "", better: "What would make it easier?" } });
+  same((await send("/say", { text: "12 x 12" })).body.messages[1].text, SAID.say);
+  ok(orders.at(-1)!.text.includes("should find: 10 + 2\nPerhaps instead: What would"));
+});
+
+Deno.test("mends drawings that would mislead", () => {
+  const bar = draw({ about: "", lines: ["b = cells(0, 0, 5, 1, 1, 1)", "red shaded b[0:2]"] });
+  same(bar.items.filter((x) => x.type === "outline").length, 5);
+  const [a, m, b] = [[0, 0], [2, 0], [2, 3]];
+  const corner = draw({ about: "", lines: ["line (0, 0), (2, 0), (2, 3)", "corner (2, 0), (2, 3), (0, 0)"] }).items.find((x) => x.type === "corner");
+  same(corner, { type: "corner", points: [b, m, a] });
+  same(draw({ about: "", lines: ["line (0, 0), (2, 1)", "corner (0, 0), (2, 1), (5, 5)"] }).items.length, 1);
+  const labels = ['line (0, 0), (4, 0)', 'name (0, 0), "$\\theta/2$"', 'name (4, 0), "$\\\\theta$"'];
+  same(draw({ about: "", lines: labels }).items.flatMap((x) => "text" in x ? [x.text] : []), ["$\\theta/2$", "$\\theta$"]);
+  same(draw({ about: "", lines: ['dot (0, 0)', 'name (0, 0), "20^20"'] }).items.flatMap((x) => "text" in x ? [x.text] : []), ["$20^{20}$"]);
+  throws(() => draw({ about: "", lines: ['text (0, 0), "only words"'] }));
+  const cell = draw({ about: "", lines: ["outline box(0, 0, 1, 1), box(1, 0, 1, 1)", 'text (1.5, 0.5), "1050"'] }).items.find((x) => x.type === "text");
+  same(cell?.at, [1.5, 0.5]);
+  same(draw({ about: "", lines: ["dot (0, 0), (1, 0)", "crossed (1, 0)"] }).items.length, 4);
 });
 
 Deno.test("puts equations on lines of their own", async () => {

@@ -240,7 +240,7 @@ const numberline = ([left, right]: Value[]): Item[] => {
 };
 
 /** These take any number of points, so a list of points can stand in for them. */
-const OF_POINTS = ["line", "thin", "thick", "dashed", "ray", "arrows", "outline", "dot", "ring"];
+const OF_POINTS = ["line", "thin", "thick", "dashed", "ray", "arrows", "outline", "dot", "ring", "crossed"];
 
 /** What each thing to draw gets, so that lists of points and lists of shapes work as people expect. */
 const spread = (kind: string, args: Value[]): Value[][] => {
@@ -369,6 +369,9 @@ const makeRoom = (items: Item[]) => {
   const lines = paths.flatMap((path) => path.slice(1).map((p, i): [Point, Point] => [scaled(path[i]), scaled(p)]));
   const center: Point = [(right - left) * scale / 2, (top - bottom) * scale / 2];
   const placed: Box[] = items.flatMap((x) => x.type === "dot" ? [{ middle: scaled(x.at), half: [0.25, 0.25] }] : []);
+  const boxes = items.flatMap((x) =>
+    x.type === "outline" && x.points.length === 4 ? [between(x.points[0], x.points[2], 0.5)] : []
+  );
   // "7 both" beside "both: 7": the model wrote again what is there already.
   const sayingOf = (item: Item) => textOf(item).split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(" ");
   const labels = items.flatMap((item) => (item.type === "name" || item.type === "text") && sayingOf(item).includes(" ") ? [item] : []);
@@ -395,6 +398,11 @@ const makeRoom = (items: Item[]) => {
     if (item.type !== "name" && item.type !== "text") continue;
     const [x, y] = scaled(item.at);
     const half = halfOf(item.text);
+    // What is written in the middle of a box belongs there, also when it's tight.
+    if (item.type === "text" && boxes.some((middle) => isNear(middle, item.at, 0.15 / scale))) {
+      placed.push({ middle: [x, y], half });
+      continue;
+    }
     if (item.type === "name") {
       const wished = item.toward ?? Math.atan2(y - center[1], x - center[0]) * 180 / Math.PI;
       const isAtDot = items.some((other) => other.type === "dot" && isNear(other.at, item.at, 0.01 / scale));
@@ -432,6 +440,48 @@ const textOf = (item: Item) => "text" in item ? item.text : "";
 /** All that can be read in it. */
 export const wordsIn = ({ about, items }: Figure) => [about, ...items.map(textOf)].filter(Boolean).join("\n");
 
+/** 10^26 is ten to the 26th, not 10²6. */
+export const wholePowers = (text: string) => text.replace(/\^(-?\d{2,}|-\d)/g, "^{$1}");
+
+/** A formula in a label keeps its commands: the language would read \\t in \\theta as a tab. */
+const withCommands = (line: string) =>
+  line.replace(/"(?:[^"\\]|\\.)*"/g, (text) => {
+    const label = wholePowers(text.replace(/\\?\\(?=[a-zA-Z])/g, "\\\\"));
+    // "20^20" is a formula, also without its dollar signs.
+    return /^"[\w ^{}+=.,()-]*\w\^\{?\w[\w ^{}+=.,()-]*"$/.test(label) ? `"$${label.slice(1, -1)}$"` : label;
+  });
+
+/** A bar whose parts are only shaded shows no whole, so its cells get their lines. */
+const withCells = (lines: string[]) =>
+  lines.flatMap((line) => {
+    const [, name] = /^\s*(\w+)\s*=\s*cells\(/.exec(line) ?? [];
+    if (!name) return [line];
+    const isUsed = lines.some((x) => new RegExp(`\\b(?:shaded|outline)\\s.*\\b${name}\\b`).test(x));
+    const isWhole = lines.some((x) => new RegExp(`\\boutline\\s(?:.*,\\s*)?${name}\\s*(?:,|$)`).test(x));
+    return isUsed && !isWhole ? [line, `outline ${name}`] : [line];
+  });
+
+/** The mark of a right angle stands where the right angle is. Without one it would be a lie. */
+const correctCorners = (items: Item[]) =>
+  items.filter((item) => {
+    if (item.type !== "corner") return true;
+    const [a, b, c] = item.points;
+    const isRight = (at: Point, p: Point, q: Point) => {
+      const [u, v] = [[p[0] - at[0], p[1] - at[1]], [q[0] - at[0], q[1] - at[1]]];
+      return Math.abs(u[0] * v[0] + u[1] * v[1]) < 0.03 * Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]);
+    };
+    const right = [[a, b, c], [b, a, c], [a, c, b]].find(([p, at, q]) => isRight(at, p, q));
+    if (right) item.points = right;
+    return !!right;
+  });
+
+/** Two short strokes through a point. */
+const crossed = (args: Value[]): Item[] =>
+  args.map(toPoint).flatMap(([x, y]): Item[] => [
+    { type: "line", points: [[x - 0.3, y - 0.3], [x + 0.3, y + 0.3]] },
+    { type: "line", points: [[x - 0.3, y + 0.3], [x + 0.3, y - 0.3]] },
+  ]);
+
 /** Throws a `DrawingError` when any part of it can't be drawn, because half a drawing would mislead. */
 export const draw = ({ about, lines }: Sketch): Figure => {
   const vars = newVars(GLOBALS);
@@ -441,7 +491,7 @@ export const draw = ({ about, lines }: Sketch): Figure => {
   const figure: Figure = { about: about.trim().slice(0, 400), items: [], size: SIZE };
   if (lines.length > MOST_LINES) throw new DrawingError("The drawing has too many lines");
 
-  for (const source of lines.map((x) => x.trim()).filter((x) => x && !x.startsWith("#"))) {
+  for (const source of withCells(lines).map((x) => withCommands(x.trim())).filter((x) => x && !x.startsWith("#"))) {
     try {
       const [, names, value] = /^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*=(?!=)\s*(.+)$/.exec(source) ?? [];
       if (names) {
@@ -473,6 +523,7 @@ export const draw = ({ about, lines }: Sketch): Figure => {
         stretch = stretchOf(all[0]);
       }
       else if (kind === "numberline") figure.items.push(...all.flatMap(numberline));
+      else if (kind === "crossed") figure.items.push(...all.flatMap(crossed));
       else if (kind === "clock") figure.items.push(...all.flatMap(clock));
       else compileDraw(`each ${kind} all`)({ ...scope, vars: Object.assign(newVars(vars), { all }) }, figure);
       if (color) for (const item of figure.items.slice(before)) item.color = color as Color;
@@ -483,9 +534,9 @@ export const draw = ({ about, lines }: Sketch): Figure => {
 
   const long = figure.items.map(textOf).find((x) => x.length > MOST_LETTERS);
   if (long) throw new DrawingError(`The label "${long}" is too long`);
-  if (!figure.items.some((x) => !textOf(x) || x.type === "angle" || x.type === "text"))
+  if (!figure.items.some((x) => !textOf(x) || x.type === "angle"))
     throw new DrawingError("The drawing is empty");
-  figure.items = withoutTwins(figure.items);
+  figure.items = correctCorners(withoutTwins(figure.items));
   cutOutParts(figure.items);
   if (stretch !== 1) figure.items = figure.items.map((x) => stretched(x, stretch));
   placeOutside(figure.items);
@@ -539,7 +590,8 @@ shaded a, b, c, ...      its inside. shaded [a, b, c], [d, e, f] leaves the seco
                     shaded [a, b, c], ("pie", a, 1, 0, 60), ("pie", b, 1, 120, 180), ("pie", c, 1, 240, 300)
 circle p, r         arc p, r, from, to   counterclockwise
 dot p, ...          ring p, ...   an empty dot
-corner a, b, c      the mark of a right angle at b
+crossed p, ...      a cross over each point, for what is taken away
+corner a, b, c      the mark of a right angle at b, the point in the middle
 angle a, b, c, "40°"     the arc of an angle at b, and its label
 marks a, b, 1       a small stroke on a side. Sides with as many strokes are equally long
 side a, b, "$x$"    a label beside the middle of a line, on the right of the way from a to b
@@ -547,12 +599,15 @@ name p, "A"         a label beside a point. name p, "A", 90 puts it above
 text p, "4"         a label with its middle at p
 plane -2, 6, -1, 8  the grid, axes and numbers for x from -2 to 6 and y from -1 to 8. Use it for every graph.
                     A curve is a line through many points: red line [(x / 4, (x / 4) ** 2) for x in range(-8, 9)]
-numberline -2, 11   a line at y = 0 with the numbers from -2 to 11, for ranges, inequalities and distances. On it,
+numberline -2, 11   a line at y = 0 with the numbers from -2 to 11, or any others, such as 3400, 3500, for ranges, inequalities and distances. On it,
                     ring (3, 0) is an end that doesn't count, dot (9, 0) one that does, and
                     red thick (3, 0), (9, 0) what lies between
 clock p, r, 3, 40   a clock that shows 3:40. Its hands end at polar(p, 90 - 30 * 3 - 40 / 2, .45 * r) and
                     polar(p, 90 - 6 * 40, .68 * r)
 A color in front changes it: red, blue, green, gold or gray, such as: red outline squares[0]
+
+What is drawn is all that the student sees. Eight boxes in four pairs need gaps between the pairs. Bars
+that make a whole together have the same length for each unit. A label stands beside its own thing.
 
 Example, two overlapping squares of side 4 and 6
 small = box(0, 0, 4, 4)
@@ -578,7 +633,7 @@ blue thick (1, 0), (4, 0)`;
 export const SKETCH_SCHEMA = {
   type: "object",
   properties: {
-    about: { type: "string", description: "What the drawing shows, in one sentence, for a blind student" },
+    about: { type: "string", description: "What these lines draw, and nothing that they don't, in one sentence, for a blind student" },
     lines: { type: "array", items: { type: "string" }, description: "The lines of the drawing, in order" },
   },
   required: ["about", "lines"],
