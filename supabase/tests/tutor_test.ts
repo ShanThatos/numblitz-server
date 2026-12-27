@@ -8,7 +8,7 @@ import { createGemini } from "../functions/tutor/gemini.ts";
 import { type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
 import { ModelError, type Order, readJson } from "../functions/tutor/model.ts";
 import type { Engine } from "../functions/tutor/solve.ts";
-import { SAFE_WORDS } from "../functions/tutor/teach.ts";
+import { isComparison, SAFE_WORDS } from "../functions/tutor/teach.ts";
 
 const OWNER = "owner";
 const PASS = "00000000-0000-4000-8000-000000000000";
@@ -83,7 +83,6 @@ Deno.test("for everyone else there is no tutor", async () => {
   for (const user of [null, "someone"]) {
     same(await send("", undefined, user), nothing);
     same(await send("/say", { text: "12 x 12" }, user), nothing);
-    same(await send("/note", { chat: "x", index: 1, note: "x" }, user), nothing);
   }
   same(await send("/other"), nothing);
   same(orders.length, 0);
@@ -211,14 +210,21 @@ Deno.test("stops at the daily limit, and says what is wrong with the model", asy
   same((await noKey.send("/say", { text: "12 x 12" })).status, 409);
 });
 
-Deno.test("keeps the owner's notes on what the tutor said", async () => {
+Deno.test("keeps what the tutor saw for itself", async () => {
   const { send, chats } = start([SOLVED, SOLVED, SAID]);
-  const { body: { id } } = await send("/say", { text: "12 x 12" });
-  const { body } = await send("/note", { chat: id, index: 1, note: " Too much help " });
-  same(body.messages[1].note, "Too much help");
+  const { body: { id, messages } } = await send("/say", { text: "12 x 12" });
+  same(messages[1].insight, undefined);
   same(chats.get(id)?.messages[1].insight, "both digits / stuck");
-  same((await send("/note", { chat: id, index: 0, note: "x" })).status, 422);
-  same((await send("/note", { chat: "nope", index: 1, note: "x" })).status, 404);
+});
+
+Deno.test("says which signs a blank is for", async () => {
+  const compare = { ...SAID, say: "Compare them.", equations: ["1 + 4 \\underline{\\quad} 7"] };
+  const { send, orders } = start([SOLVED, SOLVED, compare, { ...compare, say: "Is it $<$ or $>$?" }]);
+  const { body } = await send("/say", { text: "12 x 12" });
+  same(body.messages[1].text, "Is it $<$ or $>$?\n$1 + 4 \\underline{\\quad} 7$");
+  same(orders.length, 4);
+  for (const line of ["$3x = \\underline{\\quad}$", "$25 \\times \\underline{\\quad} 4$", "$\\underline{\\quad} + 4$", "$4 + \\underline{\\quad}$", "$\\dfrac{\\underline{\\quad}}{36}$"])
+    ok(!isComparison(line), line);
 });
 
 Deno.test("compares answers", () => {

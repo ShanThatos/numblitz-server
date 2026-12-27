@@ -4,7 +4,6 @@
 //
 //   GET  /tutor                          the latest conversation, and whether the model can be reached
 //   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a conversation
-//   POST /tutor/note { chat, index, note }  what the owner would have said instead of a message
 //
 // Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
@@ -182,16 +181,6 @@ export const createHandler = (
     return goOn(user, setup, chat ?? { notes: null, messages: [] }, body);
   };
 
-  const note = async (user: string, body: Record<string, unknown>) => {
-    const chat = await read(user, body.chat);
-    const message = chat.messages[body.index as number];
-    if (message?.who !== "tutor" || typeof body.note !== "string" || body.note.length > MOST_LETTERS)
-      throw new Refusal(422, "The note can’t be saved");
-    message.note = body.note.trim() || undefined;
-    await store.save(user, chat);
-    return show(chat, await store.pages());
-  };
-
   return async (request: Request): Promise<Response> => {
     if (request.method === "OPTIONS") return new Response(null, { headers: HEADERS });
     const nothing = () => reply({ detail: "Not Found" }, 404);
@@ -212,10 +201,10 @@ export const createHandler = (
         const [chat, pages] = await Promise.all([store.latest(user), store.pages()]);
         return reply({ is_ready: !!createModel, chat: chat && show(chat, pages) });
       }
-      if (request.method !== "POST" || !["/say", "/note"].includes(path)) return nothing();
+      if (request.method !== "POST" || path !== "/say") return nothing();
       const body = await request.json().catch(() => null) as Record<string, unknown> | null;
       if (typeof body !== "object" || body === null) throw new Refusal(422, "The message can’t be read");
-      return reply(path === "/say" ? await say(user, setup, body) : await note(user, body));
+      return reply(await say(user, setup, body));
     } catch (error) {
       if (error instanceof Refusal) return reply({ detail: error.message }, error.status);
       console.error(path, error);

@@ -19,8 +19,6 @@ export interface Message {
   page?: string;
   /** What the student has understood and what is missing, in the tutor's eyes. Never sent to the app. */
   insight?: string;
-  /** What the owner would have said instead. */
-  note?: string;
 }
 
 export interface Reply {
@@ -72,7 +70,8 @@ const SCHEMA = {
       type: "array",
       items: { type: "string" },
       description: "Math to look at, large and under each other, one line each: LaTeX without dollar signs. " +
-        "\\underline{\\quad} is a blank for the student. Empty if there is none",
+        "\\underline{\\quad} is a blank for the student. If a sign goes in it, `say` names the choices, such as $<$ or $>$. " +
+        "Empty if there is none",
     },
     drawing: {
       type: "object",
@@ -119,6 +118,13 @@ const fits = async (model: Model, page: Page, topic: string, timeoutMs: number) 
     return false;
   }
 };
+
+/** An equation such as 1 + 4 □ 7. Nobody can tell from it that <, > or = goes there. */
+export const isComparison = (line: string) =>
+  /^\$.*[\w)}]\s*\\underline\s*\{\\q?quad\}\s*[\w(\\].*\$$/.test(line) &&
+  !/[=<>]|\\(?:[lg]e?q?|neq?|approx)(?![a-z])|\\underline\s*\{\\q?quad\}\s*\\(?:times|cdot|div|pm|right)/.test(line) &&
+  !/\\(?:times|cdot|div|pm)\s*\\underline/.test(line);
+const NAMES_SIGNS = /[<>]|\\(?:[lg]t|[lg]eq?)(?![a-z])|\b(?:sign|less|greater)\b/;
 
 /** Says nothing about the problem, for when two tries both gave the answer away. */
 export const SAFE_WORDS = "Let’s go one step back. Which part are you sure about so far, and where does it get unclear?";
@@ -235,6 +241,8 @@ export const teach = async (
     const { text, figure } = message;
     if (!text) return "Your last draft was empty.";
     const all = [text, figure && wordsIn(figure)].join("\n");
+    if (text.split("\n").some(isComparison) && !NAMES_SIGNS.test(text))
+      return `Your last draft has a blank where a sign goes, and doesn't say so: "${text}" Name the choices, such as $<$ or $>$.`;
     return notes && givesAway(all, notes.answer, known)
       ? `Your last draft had the answer in it, which the student hasn't said yet: "${text}" Ask for something smaller, without that number.`
       : null;
