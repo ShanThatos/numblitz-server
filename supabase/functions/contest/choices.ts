@@ -1,8 +1,9 @@
 // Gives a problem the five choices of a general math test: its answer and four wrong ones that
 // someone could really get, such as a number from halfway through the work.
 //
-// A trick can name them itself, with @wrong (generator.ts). The others come from the work and from
-// small slips.
+// A trick can name them itself, with @wrong (generator.ts). The others come from the work, from small
+// slips, and from slips on those: if each came from the answer, the answer would be the one that all
+// others look like.
 //
 // Every choice is written like the answer, as a whole number, decimal, fraction, mixed number or
 // amount of money, and no two have the same value.
@@ -120,6 +121,21 @@ const otherDigits = (n: number, base: number) => {
   return digits.flatMap((digit, i) =>
     [1, base - 1].map((more) => valueOf(+digits.with(i, (digit + more) % base).join("")))
   );
+};
+
+/** Whether two choices look as if one was made from the other: 238 and 248, 7 and 14, or 2/3 and 3/2. */
+const areAlike = (a: Value, b: Value, scale: number, base: number) => {
+  const [x, y] = [a, b].map(([top, bottom]) => top * scale / bottom);
+  if (base) {
+    const [p, q] = [`${x}`, `${y}`];
+    return p.length === q.length && [...p].filter((digit, i) => digit !== q[i]).length === 1;
+  }
+  const times = Math.abs(x / y);
+  if ([1, 2, 10, 1 / 2, 1 / 10].some((n) => Math.abs(times - n) < 1e-9)) return true;
+  if (scale === 1 && a[1] * b[1] > 1)
+    return a[0] === b[1] && a[1] === b[0] || a[1] === b[1] && Math.abs(a[0] - b[0]) <= 2;
+  const gap = Math.round(Math.abs(x - y));
+  return /^[125]0*$/.test(`${gap}`) || Number.isInteger(x) && swapped(x) === y;
 };
 
 /** What small slips lead to. */
@@ -308,63 +324,93 @@ export const withChoices = (
   const isSigned = right[0] < 0 || canBeNegative(question);
   const isFit = fits(problem, right, isSigned);
 
-  const chosen = [write(right, form, places)!];
-  const isBelow = ([top, bottom]: Value) => top * right[1] < right[0] * bottom;
-  // So that the answer isn't mostly the one in the middle.
-  const below = random(CHOICES);
-  const room = { true: below, false: CHOICES - 1 - below };
-  const wrong: Value[] = [];
-  const add = (value: Value, isAllowed: (side: "true" | "false") => boolean) => {
-    const side = `${isBelow(value)}` as const;
-    const written = isAllowed(side) && write(value, form, places);
-    if (!written || chosen.includes(written)) return false;
-    chosen.push(written);
-    wrong.push(value);
-    room[side]--;
-    return true;
-  };
-  const take = (values: Value[], most: number) => {
-    const left = [...values];
-    for (let taken = 0; left.length && taken < most && chosen.length < CHOICES;) {
-      const [value] = left.splice(random(left.length), 1);
-      if (add(value, (side) => room[side] > 0 && isFit(value))) taken++;
-    }
-  };
-  // The trick knows best which ones make sense.
-  for (const group of likely) {
-    const left = group.map(({ num, den }) => valueOf(Number(num), Number(den)));
-    while (left.length && chosen.length < CHOICES) add(left.splice(random(left.length), 1)[0], () => true);
-  }
+  const base = baseOf(problem.units);
   const [work, given] = fromWork(question, steps);
   // A part of 2737 ÷ 17, such as 100, is much too small to be all of it.
   const share = (x: Value) => x[0] * right[1] / (x[1] * right[0]);
   const results = (isCalculation(question) || /Roman numeral|Arabic numeral/.test(question)) && form === "number" && Math.abs(right[0]) >= 100
     ? work.filter((x) => share(x) > 0.6 && share(x) < 1.7)
     : work;
-  if (isSigned) {
-    // The most common slip of all, so there is always room for it.
-    const side = `${right[0] > 0}` as const;
-    room[side] = Math.max(1, room[side]);
-    take([valueOf(-right[0], right[1])], 1);
-  }
-  take(misaligned(question), 1);
-  take(results, MOST_FROM_WORK);
-  // The numbers of a list are good guesses at its median, but few others are asked for twice.
-  if (isAboutList(question)) take(given, 1);
-  const near = slips(right, form, places, problem);
-  // If only the answer had its opposite beside it, everybody could see which one is right. And if most
-  // choices had the same sign, that would be the right one.
-  if (isSigned) {
-    take(near, 1);
+  const opposite = ([top, bottom]: Value) => valueOf(-top, bottom);
+  const slipsOf = (value: Value) => slips(value, form, places, problem);
+  // These have only a few choices that make sense.
+  const isNarrow = !!(gcfOf(problem, right) ?? lcmOf(problem, right));
+
+  // A whole group of choices around one that is much too small would be easy to rule out.
+  const isCloseTo = (a: Value, b: Value) => {
+    const [x, y] = [a, b].map(([top, bottom]) => top / bottom);
+    return base > 0 || form === "number" && Math.abs(x - y) <= 5 || x / y > 0.65 && x / y < 1.55;
+  };
+
+  const pick = () => {
+    const chosen = [write(right, form, places)!];
+    const isBelow = ([top, bottom]: Value) => top * right[1] < right[0] * bottom;
+    // So that the answer isn't mostly the one in the middle.
+    const below = random(CHOICES);
+    const room = { true: below, false: CHOICES - 1 - below };
+    const wrong: Value[] = [];
+    const add = (value: Value, isAllowed: (side: "true" | "false") => boolean, isNamed = false) => {
+      const side = `${isBelow(value)}` as const;
+      const written = isAllowed(side) &&
+        // The trick may also put 2.1 beside 21.
+        (write(value, form, places) ?? (isNamed && form === "number" ? write(value, "decimal", 1) : null));
+      if (!written || chosen.includes(written)) return false;
+      chosen.push(written);
+      wrong.push(value);
+      room[side]--;
+      return true;
+    };
+    const take = (values: Value[], most: number) => {
+      const left = [...values];
+      for (let taken = 0; left.length && taken < most && chosen.length < CHOICES;) {
+        const [value] = left.splice(random(left.length), 1);
+        if (add(value, (side) => room[side] > 0 && isFit(value))) taken++;
+      }
+    };
+    // The trick knows best which ones make sense.
+    for (const group of likely) {
+      const left = group.map(({ num, den }) => valueOf(Number(num), Number(den)));
+      while (left.length && chosen.length < CHOICES) add(left.splice(random(left.length), 1)[0], () => true, true);
+    }
+    // The most common slip of all, but if it always came, the answer would always be one of two opposites.
+    if (isSigned && random(2)) {
+      const side = `${right[0] > 0}` as const;
+      room[side] = Math.max(1, room[side]);
+      take([opposite(right)], 1);
+    }
+    take(misaligned(question), 1);
+    take(results, MOST_FROM_WORK);
+    // The numbers of a list are good guesses at its median, but few others are asked for twice.
+    if (isAboutList(question)) take(given, 1);
+    const near = slipsOf(right);
+    take(near, isNarrow ? CHOICES : 1);
+    // If most choices had the same sign, that would be the right one.
     const other = wrong.find(([top, bottom]) => top && top * right[1] !== -right[0] * bottom);
-    if (other && random(3)) take([valueOf(-other[0], other[1])], 1);
-    near.push(...near.map(([top, bottom]) => valueOf(-top, bottom)));
+    if (isSigned && other && random(3)) take([opposite(other)], 1);
+    // The next ones are slips from a wrong choice, so that the answer isn't what all others look like.
+    for (let i = 0; i < wrong.length && !isNarrow; i++)
+      if (isCloseTo(wrong[i], right)) take(slipsOf(wrong[i]).filter((x) => isCloseTo(x, wrong[i])), 1);
+    if (isSigned) near.push(...near.map(opposite));
+    take(near, CHOICES);
+    // One side can have too few.
+    room.true = room.false = CHOICES;
+    take(near, CHOICES);
+    take(moreSlips(right, form), CHOICES);
+    return { chosen, values: [right, ...wrong] };
+  };
+
+  // Nobody should find the answer by looking for the choice that most others are close to. It may be
+  // that one now and then, or it could be ruled out.
+  const scale = base || form === "number" ? 1 : form === "money" ? 100 : form === "decimal" ? 10 ** places : 1;
+  let picked = pick();
+  for (let tries = 0; tries < 20; tries++) {
+    const [ofRight, ...others] = picked.values.map((x) =>
+      picked.values.filter((y) => y !== x && areAlike(x, y, scale, base === 10 ? 0 : base)).length
+    );
+    if (ofRight < Math.max(...others) || !random(3)) break;
+    picked = pick();
   }
-  take(near, CHOICES);
-  // One side can have too few.
-  room.true = room.false = CHOICES;
-  take(near, CHOICES);
-  take(moreSlips(right, form), CHOICES);
+  const { chosen } = picked;
   if (chosen.length < CHOICES) return null;
 
   const [answer, ...choices] = chosen;
