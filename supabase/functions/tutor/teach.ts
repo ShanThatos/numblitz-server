@@ -1,9 +1,9 @@
 // The tutor's next words. How it teaches is private: those instructions are in the database, in
 // private.tutor_setup, never in this repo.
 
-import { givesAway, isSameAnswer, says, withoutChoices } from "./answer.ts";
-import { check, hasClaim, type Verdict, VERDICTS } from "./check.ts";
-import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKETCH_SCHEMA } from "./drawing.ts";
+import { arithmeticIn, givesAway, isSameAnswer, says, withBlanks, withoutChoices } from "./answer.ts";
+import { check, hasClaim, review, tells, type Verdict, VERDICTS } from "./check.ts";
+import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
 import type { Model, Photo } from "./model.ts";
 import { makeDrawable } from "./picture.ts";
 import type { Notes } from "./solve.ts";
@@ -80,6 +80,8 @@ const SCHEMA = {
       items: { type: "string" },
       description: "Math to look at, large and under each other, one line each: LaTeX without dollar signs. " +
         "\\underline{\\quad} is a blank for the student. If a sign goes in it, `say` names the choices, such as $<$ or $>$. " +
+        "The blank is what `say` asks for, and there is none when it asks why, which or how. Never the answer to your own " +
+        "question, and never the idea that is `missing`: if you ask how two things are related, that equation isn't here. " +
         "Empty if there is none",
     },
     drawing: {
@@ -137,8 +139,24 @@ export const isComparison = (line: string) =>
   !/\\(?:times|cdot|div|pm)\s*\\underline/.test(line);
 const NAMES_SIGNS = /[<>]|\\(?:[lg]t|[lg]eq?)(?![a-z])|\b(?:sign|less|greater)\b/;
 
-/** Says nothing about the problem, for when two tries both gave the answer away. */
-export const SAFE_WORDS = "Let’s go one step back. Which part are you sure about so far, and where does it get unclear?";
+/** Say nothing about the problem, for when two tries both gave the answer away and can't be mended. */
+export const SAFE_WORDS = {
+  right: ["Yes, that’s right. What does it tell you about the question?", "Yes. What is still left to do?"],
+  wrong: ["Not quite. Can you check your last step?", "Something doesn’t fit yet. How did you get that?"],
+  neither: ["What do you know so far, and what is the question asking for?", "Which part would you like to see again?"],
+};
+/** So many messages of the tutor are read by a second pair of eyes. */
+const REVIEWED = 2;
+const LEVELS = [
+  "in grades 3 to 5",
+  "in grades 6 to 8",
+  "in grades 6 to 8, trains for competitions such as AMC 8",
+  "trains for AMC 10",
+  "trains for AMC 12 and AIME",
+];
+const COLORS = ["red", "blue", "green", "gold", "gray"] as const;
+/** From here on, students train for competitions, and arithmetic is no question for them. */
+const STRONG = 3;
 const MOST_LETTERS = 1500;
 const MOST_EQUATIONS = 6;
 const WANTS_TO_SEE = /\b(?:show me|draw|drawing|picture|pic|diagram|what does (?:it|that) look like)\b/i;
@@ -162,6 +180,8 @@ const aboutProblem = (notes: Notes | null) =>
       `Problem: ${notes.problem}`,
       `Answer: ${notes.answer}`,
       notes.topic && `It rests on: ${notes.topic}. ${notes.meaning ?? ""}`,
+      (notes.level ?? 0) >= STRONG && "This student trains for competitions. Whatever one line of arithmetic or algebra " +
+        "gives, you write with its result. You never ask for it, nor for a formula they know, nor for what can be read off.",
       notes.challenge && `What makes it hard, and is worth asking about: ${notes.challenge}`,
       notes.routine && `Routine for a student who brings this, so write it down for them, until they slip on it: ${notes.routine}`,
       notes.plan?.length && `Your plan, unless the student has another way:\n${notes.plan.map((x, i) => `${i + 1}. ${x}`).join("\n")}`,
@@ -218,6 +238,7 @@ export const teach = async (
       "Begin by saying that it is right, also when it doesn't fit your last question, because they may have worked ahead.",
     isRepeated && "The student's last message is the same as the final answer in your notes. Unless it only answers your " +
       "last question, it is their final answer: say that it is right.",
+    notes?.opening && !told.length && `A good first question, unless the student has shown more already: ${notes.opening}`,
     told.length > 0 && !isAnswered && "Before you call the last message wrong, compare it with your earlier questions and with " +
       "every step of your plan. It may answer another one. Then it is right.",
     notes?.topic && !isNamed && told.length > 0 &&
@@ -256,7 +277,8 @@ export const teach = async (
       ? answer.equations.filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, MOST_EQUATIONS)
       : [];
     // The app shows a line that is only a formula as an equation.
-    const say = [words, ...equations.map((x) => `$${x.replace(/(?<!\\)\$/g, "").trim()}$`)].join("\n").slice(0, MOST_LETTERS);
+    const say = [words, ...equations.map((x) => `$${x.replace(/(?<!\\)\$/g, "").trim()}$`)].join("\n")
+      .replace(/\$[^$]+\$/g, wholePowers).slice(0, MOST_LETTERS);
     const page = mayLink && !messages.some((x) => x.page === answer?.page) &&
       pages.find(({ name }) => name === answer?.page)?.name;
     if (answer?.is_math === false) return { isNewProblem: false, message: null };
@@ -274,16 +296,49 @@ export const teach = async (
       },
     };
   };
-  const problemWith = ({ message }: Reply) => {
+  const isStrong = (notes?.level ?? 0) >= STRONG;
+  const wordsOf = ({ text, sketch }: Message) => [text, sketch && labelsIn(sketch)].filter(Boolean).join("\n");
+  /** Asked only where a number in the draft is the same as the answer. */
+  const isGiven = async ({ message }: Reply) =>
+    !!message && !!notes && givesAway(wordsOf(message), notes.answer, known) &&
+    await tells(model, notes.problem, notes.answer, transcript(messages), wordsOf(message), Math.min(10_000, timeLeft()));
+
+  const problemWith = async (reply: Reply) => {
+    const { message } = reply;
     if (!message) return null;
-    const { text, sketch } = message;
+    const { text } = message;
     if (!text) return "Your last draft was empty.";
-    const all = [text, sketch && labelsIn(sketch)].join("\n");
     if (text.split("\n").some(isComparison) && !NAMES_SIGNS.test(text))
       return `Your last draft has a blank where a sign goes, and doesn't say so: "${text}" Name the choices, such as $<$ or $>$.`;
-    return notes && givesAway(all, notes.answer, known)
+    return await isGiven(reply)
       ? `Your last draft had the answer in it, which the student hasn't said yet: "${text}" Ask for something smaller, without that number.`
       : null;
+  };
+  /** What could be better, but isn't worth a third try. */
+  const flawOf = ({ message, judged }: Reply) => {
+    const { text = "", figure } = message ?? {};
+    const color = COLORS.find((x) => new RegExp(`\\b${x}\\b`, "i").test(text.split("\n")[0]) && !asked.toLowerCase().includes(x));
+    if (color && figure && !figure.items.some((x) => x.color === color))
+      return `Your last draft speaks of something ${color}, and nothing in its drawing is: "${text}" Draw it in ${color}, or name it otherwise.`;
+    const task = isStrong && judged !== "wrong" ? text.split("\n").map(arithmeticIn).find(Boolean) : null;
+    // The last step stays theirs.
+    if (task && !/\b(?:last|finish|final|answer)\b/i.test(text))
+      return `Your last draft asks this student for plain arithmetic, ${task}: "${text}" Write its result, unless that is the ` +
+        "final answer, and ask for the next idea.";
+    return null;
+  };
+
+  const flawInReview = async (message: Message) => {
+    // The idea is given away at the start, if at all, and each check costs some seconds.
+    if (!notes || isAnswered || told.length >= REVIEWED) return null;
+    const about = [
+      aboutProblem(notes),
+      notes.challenge && `The idea that makes it hard: ${notes.challenge}`,
+      notes.level && `The student: ${LEVELS[notes.level - 1]}`,
+    ].filter(Boolean).join("\n");
+    const draft = [message.text, message.figure && `(With a drawing: ${message.figure.about})`].filter(Boolean).join("\n");
+    const faults = await review(model, about, transcript(messages) || "(It starts here.)", draft, Math.min(10_000, timeLeft()));
+    return faults && `A coach read your last draft, "${message.text}"\n${faults}\nWrite it again without that.`;
   };
 
   const checked = async (reply: Reply): Promise<Reply> => {
@@ -303,7 +358,7 @@ export const teach = async (
   ]);
   if (first.isNewProblem || !first.message) return first;
   const misjudged = other && other.verdict !== "neither" && first.judged !== other.verdict;
-  const problem = problemWith(first) ??
+  const problem = await problemWith(first) ??
     (misjudged
       ? `Someone who checked the student's last message says that it is ${other.verdict}: ${other.why} Your last ` +
         `draft took it for ${first.judged ?? "something else"}: "${first.message.text}" Look again. If they are right, go on from ` +
@@ -316,9 +371,17 @@ export const teach = async (
         `${GOOD_WORDS} words or fewer. Let equations or the drawing say the rest.`
       : first.message && !first.message.figure && WANTS_TO_SEE.test(said.at(-1) ?? "")
       ? `The student asked to see it, and your last draft had no drawing: "${first.message.text}" Draw what you talk about.`
-      : null);
+      : null) ??
+    flawOf(first) ??
+    await flawInReview(first.message);
   if (!problem) return checked(first);
   const second = await attempt(`\n\nWRITE IT AGAIN. ${problem}`);
-  if (!problemWith(second)) return checked(second);
-  return { isNewProblem: false, message: { who: "tutor", text: SAFE_WORDS } };
+  if (!await problemWith(second)) return checked(second);
+  // The words are often fine, and only an equation or the drawing says too much.
+  for (const { message } of [second, first]) {
+    const text = message?.text && notes && withBlanks(message.text, notes.answer);
+    if (text) return { isNewProblem: false, message: { who: "tutor", text, ...(message?.insight && { insight: message.insight }) } };
+  }
+  const safe = SAFE_WORDS[other?.verdict ?? first.judged ?? "neither"];
+  return { isNewProblem: false, message: { who: "tutor", text: safe.find((x) => told.at(-1)?.text !== x)! } };
 };

@@ -22,6 +22,10 @@ export interface Notes {
   meaning?: string;
   /** What a student who brings this problem surely does with ease, so the tutor does it for them. */
   routine?: string;
+  /** Who brings it: 1 for grades 3 to 5, 2 for grades 6 to 8, 3 for AMC 8, 4 for AMC 10, 5 for AMC 12 and AIME. */
+  level?: number;
+  /** A first question that is worth this student's time. */
+  opening?: string;
   /** What makes it hard: worth asking about. */
   challenge?: string;
   /** How to teach it, from the topic to the answer. */
@@ -44,8 +48,10 @@ interface Try {
   answer: string;
   topic: string;
   meaning: string;
+  level: number;
   routine: string;
   challenge: string;
+  opening: string;
   plan: string[];
   doubt: string;
 }
@@ -83,6 +89,11 @@ const SCHEMA = {
         "gives it, such as Triangle Inequality Theorem, Multiplication Principle or Difference of Squares. Only the name. Empty if it needs only plain skills, such as adding fractions, percents, an equation or the order of operations",
     },
     meaning: { type: "string", description: "What it says, in one short sentence, and with letters where that is usual" },
+    level: {
+      type: "integer",
+      description: "Who brings a problem like this: 1 a student in grades 3 to 5, 2 in grades 6 to 8 with schoolwork, " +
+        "3 one who trains for AMC 8 or MATHCOUNTS, 4 for AMC 10, 5 for AMC 12 or AIME",
+    },
     routine: {
       type: "string",
       description: "Judge from the problem who brings it: the grade, and how strong in competitions. Then the skills in it " +
@@ -90,12 +101,20 @@ const SCHEMA = {
         "For an easy problem that is little or nothing, because there the basic steps are the point",
     },
     challenge: { type: "string", description: "In a few words, the one or two ideas that make this problem hard for that student" },
+    opening: {
+      type: "string",
+      description: "The first question to this student, in 15 words or fewer: about the first idea of the challenge, so that a " +
+        "student at this level has to think, but can say something. It names neither the idea nor what to do. Never " +
+        "arithmetic, a formula they know, what a word means to someone who knows it, or something that can be read off the " +
+        "problem. From level 3 on it is a question that such a student would find interesting",
+    },
     plan: {
       type: "array",
       items: { type: "string" },
       description: "How a good teacher gets from the topic to the answer with a student in 2 to 6 steps, one short line each. " +
         "A step begins with ASK when the student should find it, because it is part of the challenge, or with SHOW when it is " +
-        "routine and the teacher just writes it down. Then: " +
+        "routine and the teacher just writes it down. The equation that ties two things together, the split into cases, what to " +
+        "add, count twice or cancel, and the extra line in a drawing are ideas: ASK. Then: " +
         "what to find, its equation or inequality, and what a drawing would show. The topic comes first. Then the " +
         "shortest algebra with letters, wherever the problem has an unknown, never trying one number after another. " +
         "For plain arithmetic, the shortcut and the property behind it",
@@ -107,7 +126,7 @@ const SCHEMA = {
         "what can't be read, what is missing, or how else the problem can be read",
     },
   },
-  required: ["has_problem", "problem", "title", "typed", "solution", "answer", "topic", "meaning", "routine", "challenge", "plan", "doubt"],
+  required: ["has_problem", "problem", "title", "typed", "solution", "answer", "topic", "meaning", "level", "routine", "challenge", "opening", "plan", "doubt"],
 };
 
 const INSTRUCTIONS = `You prepare competition math problems for a tutor. Solve the problem that the
@@ -129,6 +148,8 @@ const readTry = (value: unknown): Try => {
     topic: text("topic"),
     meaning: text("meaning"),
     routine: text("routine"),
+    level: typeof given.level === "number" ? given.level : 0,
+    opening: text("opening"),
     challenge: text("challenge"),
     plan: Array.isArray(given.plan) ? given.plan.filter((x): x is string => typeof x === "string" && !!x.trim()) : [],
     doubt: text("doubt"),
@@ -186,6 +207,8 @@ export const solve = async (
     topic: chosen.topic,
     meaning: chosen.meaning,
     routine: chosen.routine,
+    level: chosen.level,
+    opening: chosen.opening,
     challenge: chosen.challenge,
     plan: chosen.plan,
     isSure,
