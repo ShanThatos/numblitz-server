@@ -2,7 +2,9 @@
 
 import { deepStrictEqual as same, ok } from "node:assert/strict";
 import type { Membership } from "../functions/contest/handler.ts";
+import { createApple, PRODUCT, readNotice } from "../functions/membership/apple.ts";
 import {
+  type ApplePurchase,
   createHandler,
   type Gift,
   type GroupCode,
@@ -151,10 +153,72 @@ const fakeStripe = (now: () => number) => {
   };
 };
 
-const setUp = ({ key = "sk_test_1", is_live = false } = {}) => {
+const encode64 = (value: unknown) =>
+  btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+/** As Apple writes it, but signed by nobody. */
+const signed = (value: unknown) => `${encode64({ alg: "ES256" })}.${encode64(value)}.c2lnbmVk`;
+
+interface FakePurchase {
+  account?: string;
+  status: number;
+  end: number;
+  renews: boolean;
+  product?: string;
+  app?: string;
+  grace?: number;
+  is_test?: boolean;
+}
+
+const appleKeys = await crypto.subtle.generateKey(
+  { name: "ECDSA", namedCurve: "P-256" },
+  true,
+  ["sign", "verify"],
+);
+const pem = `-----BEGIN PRIVATE KEY-----\n${
+  btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("pkcs8", appleKeys.privateKey))))
+}\n-----END PRIVATE KEY-----`;
+
+/** Answers like Apple, as far as we use it. */
+const fakeApple = (now: () => number) => {
+  const purchases = new Map<string, FakePurchase>();
+  const passes: string[] = [];
+  const asked: string[] = [];
+  const state = { isDown: false };
+  const send = ((input: string, init: RequestInit) => {
+    const { host, pathname } = new URL(input);
+    asked.push(host);
+    passes.push(new Headers(init.headers).get("Authorization")!.replace("Bearer ", ""));
+    if (state.isDown) return Promise.resolve(new Response("busy", { status: 503 }));
+    const id = pathname.split("/").at(-1)!;
+    const found = purchases.get(id);
+    if (!found || !!found.is_test !== host.includes("sandbox"))
+      return Promise.resolve(Response.json({ errorCode: 4040010 }, { status: 404 }));
+    const { account, status, end, renews, grace, product = PRODUCT, app = "app.test" } = found;
+    const lastTransactions = [{
+      originalTransactionId: id,
+      status,
+      signedTransactionInfo: signed({
+        bundleId: app,
+        productId: product,
+        originalTransactionId: id,
+        appAccountToken: account,
+        expiresDate: end,
+      }),
+      signedRenewalInfo: signed({ autoRenewStatus: renews ? 1 : 0, gracePeriodExpiresDate: grace }),
+    }];
+    return Promise.resolve(Response.json({ data: [{ lastTransactions }] }));
+  }) as typeof fetch;
+  const key = { app: "app.test", issuer: "issuer", id: "KEY", secret: pem };
+  return { purchases, passes, asked, state, apple: createApple(key, send, now) };
+};
+
+const setUp = ({ key = "sk_test_1", is_live = false, sells = true } = {}) => {
   let time = START;
   const now = () => time;
   const fake = fakeStripe(now);
+  const { apple, ...atApple } = fakeApple(now);
+  const bought: ApplePurchase[] = [];
+  const accounts = new Set(["ann", "bob", "cat"]);
   const flags = { is_on: true, is_live };
   const free = new Map<string, string>();
   const payments: Payment[] = [];
@@ -166,7 +230,8 @@ const setUp = ({ key = "sk_test_1", is_live = false } = {}) => {
   const store: Store = {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     membership: (user: string | null): Promise<Membership> => {
-      const paid_until = payments.find((x) => user && x.account_id === user)?.paid_until ?? null;
+      const paid_until = [...payments, ...bought].filter((x) => user && x.account_id === user)
+        .map((x) => x.paid_until ?? "").sort().at(-1) || null;
       return Promise.resolve({
         ...flags,
         free_until: free.get(user ?? "") ?? null,
@@ -204,6 +269,17 @@ const setUp = ({ key = "sk_test_1", is_live = false } = {}) => {
     lostPayments: () => Promise.resolve(payments.filter((x) => !x.account_id)),
     removePayment: (id) =>
       Promise.resolve(void payments.splice(payments.findIndex((x) => x.id === id), 1)),
+    applePurchase: (id) => Promise.resolve(bought.find((x) => x.id === id) ?? null),
+    applePurchases: (user) => Promise.resolve(bought.filter((x) => x.account_id === user)),
+    saveApplePurchase: (purchase) => {
+      bought.splice(0, bought.length, ...bought.filter((x) => x.id !== purchase.id), purchase);
+      return Promise.resolve();
+    },
+    lateApplePurchases: (now) =>
+      Promise.resolve(
+        bought.filter((x) => ["active", "past_due"].includes(x.status) && x.renews_at! < now),
+      ),
+    isAccount: (id) => Promise.resolve(accounts.has(id)),
     payerEmail: (user) => Promise.resolve(`${user}@example.com`),
     setup: (keyHash) => Promise.resolve(setup?.keyHash === keyHash ? setup.setup : null),
     saveSetup: (keyHash, made) => Promise.resolve(void (setup = { keyHash, setup: made })),
@@ -223,7 +299,7 @@ const setUp = ({ key = "sk_test_1", is_live = false } = {}) => {
     stopCode: (code, free_until) =>
       Promise.resolve(void Object.assign(codes.find((x) => x.code === code) ?? {}, { free_until })),
   };
-  const handle = createHandler(store, key ? createStripe(key, fake.send) : null, HOOK, now);
+  const handle = createHandler(store, key ? createStripe(key, fake.send) : null, sells ? apple : null, HOOK, now);
   /** As Stripe writes it: https://docs.stripe.com/webhooks#verify-manually */
   const sign = async (body: string, secret: string, at = time) => {
     const encode = (text: string) => new TextEncoder().encode(text);
@@ -255,6 +331,9 @@ const setUp = ({ key = "sk_test_1", is_live = false } = {}) => {
   const checkout = (user: string) => call(user, "/checkout", ORDER);
   return {
     ...fake,
+    atApple,
+    bought,
+    accounts,
     call,
     checkout,
     codes,
@@ -599,4 +678,134 @@ Deno.test("never charges someone who has the membership for free", async () => {
   const { checkout, free, requests } = setUp();
   free.set("ann", new Date(START + DAY).toISOString());
   same([(await checkout("ann")).status, requests.length], [409, 0]);
+});
+
+Deno.test("gives the membership for a purchase in the iPhone app", async () => {
+  const { atApple, bought, call, checkout, member } = setUp();
+  atApple.purchases.set("100", { account: "ann", status: 1, end: START + 30 * DAY, renews: true });
+  same((await call(null, "/apple", { transaction: "100" })).status, 401);
+  for (const transaction of [undefined, 100, "", "1/../2", "x"])
+    same((await call("ann", "/apple", { transaction })).status, 422);
+  same((await call("ann", "/apple", { transaction: "999" })).status, 404);
+  same([atApple.asked, bought], [["api.storekit.apple.com", "api.storekit-sandbox.apple.com"], []]);
+
+  const { status, body } = await call("ann", "/apple", { transaction: "100" });
+  same([status, body.can_buy, body.payment], [200, true, {
+    by: "apple",
+    failed: false,
+    paid_until: new Date(START + 33 * DAY).toISOString(),
+    renews_at: new Date(START + 30 * DAY).toISOString(),
+    ends_at: null,
+  }]);
+  same(await member("ann"), true);
+  // Nobody pays twice, and only Apple can cancel it.
+  same([(await checkout("ann")).status, (await call("ann", "/manage", {})).status], [409, 409]);
+
+  // Apple takes only a pass that our key signed.
+  const [head, claims, signature] = atApple.passes[0].split(".");
+  const read = (text: string) => atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+  same(JSON.parse(read(head)), { alg: "ES256", kid: "KEY", typ: "JWT" });
+  same(JSON.parse(read(claims)), {
+    iss: "issuer",
+    iat: START / 1000,
+    exp: START / 1000 + 300,
+    aud: "appstoreconnect-v1",
+    bid: "app.test",
+  });
+  ok(
+    await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      appleKeys.publicKey,
+      Uint8Array.from(read(signature), (x) => x.charCodeAt(0)),
+      new TextEncoder().encode(`${head}.${claims}`),
+    ),
+  );
+});
+
+Deno.test("keeps a purchase with the account that bought it", async () => {
+  const { accounts, atApple, bought, call, member } = setUp();
+  const purchase = { account: "ANN", status: 1, end: START + 30 * DAY, renews: true };
+  atApple.purchases.set("100", purchase);
+  same((await call("bob", "/apple", { transaction: "100" })).status, 409);
+  same([await member("ann"), await member("bob")], [true, false]);
+  // Ann deletes the account, which deletes the row, and makes another one.
+  bought.length = 0;
+  accounts.delete("ann");
+  same((await call("bob", "/apple", { transaction: "100" })).status, 200);
+  same((await call("cat", "/apple", { transaction: "100" })).status, 409);
+  same([await member("bob"), await member("cat")], [true, false]);
+  // Something else, or from another app.
+  atApple.purchases.set("200", { ...purchase, product: "other" });
+  atApple.purchases.set("300", { ...purchase, app: "other.app" });
+  for (const transaction of ["200", "300"])
+    same((await call("cat", "/apple", { transaction })).status, 404);
+});
+
+Deno.test("hears from Apple about renewals, failures, cancellations and refunds", async () => {
+  const { atApple, bought, call, member, wait } = setUp();
+  const purchase: FakePurchase = { account: "ann", status: 1, end: START + 30 * DAY, renews: true };
+  atApple.purchases.set("100", purchase);
+  const notice = {
+    signedPayload: signed({
+      notificationType: "DID_RENEW",
+      data: { signedTransactionInfo: signed({ originalTransactionId: "100" }) },
+    }),
+  };
+  same(readNotice(notice), "100");
+  const tell = async () => (await call(null, "/apple/notice", notice)).status;
+  // It works even if the app was closed before it could tell us.
+  same([await tell(), await member("ann")], [200, true]);
+  for (const nonsense of [{}, { signedPayload: "x" }, { signedPayload: signed({}) }, { signedPayload: 1 }])
+    same((await call(null, "/apple/notice", nonsense)).status, 200);
+
+  // We heard nothing of the renewal, so the hourly job asks.
+  wait(31);
+  purchase.end += 31 * DAY;
+  await call(null, "/chores", {});
+  same(bought[0].renews_at, new Date(START + 61 * DAY).toISOString());
+
+  // The next payment fails.
+  wait(31);
+  purchase.status = 3;
+  await tell();
+  same([(await call("ann", "")).body.payment.failed, await member("ann")], [true, true]);
+  wait(7);
+  same(await member("ann"), false);
+
+  // Paid again, then canceled: the month that was paid stays.
+  Object.assign(purchase, { status: 1, end: START + 99 * DAY, renews: false });
+  await call("ann", "/check", {});
+  same((await call("ann", "")).body.payment.ends_at, new Date(START + 99 * DAY).toISOString());
+  same(await member("ann"), true);
+  wait(31);
+  same(await member("ann"), false);
+  // Refunded.
+  Object.assign(purchase, { status: 5, end: START + 200 * DAY });
+  await tell();
+  same([await member("ann"), (await call("ann", "")).body.payment], [false, null]);
+});
+
+Deno.test("takes test purchases of Apple's reviewers, and says when Apple is down", async () => {
+  const { atApple, bought, call } = setUp();
+  atApple.purchases.set("100", {
+    account: "ann",
+    status: 1,
+    end: START + DAY / 288,
+    renews: true,
+    is_test: true,
+  });
+  same((await call("ann", "/apple", { transaction: "100" })).status, 200);
+  same(bought[0].is_test, true);
+  atApple.state.isDown = true;
+  same((await quietly(() => call("ann", "/apple", { transaction: "100" }))).status, 500);
+});
+
+Deno.test("sells nothing in the iPhone app without the key or the switch", async () => {
+  const none = setUp({ sells: false });
+  same((await none.call("ann", "")).body.can_buy, false);
+  same((await none.call("ann", "/apple", { transaction: "100" })).status, 403);
+  same((await none.call(null, "/apple/notice", { signedPayload: "x" })).status, 200);
+  const off = setUp();
+  off.flags.is_on = false;
+  same((await off.call("ann", "")).body.can_buy, false);
 });
