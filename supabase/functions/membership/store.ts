@@ -3,11 +3,12 @@
 import type { Membership } from "../contest/handler.ts";
 import { createRest } from "../contest/rest.ts";
 import { retry } from "../problems/retry.ts";
-import type { Gift, GroupCode, Payment, Store } from "./handler.ts";
+import type { ApplePurchase, Gift, GroupCode, Payment, Store } from "./handler.ts";
 import type { Setup } from "./stripe.ts";
 
 const PAYMENTS =
   "memberships?select=id,account_id,customer,checkout,subscription,status,paid_until,renews_at,ends_at";
+const PURCHASES = "apple_purchases?select=id,account_id,is_test,status,paid_until,renews_at,ends_at";
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   const { send, read, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
@@ -43,6 +44,20 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       ),
     lostPayments: (count) => read<Payment>(`${PAYMENTS}&account_id=is.null&limit=${count}`),
     removePayment: (id) => remove(`memberships?id=eq.${id}`),
+    applePurchase: (id) => readOne<ApplePurchase>(`${PURCHASES}&id=eq.${id}`),
+    applePurchases: (user) =>
+      read<ApplePurchase>(`${PURCHASES}&account_id=eq.${user}&order=renews_at.desc`),
+    saveApplePurchase: (purchase) => put("apple_purchases?on_conflict=id", purchase, "merge"),
+    lateApplePurchases: (now, count) =>
+      read<ApplePurchase>(
+        `${PURCHASES}&status=in.(active,past_due)&renews_at=lt.${now}&order=renews_at&limit=${count}`,
+      ),
+    isAccount: (id) =>
+      retry(async () => {
+        const { status, ok } = await auth(`admin/users/${id}`);
+        if (!ok && status !== 404) throw new Error(`looking up an account: ${status}`);
+        return ok;
+      }),
     async payerEmail(user) {
       const student = await readOne<{ parent_email: string }>(
         `tournament_students?select=parent_email&account_id=eq.${user}`,
