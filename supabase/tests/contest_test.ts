@@ -39,10 +39,12 @@ import {
   type Store,
   type Student,
 } from "../functions/contest/handler.ts";
+import { learnFrom } from "../functions/contest/alike.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
 import { solutionsFor, solvePlain } from "../functions/contest/plain.ts";
 import { Generator } from "../functions/problems/generator.ts";
+import { Num } from "../functions/problems/number.ts";
 import type { Solution } from "../functions/problems/steps.ts";
 import {
   MOST_TRICKS,
@@ -471,7 +473,7 @@ Deno.test("makes wrong choices that look like the answer", () => {
   const signed = ask("If $3x - 4 = -19$, what is $x$?", "$-5$");
   // The opposite comes often, but not always, or the answer would always be one of two opposites.
   const opposites = signed.filter(({ choices }) => choices!.includes("$5$")).length;
-  ok(opposites > 10 && opposites < 50, `${opposites} of 50 have the opposite`);
+  ok(opposites > 5 && opposites < 45, `${opposites} of 50 have the opposite`);
   // The sign alone tells nothing, and neither does which number comes with its opposite.
   const pairs = signed.filter((x) => numbers(x).some((n) => n > 0 && n !== 5 && numbers(x).includes(-n)));
   ok(pairs.length > 10, `only ${pairs.length} of 50 have another pair`);
@@ -513,6 +515,84 @@ Deno.test("doesn't give the answer away by how close the choices are to each oth
   }
   // Blind guesses are right 200 times.
   ok(right < 330, `${right} of 1000 guesses are right`);
+});
+
+Deno.test("leaves out choices that a glance at the question rules out", () => {
+  const ask = (question: string, answer: string, math: string[] = [], likely: number[] = [], units = "") => {
+    const format = answer.includes("frac") ? "mixed" : answer.includes(".") ? "decimal" : "number";
+    const problem = { name: "x", question, choices: null, answer: `$${answer}$`, format, units, rtl: false, any_form: false };
+    return Array.from({ length: 60 }, () => {
+      const steps = math.length ? [{ do: "Work.", math }] : null;
+      const { choices } = withChoices(problem, steps, secureRandomInt, [likely.map((n) => new Num(n))])!;
+      same(new Set(choices).size, 5);
+      return choices!.map((x) => x.split("$")[1]);
+    });
+  };
+  const every = (made: string[][], isFine: (n: number) => boolean) =>
+    made.forEach((choices) => ok(choices.every((x) => isFine(+x)), `${choices}`));
+  const isEven = (n: number) => n % 2 === 0;
+
+  // One even factor makes a product even.
+  every(ask("$28 \\times 43$", "1204"), isEven);
+  every(ask("$27 \\times 43$", "1161"), (n) => !isEven(n) && n % 5 > 0);
+  every(ask("$35 \\times 17$", "595"), (n) => n % 10 === 5);
+  // The same in words, also for the mistakes that a trick names.
+  every(ask("A car goes $24$ miles with a gallon. How far does it go with $13$?", "312", ["$24 \\times 13 = 312$"], [311, 37]), isEven);
+  // After more work one such mistake may stay, because many people make it.
+  const term = ["$9 - 1 = 8$", "$8 \\times 4 = 32$", "$62 - 32 = 30$"];
+  ask("What is the 9th term of $62, 58, 54, \\dots$?", "30", term, [31, 29, 27, 33]).forEach((choices) =>
+    same(choices.filter((x) => !isEven(+x)).length, 1)
+  );
+  // Nobody can see whether 72 ÷ 8 is even, but 63 ÷ 9 has to be odd.
+  ok(ask("How many rows of $8$ are $72$ chairs?", "9", ["$72 \\div 8 = 9$"]).flat().some((x) => isEven(+x)));
+  every(ask("How many rows of $9$ are $63$ chairs?", "7", ["$63 \\div 9 = 7$"]), (n) => !isEven(n));
+
+  every(ask("What is the largest odd number less than $3,159$?", "3157", [], [3158, 3156]), (n) => !isEven(n) && n < 3159);
+  every(ask("What is the remainder of $20,115 \\div 12$?", "3"), (n) => !isEven(n) && n < 12);
+  every(ask("What is the square root of $5041$?", "71", [], [70, 72, 79]), (n) => !isEven(n));
+  every(ask("What is the largest prime factor of $110$?", "11", [], [10, 22, 110]), (n) => !isEven(n));
+  every(ask("The 4-digit number $3\\,8\\,4\\,n$ is divisible by $6$. Which digit is $n$?", "6"), isEven);
+
+  // A quarter of a whole number ends in .25 or .75.
+  every(ask("A square has an area of $169$ sq ft. How much is a quarter of it?", "42.25"), (n) => Number.isInteger(n * 4));
+  // 350% is 3 and a part.
+  ask("$350\\%$", "3\\frac{1}{2}").forEach((choices) => ok(choices.every((x) => x.startsWith("3\\frac")), `${choices}`));
+  // In another base the last digit is the easy one.
+  ask("$47_8 + 55_8 + 46_8$", "172", [], [], "(base 8)").forEach((choices) => ok(choices.every((x) => x.endsWith("2")), `${choices}`));
+});
+
+Deno.test("learns from other problems of the same kind which choices look possible", () => {
+  const written = (question: string, answer: number) =>
+    ({ name: "x", question, choices: null, answer: `$${answer}$`, format: "number", units: "", rtl: false, any_form: false });
+  /** The choices of the first problem, made with the others at hand. */
+  const ask = (makeOne: (i: number) => [question: string, answer: number], likely: number[] = []) => {
+    const [first, ...others] = Array.from({ length: 41 }, (_, i) => written(...makeOne(i)));
+    return Array.from({ length: 60 }, () => {
+      const { choices } = withChoices(first, null, secureRandomInt, [likely.map((n) => new Num(n))], others)!;
+      same(new Set(choices).size, 5);
+      return choices!.map((x) => +x.split("$")[1]);
+    });
+  };
+  const isSquare = (n: number) => Number.isInteger(Math.sqrt(n));
+
+  // All areas are squares. The radius itself is a likely mistake, and no square.
+  const area = (i: number): [string, number] =>
+    [`A round pond is $${2 * (i + 13)}$π m around. Its area is $k$π sq m. What is $k$?`, (i + 13) ** 2];
+  ask(area).forEach((choices) => ok(choices.every(isSquare), `${choices}`));
+  ask(area, [13]).forEach((choices) => ok(choices.includes(13) && choices.filter(isSquare).length === 4, `${choices}`));
+
+  // What is left is less than there was, and a mean is between the others.
+  ask((i) => [`Of $${40 + i}$ ducks, $${3 + i % 7}$ fly away. How many stay?`, 37 + i - i % 7]).forEach((choices) =>
+    ok(choices.every((n) => n < 40), `${choices}`)
+  );
+  ask((i) => [`Some geese weigh $${20 + i}$ and some $${44 + 3 * i}$ pounds. What is their mean?`, 32 + 2 * i]).forEach((choices) =>
+    ok(choices.every((n) => n > 20 && n < 44), `${choices}`)
+  );
+
+  // A few problems, or others that ask something else, teach nothing.
+  const [first, ...few] = Array.from({ length: 9 }, (_, i) => written(...area(i)));
+  const other = Array.from({ length: 40 }, (_, i) => written(`How many legs do $${i}$ ducks have?`, 2 * i));
+  same(learnFrom(first, 169, [...few, ...other]), null);
 });
 
 Deno.test("takes the wrong choices that a trick names first", () => {

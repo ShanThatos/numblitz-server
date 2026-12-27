@@ -24,6 +24,7 @@ import { type Asked, Generator, type Made, type Problem, type Trick } from "../p
 import { equal } from "../problems/language.ts";
 import { type RandomInt, secureRandomInt } from "../problems/random.ts";
 import type { Methods } from "../problems/steps.ts";
+import { ENOUGH, patternOf } from "./alike.ts";
 import { withChoices } from "./choices.ts";
 import { makeEstimates } from "./estimate.ts";
 import { makeFractions } from "./fractions.ts";
@@ -85,6 +86,9 @@ const QUESTION_TRIES = 200;
 /** Most versions ask in few ways, so another one has to come soon. */
 const SENTENCE_TRIES = 10;
 const TEST_TRIES = 60;
+/** How many more problems show what the answers of one kind have in common, and the most time for them. */
+const LIKE_PROBLEMS = 150;
+const MOST_MS = 20;
 
 export type Level = "elementary" | "middle";
 /** What a test asks: number sense for one of the levels, or general math for middle or elementary school. */
@@ -299,6 +303,23 @@ const makePlain = (kind: TestKind, random: RandomInt) =>
     ...(isNumberSense(kind) ? [...makeEstimates(kind, random), ...makeFractions(kind, random)] : []),
   ]);
 
+/**
+ * More problems like one that is asked. They only show what answers of this kind have in common, so
+ * they are made with a faster random, and fewer of them if a trick is slow.
+ */
+export const moreOf = (maker: Trick, { question }: Problem): Problem[] => {
+  const generator = new Generator(maker, (n) => Math.floor(Math.random() * n));
+  const problems: Problem[] = [];
+  const pattern = patternOf(question);
+  const end = performance.now() + MOST_MS;
+  for (let same = 0; same < 2 * ENOUGH && problems.length < LIKE_PROBLEMS && performance.now() < end;) {
+    const { problem } = generator.generate();
+    problems.push(problem);
+    if (patternOf(problem.question) === pattern) same++;
+  }
+  return problems;
+};
+
 const writtenAnswer = ({ answer, written }: Question) => written ?? answer;
 
 /** Null if a version has run out of problems that are new, and then `spent` gets that version. */
@@ -337,18 +358,19 @@ const buildOnce = (
   }
 
   /** How the test asks a problem. Null if it can't. */
-  const ask = (problem: Question, wrong?: Asked["wrong"]): Question | null => {
+  const ask = (problem: Question, wrong?: Asked["wrong"], maker?: Trick): Question | null => {
     if (!isMath) return problem;
     const [solution] = solutionsFor(steps, problem, "choices") ?? [];
-    const asked = withChoices(problem, solution?.steps ?? null, random, wrong);
+    const asked = withChoices(problem, solution?.steps ?? null, random, wrong, maker && !problem.choices ? moreOf(maker, problem) : []);
     return asked && !problem.choices ? { ...asked, written: problem.answer } : asked;
   };
 
   const make = (version: Version): Question | null => {
-    const generators = version.makers.map((maker) => new Generator(maker, random));
+    const generators = version.makers.map((maker) => ({ maker, generator: new Generator(maker, random) }));
     let repeats = 0;
     for (let tries = 0; tries < QUESTION_TRIES && repeats < SENTENCE_TRIES; tries++) {
-      const { problem: asked, key, made, wrong } = pick(generators, random).generate();
+      const { maker, generator } = pick(generators, random);
+      const { problem: asked, key, made, wrong } = generator.generate();
       const problem = isMath ? asked : withoutChoices(asked);
       if (!problem) continue;
       if (parts.has(partsOf(problem)) || key && keys.some((x) => x && equal(x, key))) continue;
@@ -365,7 +387,7 @@ const buildOnce = (
         ...problem,
         name: version.hasPage === false ? NO_TRICK : version.trick,
         ...(made && { made }),
-      }, wrong);
+      }, wrong, maker);
       if (!question) continue;
       parts.add(partsOf(problem));
       if (sentence) sentences.add(sentence);
