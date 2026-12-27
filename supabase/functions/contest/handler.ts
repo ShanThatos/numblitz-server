@@ -28,9 +28,14 @@
 //   POST /contest/prints/files { id, files }  stores the PDFs, which the browser draws
 //   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too
 //
+// A client that can show drawings says so with `figures: 1` in the body or `&figures=1` in the address of
+// `start`, `practice` and `prints`. Others get no question that needs one.
+//
 // The first four and those with `mail` need no sign-in: only the parent's emails have the code and
 // the tokens, and `mail` sends nothing that isn't due, however often it is asked.
 
+import { FIGURES } from "../problems/figure.ts";
+import { hasFigure } from "../problems/generator.ts";
 import { secureRandomInt } from "../problems/random.ts";
 import {
   buildTest,
@@ -441,6 +446,17 @@ const withSeconds = (
 const isMember = ({ free_until, paid_until }: Membership, app: string | null) =>
   !!free_until || (!!paid_until && app !== "ios");
 
+const canDraw = (figures: unknown) => Number(figures) >= FIGURES;
+
+/** Older apps, and pages that were opened before a release. */
+const refuseUndrawn = (questions: Question[], figures: unknown) => {
+  if (!canDraw(figures) && questions.some(({ figure }) => figure))
+    throw new Refusal(409, "This test has drawings. Update NumBlitz or reload the page, then open it again");
+};
+
+const withoutFigures = (versions: Version[]) =>
+  versions.filter(({ makers }) => !makers.some(hasFigure));
+
 const readBody = async (request: Request): Promise<Record<string, unknown>> => {
   const body: unknown = await request.json().catch(() => null);
   if (typeof body !== "object" || body === null) throw new Refusal(422, "The request can't be read");
@@ -583,8 +599,9 @@ export const createHandler = (
     seconds: entry.seconds,
     points: POINTS[entry.subject],
     // Named one by one, so that nothing new gets out by itself.
-    questions: entry.questions.map(({ question, choices, format, units, rtl, any_form, exact }) => ({
+    questions: entry.questions.map(({ question, choices, format, units, rtl, any_form, exact, figure }) => ({
       question,
+      ...(figure && { figure }),
       choices,
       format,
       units,
@@ -894,6 +911,8 @@ export const createHandler = (
         throw new Refusal(409, "You already took the test for another grade in this competition");
       const questions = await store.questions(contest.id);
       if (!questions) throw new Refusal(403, "This test isn't ready yet. Try again later");
+      // Before the clock starts.
+      refuseUndrawn(questions, body.figures);
       entry =
         (await store.addEntry({
           contest_id: contest.id,
@@ -907,6 +926,7 @@ export const createHandler = (
       if (!entry) throw new Error("the new entry is missing");
     }
     if (entry.finished_at) throw new Refusal(409, "You already took this test");
+    refuseUndrawn(entry.questions, body.figures);
     return running(entry, contest);
   };
 
@@ -1061,7 +1081,7 @@ export const createHandler = (
   };
 
   const practice = async (request: Request, user: string, app: string | null) => {
-    const { subject = "number_sense" } = await readBody(request);
+    const { subject = "number_sense", figures } = await readBody(request);
     if (subject !== "number_sense" && subject !== "math")
       throw new Refusal(422, "There is no practice test for this");
     const student = await memberOf(user, app);
@@ -1071,7 +1091,10 @@ export const createHandler = (
     const tests = await store.practicesOf(student.id, subject);
     const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];
     if (latest && !latest.finished_at) {
-      if (!isOver(latest, rules)) return running(latest, rules);
+      if (!isOver(latest, rules)) {
+        refuseUndrawn(latest.questions, figures);
+        return running(latest, rules);
+      }
       await finish(latest, latest, deadlineOf(latest, rules));
     }
     if (oldest && now() < Date.parse(oldest.started_at) + DAY_MS) {
@@ -1089,7 +1112,8 @@ export const createHandler = (
       isMath ? methods() : undefined,
     ]);
     const recent = tests.slice(0, RECENT_TESTS).map(({ questions }) => questions);
-    const questions = buildTest(versions, kind, recent, secret, secureRandomInt, steps);
+    const drawn = canDraw(figures) ? versions : withoutFigures(versions);
+    const questions = buildTest(drawn, kind, recent, secret, secureRandomInt, steps);
     const { id: student_id, grade } = student;
     const entry = (await store.addEntry({ contest_id: null, subject, student_id, questions, grade })) ??
       // Two taps at once: the first one made the test.
@@ -1159,6 +1183,7 @@ export const createHandler = (
     const print = await printOf(id, user);
     const file = url.searchParams.get("file");
     if (file !== null) return { pdf: await store.printFile(print.id, readPrintFile(file)) };
+    refuseUndrawn(print.questions, url.searchParams.get("figures"));
     // Without the steps this must fail, because the website stores the solutions that it draws.
     const known = await store.methods();
     return {
@@ -1192,7 +1217,8 @@ export const createHandler = (
       store.secretQuestions(new Date(now()).toISOString()),
       store.secretQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
     ]);
-    const questions = buildClear(versions, kind, recent, secret, old, steps);
+    const drawn = canDraw(body.figures) ? versions : withoutFigures(versions);
+    const questions = buildClear(drawn, kind, recent, secret, old, steps);
     return showPrint(await store.addPrint({ account_id: user, subject, level, questions }));
   };
 

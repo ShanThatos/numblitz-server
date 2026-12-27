@@ -6,6 +6,7 @@ import {
   Generator,
   generateQuiz,
   groupOf,
+  hasFigure,
   type Problem,
   type Trick,
 } from "../functions/problems/generator.ts";
@@ -30,6 +31,9 @@ const stream = (seed: number) => {
   };
 };
 
+/** The Python engine makes no drawings. */
+const undrawn = ({ figure: _, ...problem }: Problem) => problem;
+
 Deno.test("makes the same problems as the Python engine", async (t) => {
   const { stdout, stderr, success } = await new Deno.Command(
     Deno.env.get("PYTHON") ?? "python",
@@ -45,8 +49,8 @@ Deno.test("makes the same problems as the Python engine", async (t) => {
   for (const [name, { tricks, problems, quizzes }] of Object.entries(expected)) {
     await t.step(name, () => {
       problems.forEach((problem, i) =>
-        same(new Generator(tricks[0], stream(i + 1)).generate().problem, problem));
-      quizzes.forEach((quiz, i) => same(generateQuiz(tricks, 20, stream(i + 1)), quiz));
+        same(undrawn(new Generator(tricks[0], stream(i + 1)).generate().problem), problem));
+      quizzes.forEach((quiz, i) => same(generateQuiz(tricks, 20, stream(i + 1)).map(undrawn), quiz));
     });
   }
 });
@@ -157,4 +161,46 @@ Deno.test("gives up on a trick that can never work", () => {
 Deno.test("reads groups", () => {
   same(groupOf("@group\none\ntwo"), ["one", "two"]);
   same(groupOf("@question 1"), null);
+});
+
+Deno.test("draws with the numbers of the problem", () => {
+  const draw = (lines: string) =>
+    new Generator(trick(`@var a = rand(3, 9)
+@question What is the area?
+@given a
+@answer {a * 4}
+${lines}`)).generate().problem;
+  const { figure, answer } = draw(`@drawing A rectangle, {a} cm by 4 cm.
+@draw size 9, 5
+@draw outline (0, 0), (a, 0), (a, 4), (0, 4)
+@draw each side [((0, 0), (a, 0), f"{a} cm"), ((a, 0), (a, 4), "4 cm")]
+@draw each dot []
+@draw ring ("from", (0, 0), 90, 2)
+@draw shaded [(0, 0), (1, 0), (0, 1)], ("circle", (2, 2), 1 / 2)
+@draw name ("meet", (0, 0), 0, (2, 1), 90), "P", 45`);
+  const a = Number(answer.replaceAll("$", "")) / 4;
+  same(figure, {
+    about: `A rectangle, ${a} cm by 4 cm.`,
+    size: [9, 5],
+    items: [
+      { type: "outline", points: [[0, 0], [a, 0], [a, 4], [0, 4]] },
+      { type: "side", points: [[0, 0], [a, 0]], text: `${a} cm` },
+      { type: "side", points: [[a, 0], [a, 4]], text: "4 cm" },
+      { type: "dot", at: [0, 2], open: true },
+      { type: "shaded", loops: [[[0, 0], [1, 0], [0, 1]], { center: [2, 2], radius: 0.5 }] },
+      { type: "name", at: [2, 0], text: "P", toward: 45 },
+    ],
+  });
+  ok(!("figure" in draw("")));
+  ok(hasFigure(trick("@draw dot (0, 0)")) && !hasFigure(trick("@question Draw it")));
+
+  throws(() => draw("@draw spiral (0, 0)"), /cannot draw/);
+  const refused = (lines: string, why: RegExp) =>
+    throws(() => draw(lines), (error: Error) => why.test(String(error.cause)));
+  refused("@draw dot (0, 0)", /both @draw and @drawing/);
+  refused("@drawing Nothing.", /both @draw and @drawing/);
+  refused("@draw line (0, 0)", /too few/);
+  refused("@draw dot (1, 2, 3)", /two numbers/);
+  refused('@draw text (0, 0), ""', /needs text/);
+  refused("@draw each dot [[(i, 0)] for i in range(201)]", /too much/);
 });

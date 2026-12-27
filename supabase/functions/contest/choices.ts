@@ -477,6 +477,11 @@ export const withChoices = (
   if (chosen.length < CHOICES) return null;
 
   const [answer, ...choices] = chosen;
+  // They were chosen in the order of how likely each mistake is, which must not show.
+  for (let i = choices.length - 1; i > 0; i--) {
+    const j = random(i + 1);
+    [choices[i], choices[j]] = [choices[j], choices[i]];
+  }
   const place = random(CHOICES);
   choices.splice(place, 0, answer);
   const dollar = form === "money" ? "\\$" : "";
