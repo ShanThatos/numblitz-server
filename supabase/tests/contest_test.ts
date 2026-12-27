@@ -488,7 +488,7 @@ Deno.test("makes wrong choices that look like the answer", () => {
   const work = [{ do: "Add.", math: ["$20 + 17 = 37$"] }, { do: "Double it.", math: ["$37 \\times 2 = 74$"] }];
   const problem = { name: "x", question: "$(20 + 17) \\times 2$", choices: null, answer: "$74$", format: "number", units: "", rtl: false, any_form: false };
   const made = Array.from({ length: 50 }, () => withChoices(problem, work, secureRandomInt)!.choices!);
-  ok(made.filter((choices) => choices.includes("$37$")).length > 25);
+  ok(made.filter((choices) => choices.includes("$37$")).length > 12);
   // It keeps a problem's own choices, but only if there are five.
   const own = { ...problem, answer: "B", choices: ["a", "b", "c", "d", "e"], format: "multiplechoice" };
   same(withChoices(own, null, secureRandomInt), own);

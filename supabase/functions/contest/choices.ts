@@ -344,6 +344,9 @@ export const withChoices = (
     return base > 0 || form === "number" && Math.abs(x - y) <= 5 || x / y > 1 / most && x / y < most;
   };
 
+  // Beside 200 × 16 = 3200, only round numbers look possible.
+  const isRound = isCalculation(question) && form === "number" && Math.abs(right[0]) >= 100 && right[0] % 10 === 0;
+
   const pick = () => {
     const chosen = [write(right, form, places)!];
     const isBelow = ([top, bottom]: Value) => top * right[1] < right[0] * bottom;
@@ -366,7 +369,7 @@ export const withChoices = (
       const left = [...values];
       for (let taken = 0; left.length && taken < most && chosen.length < CHOICES;) {
         const [value] = left.splice(random(left.length), 1);
-        if (add(value, (side) => room[side] > 0 && isFit(value))) taken++;
+        if (add(value, (side) => room[side] > 0 && isFit(value) && (!isRound || value[0] % (10 * value[1]) === 0))) taken++;
       }
     };
     // The trick knows best which ones make sense.
@@ -385,6 +388,15 @@ export const withChoices = (
     // The numbers of a list are good guesses at its median, but few others are asked for twice.
     if (isAboutList(question)) take(given, 1);
     const near = slipsOf(right);
+    // In a calculation the last digit alone would tell the answer, unless other choices have it too.
+    if (isCalculation(question)) {
+      const scale = 10 ** places;
+      const sameEnd = ([top, bottom]: Value) =>
+        [10, -10, 20, -20, 100, -100].map((x) => valueOf(top * scale + x * bottom, bottom * scale)).filter((x) => isCloseTo(x, right));
+      const before = wrong.length;
+      take(sameEnd(right), 1);
+      if (wrong.length > before) take(sameEnd(wrong[before]), 1);
+    }
     take(near, isNarrow ? CHOICES : 1);
     // If most choices had the same sign, that would be the right one.
     const other = wrong.find(([top, bottom]) => top && top * right[1] !== -right[0] * bottom);
@@ -409,7 +421,7 @@ export const withChoices = (
     const [ofRight, ...others] = picked.values.map((x) =>
       picked.values.filter((y) => y !== x && areAlike(x, y, scale, base === 10 ? 0 : base)).length
     );
-    if (ofRight < Math.max(...others) || !random(3)) break;
+    if (ofRight < Math.max(...others) || !random(6)) break;
     picked = pick();
   }
   const { chosen } = picked;
