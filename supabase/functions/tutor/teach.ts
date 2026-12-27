@@ -11,8 +11,9 @@ import type { Notes } from "./solve.ts";
 export interface Message {
   who: "student" | "tutor";
   text: string;
-  /** The photo itself isn't kept. */
   has_photo?: boolean;
+  /** The id of its small copy. Older photos have none. */
+  photo?: string;
   figure?: Figure;
   /** How the model wrote it, so that it can go on from there. Never sent to the app. */
   sketch?: Sketch;
