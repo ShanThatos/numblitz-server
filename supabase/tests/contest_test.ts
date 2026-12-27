@@ -3,11 +3,13 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
+  DRAWN_GAP,
   isNumberSense,
   KIND_GAP,
   MATH_LENGTH,
   MATH_TRICK_GAP,
   MATH,
+  MOST_DRAWN,
   MOST_USES,
   NUMBER_SENSE,
   PART_GAP,
@@ -43,7 +45,7 @@ import { learnFrom } from "../functions/contest/alike.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
 import { solutionsFor, solvePlain } from "../functions/contest/plain.ts";
-import { Generator } from "../functions/problems/generator.ts";
+import { Generator, hasFigure } from "../functions/problems/generator.ts";
 import { Num } from "../functions/problems/number.ts";
 import type { Solution } from "../functions/problems/steps.ts";
 import {
@@ -2035,7 +2037,7 @@ Deno.test("gives drawings only to apps that can show them", async () => {
 
   const { status, body: test } = await practice({ figures: 1 });
   same(status, 200);
-  ok(drawnIn(test) > 5);
+  ok(drawnIn(test) > 0);
   // The same words can be asked with other drawings, but nothing outside the drawing tells its numbers.
   const { figure, question } = test.questions.find((x: Question) => x.figure);
   same([question, figure.items.length], ["How long is the whole line?", 3]);
@@ -2051,9 +2053,18 @@ Deno.test("gives drawings only to apps that can show them", async () => {
   const print = (body: object) => call("ann", "/prints", { subject: "math", level: "middle", ...body });
   same(drawnIn((await print({})).body), 0);
   const { body: drawn } = await print({ figures: 1 });
-  ok(drawnIn(drawn) > 5);
+  ok(drawnIn(drawn) > 0);
   same((await call("ann", `/prints?id=${drawn.id}`)).status, 409);
   same(drawnIn((await call("ann", `/prints?id=${drawn.id}&figures=1`)).body), drawnIn(drawn));
+});
+
+Deno.test("spreads the drawings over a test", () => {
+  for (let run = 0; run < 30; run++) {
+    const plan = planTest(DRAWN_VERSIONS, new Set([1, 2, 3]), [], secureRandomInt, MATH)!;
+    const places = plan.flatMap((x, i) => x?.makers.some(hasFigure) ? [i] : []);
+    same(places.length, MOST_DRAWN);
+    ok(places.every((x, i) => i === 0 || x - places[i - 1] > DRAWN_GAP), "two drawings are too close");
+  }
 });
 
 Deno.test("starts no competition with drawings on an app that can't show them", async () => {
