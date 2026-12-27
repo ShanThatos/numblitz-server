@@ -138,7 +138,11 @@ const pickByChance = <T>(items: T[], chanceOf: (item: T) => number, random: Rand
 };
 
 /** What a new test needs to know about an earlier one. */
-type Earlier = Pick<Question, "name" | "question" | "choices" | "written" | "made">[];
+type Earlier = Pick<Question, "name" | "question" | "choices" | "written" | "made" | "figure">[];
+
+/** With what its drawing shows: "What is the area of this triangle?" alone can be any triangle. */
+const inWords = ({ question, figure }: Pick<Question, "question" | "figure">) =>
+  figure ? `${question} ${figure.about}` : question;
 
 /** What a place in the test allows, whatever comes before it. Null where it is taken. */
 type Place = { suited: Version[]; recentTricks: Set<string> } | null;
@@ -251,9 +255,11 @@ const withUnseen = (
  * The same for "25 × 36" and "36 × 25", "25²" and "25 × 25", 2/5 ÷ 10/7 and 2/5 × 7/10, or "Which is
  * larger" and "smaller".
  */
-const partsOf = ({ question, choices, written }: Pick<Question, "question" | "choices" | "written">) =>
+const partsOf = (
+  { choices, written, ...asked }: Pick<Question, "question" | "choices" | "written" | "figure">,
+) =>
   // Choices that were made for a test aren't part of the problem.
-  [question, ...(written ? [] : choices ?? [])]
+  [inWords(asked), ...(written ? [] : choices ?? [])]
     .join(" ")
     .replace(/\^\{(\d+)\}/g, "^$1")
     .replace(/(\d+)\^2(?!\d)/g, "$1 \\times $1")
@@ -307,13 +313,14 @@ const makePlain = (kind: TestKind, random: RandomInt) =>
  * More problems like one that is asked. They only show what answers of this kind have in common, so
  * they are made with a faster random, and fewer of them if a trick is slow.
  */
-export const moreOf = (maker: Trick, { question }: Problem): Problem[] => {
+export const moreOf = (maker: Trick, asked: Problem): Problem[] => {
   const generator = new Generator(maker, (n) => Math.floor(Math.random() * n));
   const problems: Problem[] = [];
-  const pattern = patternOf(question);
+  const pattern = patternOf(inWords(asked));
   const end = performance.now() + MOST_MS;
   for (let same = 0; same < 2 * ENOUGH && problems.length < LIKE_PROBLEMS && performance.now() < end;) {
-    const { problem } = generator.generate();
+    const { problem: made } = generator.generate();
+    const problem = { ...made, question: inWords(made) };
     problems.push(problem);
     if (patternOf(problem.question) === pattern) same++;
   }
@@ -353,7 +360,7 @@ const buildOnce = (
     const written = partsOf(question);
     if (parts.has(written)) return null;
     parts.add(written);
-    const sentence = sentenceOf(question.question);
+    const sentence = sentenceOf(inWords(question));
     if (sentence) sentences.add(sentence);
   }
 
@@ -361,8 +368,11 @@ const buildOnce = (
   const ask = (problem: Question, wrong?: Asked["wrong"], maker?: Trick): Question | null => {
     if (!isMath) return problem;
     const [solution] = solutionsFor(steps, problem, "choices") ?? [];
-    const asked = withChoices(problem, solution?.steps ?? null, random, wrong, maker && !problem.choices ? moreOf(maker, problem) : []);
-    return asked && !problem.choices ? { ...asked, written: problem.answer } : asked;
+    // Good choices need all numbers, also those that stand in the drawing.
+    const described = { ...problem, question: inWords(problem) };
+    const asked = withChoices(described, solution?.steps ?? null, random, wrong, maker && !problem.choices ? moreOf(maker, problem) : []);
+    if (!asked) return null;
+    return { ...asked, question: problem.question, ...(!problem.choices && { written: problem.answer }) };
   };
 
   const make = (version: Version): Question | null => {
@@ -374,7 +384,7 @@ const buildOnce = (
       const problem = isMath ? asked : withoutChoices(asked);
       if (!problem) continue;
       if (parts.has(partsOf(problem)) || key && keys.some((x) => x && equal(x, key))) continue;
-      const sentence = sentenceOf(problem.question);
+      const sentence = sentenceOf(inWords(problem));
       if (sentence && sentences.has(sentence)) {
         repeats++;
         continue;

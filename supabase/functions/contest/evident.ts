@@ -108,8 +108,16 @@ const fromWords = (question: string): Evident | null => {
 };
 
 /** What the question tells about its answer. */
-export const evidentFrom = ({ question }: Problem, steps: Step[] | null, answer: number, isWhole: boolean): Evident =>
-  fromCalculation(question) ?? (isWhole ? fromWords(question) ?? fromSteps(question, steps ?? [], answer) : UNKNOWN);
+export const evidentFrom = (
+  { question, figure }: Problem,
+  steps: Step[] | null,
+  answer: number,
+  isWhole: boolean,
+): Evident => {
+  // Nobody sees that a sum is even when its numbers are spread over a drawing.
+  if (figure && steps?.some(({ math }) => math.some((line) => / [+-] /.test(line)))) return UNKNOWN;
+  return fromCalculation(question) ?? (isWhole ? fromWords(question) ?? fromSteps(question, steps ?? [], answer) : UNKNOWN);
+};
 
 /** Whether a choice agrees with it. Both are whole numbers, such as 510 for 5.10. */
 export const agrees = ({ two, five }: Evident, choice: number, answer: number) =>

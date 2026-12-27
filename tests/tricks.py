@@ -135,6 +135,8 @@ TRICKS = {t["name"]: t for t in [
 @units {"" if is_integer(total) else f"{1 / 2:simple} cents"}
 @format {"number" if is_integer(total) else "money"}
 @plain kind == "sale" and off == 50
+@drawing A tag that says {price} dollars.
+@draw text (0, 0), f"{price} dollars"
 
 @way kind == "tax"
 @step Add a tenth.
