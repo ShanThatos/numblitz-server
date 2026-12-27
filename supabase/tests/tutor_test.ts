@@ -7,7 +7,7 @@ import { draw, labelsIn, wordsIn } from "../functions/tutor/drawing.ts";
 import { createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
 import { createGemini } from "../functions/tutor/gemini.ts";
 import { type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
-import { ModelError, type Order, readJson } from "../functions/tutor/model.ts";
+import { ModelError, type Order, type Photo, readJson } from "../functions/tutor/model.ts";
 import type { Engine } from "../functions/tutor/solve.ts";
 import { isComparison, namesTopic, SAFE_WORDS } from "../functions/tutor/teach.ts";
 
@@ -32,6 +32,7 @@ const NO_ENGINE: Engine = {
 const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null } = {}) => {
   const orders: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
+  const photos = new Map<string, { chat: string; photo: Photo }>();
   let asked = 0;
   const store: Store = {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
@@ -47,6 +48,13 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
       chats.set(key, { ...structuredClone(rest), id: key, user });
       return Promise.resolve(key);
     },
+    chats: (user) =>
+      Promise.resolve([...chats.values()].filter((x) => x.user === user).map(({ id, title }) => ({ id, title, updated_at: "" }))),
+    photo: (user, id) => {
+      const found = photos.get(id);
+      return Promise.resolve(found && chats.get(found.chat)?.user === user ? found.photo : null);
+    },
+    savePhoto: (chat, id, photo) => Promise.resolve(void photos.set(id, { chat, photo })),
     pages: () => Promise.resolve([PAGE]),
     holder: (pass) => Promise.resolve(pass === PASS ? OWNER : null),
   };
@@ -326,6 +334,40 @@ Deno.test("has a broken drawing corrected, or goes on without it", async () => {
   ok(orders[3].text.includes('"line p" can\'t be drawn'));
   const never = start([SOLVED, SOLVED, { ...SAID, drawing: broken }, broken, broken]);
   same((await never.send("/say", { text: "12 x 12" })).body.messages[1], { who: "tutor", text: SAID.say });
+});
+
+Deno.test("lists conversations by their problem, and opens each", async () => {
+  const { send, chats } = start([
+    ...[{ has_problem: false }, { has_problem: false }, SAID],
+    ...[{ ...SOLVED, title: "Twelve squared" }, SOLVED, SAID],
+    ...[{ ...SAID, is_new_problem: true }, { ...SOLVED, title: "Another" }, SOLVED, SAID],
+  ]);
+  const { body: { id, title } } = await send("/say", { text: "I need  help" });
+  same(title, "I need help");
+  same((await send("/say", { chat: id, text: "12 x 12" })).body.title, "Twelve squared");
+  same((await send("/say", { chat: id, text: "13 x 13" })).body.title, "Twelve squared");
+  same((await send("/chats")).body.map((x: Chat) => [x.id, x.title]), [[id, "Twelve squared"]]);
+  same((await send(`?chat=${id}`)).body.chat.messages.length, 6);
+  same((await send(`?chat=${crypto.randomUUID()}`)).status, 404);
+  chats.get(id)!.user = "someone else";
+  same((await send("/chats")).body, []);
+  same((await send(`?chat=${id}`)).status, 404);
+  for (const path of ["/chats", `/photo?id=${id}`]) same((await send(path, undefined, "someone else")).status, 404);
+});
+
+Deno.test("keeps only a small copy of a photo, for its own account, without data of the camera", async () => {
+  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
+  const { send, chats } = start([SOLVED, SOLVED, SAID, SAID, SAID, SAID]);
+  const { body } = await send("/say", { text: "this", photo, small });
+  const { photo: id } = body.messages[0];
+  same((await send(`/photo?id=${id}`)).body, small);
+  for (const bad of [{ ...small, data: btoa("xExif\0y") }, { ...small, type: "image/png" }, null]) {
+    const said = (await send("/say", { chat: body.id, text: "and", photo, small: bad })).body.messages.at(-2);
+    same([said.has_photo, said.photo], [true, undefined]);
+  }
+  ok(!JSON.stringify([...chats.values()]).includes(photo.data));
+  chats.get(body.id)!.user = "someone else";
+  same((await send(`/photo?id=${id}`)).status, 404);
 });
 
 Deno.test("puts equations on lines of their own", async () => {

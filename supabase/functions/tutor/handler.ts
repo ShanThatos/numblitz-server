@@ -2,8 +2,13 @@
 // the accounts in private.tutor_setup have it. For everyone else it doesn't exist: every request gets
 // the same 404.
 //
-//   GET  /tutor                          the latest conversation, and whether the model can be reached
-//   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a conversation
+//   GET  /tutor?chat=…                   a conversation, or the latest, and whether the model can be reached
+//   GET  /tutor/chats                    the names of all conversations, the newest first
+//   GET  /tutor/photo?id=…               the small copy of a photo in a conversation
+//   POST /tutor/say { chat, text, photo, small }  the next message. Without `chat` it starts a conversation
+//
+// Nothing here deletes a conversation (the owner's wish, December 2026). Deleting the account does, with
+// its photos. To remove one when a parent asks, delete its row in tutor_chats.
 //
 // Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
@@ -23,6 +28,9 @@ const MOST_LETTERS = 4000;
 const MOST_MESSAGES = 200;
 /** In base64. The app makes photos smaller first. */
 const MOST_PHOTO = 4_000_000;
+/** Of the copy that is kept, in base64: about 1000 pixels wide. */
+const MOST_SMALL = 400_000;
+const MOST_TITLE = 80;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 /** Supabase ends a request after 150 seconds. */
 const MOST_MS = 140_000;
@@ -34,6 +42,7 @@ export interface Setup {
 
 export interface Chat {
   id: string;
+  title: string;
   notes: Notes | null;
   messages: Message[];
 }
@@ -48,6 +57,10 @@ export interface Store {
   chat(user: string, id: string): Promise<Chat | null>;
   /** Makes the chat if it has no id yet, and gives its id. */
   save(user: string, chat: Omit<Chat, "id"> & { id: string | null }): Promise<string>;
+  chats(user: string): Promise<{ id: string; title: string; updated_at: string }[]>;
+  /** Only from a conversation of this account. */
+  photo(user: string, id: string): Promise<Photo | null>;
+  savePhoto(chat: string, id: string, photo: Photo): Promise<void>;
   pages(): Promise<Page[]>;
   /** The account that a pass stands for, or null if it isn't good. */
   holder(pass: string): Promise<string | null>;
@@ -83,6 +96,22 @@ const readPhoto = (value: unknown): Photo | undefined => {
   return { type, data };
 };
 
+/**
+ * The copy of a photo that is kept. The app draws it anew, so nothing says where or with what it was
+ * taken. One that still has such data isn't kept.
+ */
+const readSmall = (value: unknown): Photo | null => {
+  try {
+    const small = readPhoto(value);
+    if (small?.type !== "image/jpeg" || small.data.length > MOST_SMALL) return null;
+    return /Exif\0|ns\.adobe\.com|Photoshop/.test(atob(small.data)) ? null : small;
+  } catch {
+    return null;
+  }
+};
+
+const isId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f-]{36}$/.test(id);
+
 export const createHandler = (
   store: Store,
   engine: Engine,
@@ -92,8 +121,9 @@ export const createHandler = (
   now = Date.now,
 ) => {
   /** What the app may see: neither the answer nor what the tutor thinks of the student. */
-  const show = ({ id, messages }: Chat, pages: Page[]) => ({
+  const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
+    title,
     messages: messages.map(({ insight: _, sketch: __, page, ...message }) => {
       const found = pages.find(({ name }) => name === page);
       return { ...message, ...(found && { page: found }) };
@@ -101,8 +131,7 @@ export const createHandler = (
   });
 
   const read = async (user: string, id: unknown) => {
-    const isId = typeof id === "string" && /^[0-9a-f-]{36}$/.test(id);
-    const chat = isId ? await store.chat(user, id) : null;
+    const chat = isId(id) ? await store.chat(user, id) : null;
     if (!chat) throw new Refusal(404, "This conversation is gone. Start a new one");
     return chat;
   };
@@ -111,8 +140,10 @@ export const createHandler = (
   const goOn = async (
     user: string,
     setup: Setup,
-    chat: Pick<Chat, "notes" | "messages">,
+    chat: Pick<Chat, "notes" | "messages"> & { title?: string },
     body: Record<string, unknown>,
+    /** Where its photo will be kept. */
+    photoId?: string,
   ) => {
     if (!createModel) throw new Refusal(409, "The tutor has no key for its AI model yet");
     const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -133,7 +164,7 @@ export const createHandler = (
 
     const messages: Message[] = [
       ...chat.messages,
-      { who: "student", text, ...(photo && { has_photo: true }) },
+      { who: "student", text, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) },
     ];
     const pages = await store.pages();
     // Only the newest messages are about a new problem.
@@ -158,19 +189,32 @@ export const createHandler = (
       answer = await next(false);
     }
 
-    return { notes, messages: answer.message ? [...messages, answer.message] : messages };
+    // It keeps the name of its first problem, and has that of its first words until then.
+    const title = (chat.notes && chat.title) || notes?.title || chat.title || text || "Photo";
+    return {
+      title: title.replace(/\s+/g, " ").slice(0, MOST_TITLE),
+      notes,
+      messages: answer.message ? [...messages, answer.message] : messages,
+    };
   };
 
   const say = async (user: string, setup: Setup, body: Record<string, unknown>) => {
     const isNew = body.chat === undefined || body.chat === null;
     const chat = isNew ? { id: null, notes: null, messages: [] } : await read(user, body.chat);
-    const next = await goOn(user, setup, chat, body);
+    const small = body.photo ? readSmall(body.small) : null;
+    const photoId = small ? crypto.randomUUID() : undefined;
+    const next = await goOn(user, setup, chat, body, photoId);
     const id = await store.save(user, { id: chat.id, ...next });
+    if (small && photoId)
+      await store.savePhoto(id, photoId, small).catch((error) => {
+        // The conversation goes on without it.
+        console.error("the photo wasn't kept", error);
+      });
     return show({ id, ...next }, await store.pages());
   };
 
   const lookAfter = async (route: string, pass: string, request: Request) => {
-    const user = /^[0-9a-f-]{36}$/.test(pass) ? await store.holder(pass) : null;
+    const user = isId(pass) ? await store.holder(pass) : null;
     const setup = user && await store.setup(user);
     if (!user || !setup) return null;
     if (route === "GET /credit" && readCredit) return readCredit();
@@ -184,7 +228,8 @@ export const createHandler = (
   return async (request: Request): Promise<Response> => {
     if (request.method === "OPTIONS") return new Response(null, { headers: HEADERS });
     const nothing = () => reply({ detail: "Not Found" }, 404);
-    const path = new URL(request.url).pathname
+    const url = new URL(request.url);
+    const path = url.pathname
       .replace(/^\/(functions\/v1\/)?tutor/, "")
       .replace(/\/$/, "");
     try {
@@ -198,8 +243,15 @@ export const createHandler = (
       if (!user || !setup) return nothing();
 
       if (request.method === "GET" && !path) {
-        const [chat, pages] = await Promise.all([store.latest(user), store.pages()]);
+        const id = url.searchParams.get("chat");
+        const [chat, pages] = await Promise.all([id ? read(user, id) : store.latest(user), store.pages()]);
         return reply({ is_ready: !!createModel, chat: chat && show(chat, pages) });
+      }
+      if (request.method === "GET" && path === "/chats") return reply(await store.chats(user));
+      if (request.method === "GET" && path === "/photo") {
+        const id = url.searchParams.get("id");
+        const photo = isId(id) ? await store.photo(user, id) : null;
+        return photo ? reply(photo) : nothing();
       }
       if (request.method !== "POST" || path !== "/say") return nothing();
       const body = await request.json().catch(() => null) as Record<string, unknown> | null;

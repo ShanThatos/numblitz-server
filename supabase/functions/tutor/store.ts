@@ -3,10 +3,11 @@
 import { createRest } from "../contest/rest.ts";
 import { retry } from "../problems/retry.ts";
 import type { Chat, Setup, Store } from "./handler.ts";
+import type { Photo } from "./model.ts";
 import type { Engine } from "./solve.ts";
 import type { Page } from "./teach.ts";
 
-const CHATS = "tutor_chats?select=id,notes,messages";
+const CHATS = "tutor_chats?select=id,title,notes,messages";
 const PAGES_MS = 10 * 60_000;
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
@@ -24,8 +25,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       await (await send("rpc/count_tutor_question", { method: "POST", body: { account } })).json(),
     latest: (user) => readOne<Chat>(`${CHATS}&account_id=eq.${user}&order=updated_at.desc&limit=1`),
     chat: (user, id) => readOne<Chat>(`${CHATS}&account_id=eq.${user}&id=eq.${id}`),
-    async save(user, { id, notes, messages }) {
-      const values = { notes, messages, updated_at: new Date().toISOString() };
+    async save(user, { id, title, notes, messages }) {
+      const values = { title, notes, messages, updated_at: new Date().toISOString() };
       if (id) {
         await change(`tutor_chats?id=eq.${id}&account_id=eq.${user}`, values);
         return id;
@@ -41,6 +42,22 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       );
       return made;
     },
+    chats: (user) =>
+      read(`tutor_chats?select=id,title,updated_at&account_id=eq.${user}&order=updated_at.desc`),
+    photo: async (user, id) => {
+      const found = await readOne<Photo>(
+        `tutor_photos?select=type,data,tutor_chats!inner(account_id)&id=eq.${id}&tutor_chats.account_id=eq.${user}`,
+      );
+      return found && { type: found.type, data: found.data };
+    },
+    savePhoto: async (chat, id, { type, data }) =>
+      void (await retry(() =>
+        send("tutor_photos?on_conflict=id", {
+          method: "POST",
+          body: { id, chat_id: chat, type, data },
+          prefer: "resolution=merge-duplicates",
+        })
+      )),
     holder: async (pass) =>
       await (await send("rpc/tutor_pass_holder", { method: "POST", body: { pass } })).json(),
     async pages() {
