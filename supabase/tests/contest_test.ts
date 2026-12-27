@@ -3,11 +3,13 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
+  DRAWN_GAP,
   isNumberSense,
   KIND_GAP,
   MATH_LENGTH,
   MATH_TRICK_GAP,
   MATH,
+  MOST_DRAWN,
   MOST_USES,
   NUMBER_SENSE,
   PART_GAP,
@@ -43,7 +45,7 @@ import { learnFrom } from "../functions/contest/alike.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
 import { solutionsFor, solvePlain } from "../functions/contest/plain.ts";
-import { Generator } from "../functions/problems/generator.ts";
+import { Generator, hasFigure } from "../functions/problems/generator.ts";
 import { Num } from "../functions/problems/number.ts";
 import type { Solution } from "../functions/problems/steps.ts";
 import {
@@ -79,6 +81,24 @@ const VERSIONS: Version[] = Array.from({ length: 45 }, (_, i) =>
 const MATH_VERSIONS = VERSIONS.map((x) =>
   x.version === "easy" ? { ...x, to: 28 } : { ...x, from: 22, to: MATH_LENGTH }
 );
+
+/** Questions with a drawing, which are asked much more often than the others. */
+const DRAWN_VERSIONS = [...MATH_VERSIONS, ...MATH_VERSIONS.map((x, i): Version => ({
+  ...x,
+  trick: `drawn_${x.trick}`,
+  kind: `drawn_${x.kind}`,
+  chance: 100_000,
+  makers: x.makers.map((y) => ({
+    ...y,
+    name: `drawn_${y.name}`,
+    code: `@var x = rand(100, 900)
+@textquestion How long is the whole line?
+@drawing Line ${"AEIOU"[i % 5]}${String.fromCharCode(65 + i % 26)} has two parts, {x} cm and 5 cm long.
+@draw line (0, 0), (x, 0), (x + 5, 0)
+@draw each side [((0, 0), (x, 0), f"{x} cm"), ((x, 0), (x + 5, 0), "5 cm")]
+@answer {x + 5}`,
+  })),
+}))];
 
 /** The first way to work out a question. */
 const stepsFor = (...x: Parameters<typeof solutionsFor>) => solutionsFor(...x)?.[0].steps;
@@ -794,7 +814,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   /** Who pays, when free access ends, and what a code gives. */
   const paying = new Set<string>();
   const free = new Map<string, string>();
-  const access = { locksPrints: false, use: "used" as CodeUse, given: "" };
+  const access = { locksPrints: false, hasDrawings: false, use: "used" as CodeUse, given: "" };
   const contest: Contest = {
     id: id(1),
     title: "Practice contest",
@@ -932,7 +952,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     unmade: () => Promise.resolve(made ? [] : [contest]),
     versions: (kind) => {
       kinds.push(kind);
-      return Promise.resolve(isNumberSense(kind) ? VERSIONS : MATH_VERSIONS);
+      return Promise.resolve(isNumberSense(kind) ? VERSIONS : access.hasDrawings ? DRAWN_VERSIONS : MATH_VERSIONS);
     },
     saveQuestions: (_, questions) => Promise.resolve(void (made ??= questions)),
     questions: () => Promise.resolve(structuredClone(made)),
@@ -2003,6 +2023,73 @@ Deno.test("makes general math tests to print, which count toward the same ten", 
   same(again, test);
   same(steps.length, MATH_LENGTH);
   ok(steps.some(Boolean));
+});
+
+Deno.test("gives drawings only to apps that can show them", async () => {
+  const { access, call, entries, join, wait } = setUp();
+  access.hasDrawings = true;
+  join();
+  const drawnIn = ({ questions }: { questions: Question[] }) => questions.filter(({ figure }) => figure).length;
+  const practice = (body: object = {}) => call("ann", "/practice", { subject: "math", ...body });
+  const old = (await practice()).body;
+  same([old.questions.length, drawnIn(old)], [MATH_LENGTH, 0]);
+  await call("ann", "/finish", { entry: old.entry, answers: [] });
+
+  const { status, body: test } = await practice({ figures: 1 });
+  same(status, 200);
+  ok(drawnIn(test) > 0);
+  // The same words can be asked with other drawings, but nothing outside the drawing tells its numbers.
+  const { figure, question } = test.questions.find((x: Question) => x.figure);
+  same([question, figure.items.length], ["How long is the whole line?", 3]);
+  // On another device with an older app.
+  same((await practice()).status, 409);
+  same((await practice({ figures: 1 })).body.entry, test.entry);
+  ok(entries.at(-1)!.questions.filter((x) => x.figure).every(({ choices }) => choices!.length === 5));
+  wait(60_000);
+  await call("ann", "/finish", { entry: test.entry, answers: [] });
+  const review = (await call("ann", `/review?entry=${test.entry}`)).body;
+  same(drawnIn(review), drawnIn(test));
+
+  const print = (body: object) => call("ann", "/prints", { subject: "math", level: "middle", ...body });
+  same(drawnIn((await print({})).body), 0);
+  const { body: drawn } = await print({ figures: 1 });
+  ok(drawnIn(drawn) > 0);
+  same((await call("ann", `/prints?id=${drawn.id}`)).status, 409);
+  same(drawnIn((await call("ann", `/prints?id=${drawn.id}&figures=1`)).body), drawnIn(drawn));
+});
+
+Deno.test("spreads the drawings over a test", () => {
+  for (let run = 0; run < 30; run++) {
+    const plan = planTest(DRAWN_VERSIONS, new Set([1, 2, 3]), [], secureRandomInt, MATH)!;
+    const places = plan.flatMap((x, i) => x?.makers.some(hasFigure) ? [i] : []);
+    same(places.length, MOST_DRAWN);
+    ok(places.every((x, i) => i === 0 || x - places[i - 1] > DRAWN_GAP), "two drawings are too close");
+  }
+});
+
+Deno.test("starts no competition with drawings on an app that can't show them", async () => {
+  const { access, call, contest, entries, join } = setUp({ subject: "math", minutes: 40 });
+  access.hasDrawings = true;
+  join();
+  await call("ann", "");
+  const start = (body: object = {}) => call("ann", "/start", { contest: contest.id, ...body });
+  const refused = await start();
+  same(refused.status, 409);
+  ok(/drawings/.test(refused.body.error ?? refused.body.detail ?? JSON.stringify(refused.body)));
+  // The clock isn't running.
+  same(entries.length, 0);
+  same((await start({ figures: 1 })).status, 200);
+});
+
+Deno.test("shows the likely mistakes in any order", () => {
+  const places = new Set<number>();
+  for (let run = 0; run < 60; run++) {
+    const problem = { ...question("$52$"), question: "Bo has $35$ cards and buys $17$. How many is that?" };
+    const { choices, answer } = withChoices(problem, null, secureRandomInt, [[new Num(42n)]])!;
+    places.add(choices!.filter((_, i) => i !== "ABCDE".indexOf(answer)).indexOf("$42$"));
+  }
+  places.delete(-1);
+  same(places.size, 4);
 });
 
 Deno.test("stores the PDFs of a printed test for its owner only", async () => {

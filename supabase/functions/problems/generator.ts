@@ -40,6 +40,7 @@
 //   no @text.
 // - `@way` says when a way fits. The first that does is used. ways.ts has the lines of a way.
 // - `@plain` says which problems are plain schoolwork, where only the answer helps.
+// - `@draw` and `@drawing` make a drawing that belongs to the question: see figure.ts.
 // - `test` is where the steps are for: "number sense" (quizzes too), "general math" or "choices",
 //   which makes the wrong choices of general math. Those are made for plain problems too.
 // - `@wrong [n - 1, 2 * n]` lists numbers that someone could really get, for the choices of general
@@ -65,6 +66,7 @@ import {
   type Scope,
   type Value,
 } from "./language.ts";
+import { compileAbout, compileDraw, type Figure, finishFigure } from "./figure.ts";
 import { Num } from "./number.ts";
 import type { Part } from "./question.ts";
 import { type RandomInt, secureRandomInt } from "./random.ts";
@@ -108,9 +110,12 @@ export interface Problem {
   rtl: boolean;
   /** The question doesn't say how to write the answer, so 2.5, 5/2 and 2 1/2 are all right. */
   any_form: boolean;
+  /** Left out when the question has no drawing. */
+  figure?: Figure;
 }
 
-interface Draft extends Problem {
+interface Draft extends Omit<Problem, "figure"> {
+  figure: Figure;
   questions: Set<string>;
   numChoices: number;
   order: string[] | null;
@@ -228,6 +233,14 @@ const DIRECTIVES: Record<string, (text: string) => Directive> = {
       draft.format = format(scope);
       if (!FORMATS.includes(draft.format)) throw new Error(`no format "${draft.format}"`);
     };
+  },
+  draw: (text) => {
+    const draw = compileDraw(text);
+    return (scope, draft) => draw(scope, draft.figure);
+  },
+  drawing: (text) => {
+    const about = compileAbout(text);
+    return (scope, draft) => about(scope, draft.figure);
   },
   units: (text) => {
     const units = compileTemplate(text);
@@ -385,6 +398,7 @@ const newDraft = ({ name, format, units, rtl }: Trick): Draft => ({
   units,
   rtl,
   any_form: false,
+  figure: { about: "", items: [] },
   questions: new Set(),
   numChoices: 5,
   order: null,
@@ -512,8 +526,9 @@ export class Generator {
     if (draft.format === "multiplechoice") placeChoices(draft, random);
     const { name, question, choices, answer, format, units, rtl } = draft;
     const any_form = takesAnyForm(trick.format, draft);
+    const figure = finishFigure(draft.figure);
     return {
-      problem: { name, question, choices, answer, format, units, rtl, any_form },
+      problem: { name, question, choices, answer, format, units, rtl, any_form, ...(figure && { figure }) },
       key: draft.key,
       ...(made && { made }),
       wrong: wrong.map((list) =>
@@ -571,6 +586,9 @@ export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIt
   for (const names of matches(read.pattern, fill(read.pattern), {}))
     yield { ...numbers, ...names, ...readOthers(missing, { ...text, ...numbers, ...names }) };
 }
+
+/** Whether its questions have a drawing, which older apps can't show. */
+export const hasFigure = ({ code }: Trick) => /^\s*@draw\s/m.test(code);
 
 export const hasWays = ({ code }: Trick) => compile(code).reads.length > 0;
 
