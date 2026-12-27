@@ -12,6 +12,8 @@ import type { Problem } from "../problems/generator.ts";
 import type { Num } from "../problems/number.ts";
 import type { RandomInt } from "../problems/random.ts";
 import type { Step } from "../problems/steps.ts";
+import { learnFrom } from "./alike.ts";
+import { agrees, evidentFrom } from "./evident.ts";
 
 export const CHOICES = 5;
 const LETTERS = "ABCDE";
@@ -118,7 +120,8 @@ const lcmOf = (problem: Problem, right: Value) =>
 /** For an answer in another base: the same digits with one of them wrong. */
 const otherDigits = (n: number, base: number) => {
   const digits = [...String(n)].map(Number);
-  return digits.flatMap((digit, i) =>
+  // The last digit is easy to find, so a wrong one could be ruled out.
+  return digits.slice(0, -1).flatMap((digit, i) =>
     [1, base - 1].map((more) => valueOf(+digits.with(i, (digit + more) % base).join("")))
   );
 };
@@ -144,6 +147,8 @@ const slips = (
   form: Form,
   places: number,
   problem: Problem,
+  /** All choices must be odd, or all even, and so on: only such slips help. */
+  isEvident: boolean,
 ): Value[] => {
   const { question, units } = problem;
   const base = baseOf(units);
@@ -175,6 +180,8 @@ const slips = (
     const [prime, other] = primesOf(top);
     if (/\^|log/.test(question) && !other && prime ** 3 <= top)
       return [...near([1, 2, 10]), ...[prime, prime * prime].flatMap((x) => [valueOf(top * x), valueOf(top, x)])];
+    if (isEvident)
+      return [...near(top % 5 ? [2, 4, 6, 8, 10, 20] : [10, 20, 30]), ...doubled, valueOf(swapped(top))];
     const small = Math.abs(top) < 10;
     return [
       ...near(small ? [1, 2, 3] : Math.abs(top) < 40 ? [1, 2, 4, 5, 10] : isPlain && Math.abs(top) >= 400 ? [1, 2, 10, 20, 100] : [1, 2, 10, 20]),
@@ -197,6 +204,9 @@ const slips = (
       ...doubled,
     ];
   }
+  // Half of a whole number ends in .5, a quarter in .25 or .75: beside 42.25, 42.27 would stand out.
+  if (form === "decimal" && bottom % 2 === 0 && (bottom <= 16 || bottom % 8 === 0) && !/\.\d|round/i.test(question))
+    return [...near([2, 4, 6, bottom, bottom * 2]), valueOf(top * 2, bottom)];
   const inDollars = top % bottom === 0;
   // Beside 260.00, 260.10 would stand out.
   const unit = form === "money" ? (inDollars ? [100, 200, 500, 1000] : [10, 100, 200, 500]) : isAboutList(question) ? [5, 10, 15, 20] : places > 2 ? [2, 10, 100] : [1, 2, 10];
@@ -285,15 +295,22 @@ const fits = (problem: Problem, right: Value, isSigned: boolean) => {
   const base = baseOf(units);
   const size = (x: Value) => Math.abs(x[0] / x[1]);
   const most = mostOf(problem, right);
-  const isZeroFine = right[0] < 5 * right[1] && !units && !NEVER_ZERO.test(question);
+  const isZeroFine = (right[0] < 5 * right[1] || /-digit number \$/.test(question)) && !units && !NEVER_ZERO.test(question);
   // "The largest prime number smaller than 65" can't be 67.
-  const [, side, end] = /prime number (?:that comes )?(smaller|less|before|larger|greater|after)(?: than)? \$?(\d+)/.exec(question) ?? [];
+  const [, side, end] = /(?:prime|odd|even) number (?:that comes )?(smaller|less|before|larger|greater|after)(?: than)? \$?(\d[\d,]*)/.exec(question) ?? [];
+  const limit = +(end ?? "").replaceAll(",", "");
   const isBeyond = (x: Value) =>
-    !!side && (/smaller|less|before/.test(side) ? x[0] >= +end * x[1] : x[0] <= +end * x[1]);
+    !!side && (/smaller|less|before/.test(side) ? x[0] >= limit * x[1] : x[0] <= limit * x[1]);
+  // 4.666… is 4 and a part, and 350% is 3 and a part.
+  const [, whole, percent] = /^\$(?:(\d+)\.[^+-]*|(\d+)\\%)\$$/.exec(/times|div/.test(question) ? "" : question) ?? [];
+  const wholePart = whole ? +whole : percent ? Math.floor(+percent / 100) : 0;
   const least = Math.max(0, ...lcmOf(problem, right) ?? []);
+  // The answer can be a sum of such numbers.
+  const hasLimit = !isBeyond(right);
   return (x: Value) =>
     (x[0] === 0 ? isZeroFine : x[0] > 0 || isSigned) &&
-    size(x) <= most && size(x) >= least && !isBeyond(x) &&
+    size(x) <= most && size(x) >= least && !(hasLimit && isBeyond(x)) &&
+    (!wholePart || wholePart !== Math.floor(size(right)) || Math.floor(size(x)) === wholePart) &&
     (x[0] === 0 || size(x) >= size(right) / MOST_TIMES_OFF) &&
     // "1 hours" would look wrong.
     !(size(x) === 1 && /^(\w+s|feet)\b/.test(units)) &&
@@ -307,12 +324,14 @@ const unitsOf = (units: string) =>
 /**
  * The same problem with five choices, or null if it doesn't have them. `steps` is how to work it
  * out, if that is known, and `likely` the wrong answers that its trick names: the first ones first.
+ * `others` are more problems of the same kind, which show what their answers have in common.
  */
 export const withChoices = (
   problem: Problem,
   steps: Step[] | null,
   random: RandomInt,
   likely: Num[][] = [],
+  others: Problem[] = [],
 ): Problem | null => {
   if (problem.choices) return problem.choices.length === CHOICES ? problem : null;
   const text = problem.answer.replace(/^\$|\$$/g, "");
@@ -332,7 +351,16 @@ export const withChoices = (
     ? work.filter((x) => share(x) > 0.6 && share(x) < 1.7)
     : work;
   const opposite = ([top, bottom]: Value) => valueOf(-top, bottom);
-  const slipsOf = (value: Value) => slips(value, form, places, problem);
+  const scale = base || form === "number" ? 1 : form === "money" ? 100 : form === "decimal" ? 10 ** places : 1;
+  // The other forms have no last digit to look at.
+  const evident = evidentFrom(problem, steps, right[0] * scale / right[1], form === "number" && !base);
+  const alike = learnFrom(problem, right[0] / right[1], others);
+  const isLikely = (value: Value) => {
+    const digits = value[0] * scale / value[1];
+    if (alike && !alike.agrees(value[0] / value[1])) return false;
+    // A point in the wrong place is another matter.
+    return !Number.isInteger(digits) || agrees(evident, digits, right[0] * scale / right[1]);
+  };
   // These have only a few choices that make sense.
   const isNarrow = !!(gcfOf(problem, right) ?? lcmOf(problem, right));
 
@@ -347,6 +375,7 @@ export const withChoices = (
   // Beside 200 × 16 = 3200, only round numbers look possible.
   const isRound = isCalculation(question) && form === "number" && Math.abs(right[0]) >= 100 && right[0] % 10 === 0;
 
+  const slipsOf = (value: Value) => slips(value, form, places, problem, evident.two || evident.five).filter(isLikely);
   const pick = () => {
     const chosen = [write(right, form, places)!];
     const isBelow = ([top, bottom]: Value) => top * right[1] < right[0] * bottom;
@@ -354,12 +383,14 @@ export const withChoices = (
     const below = random(CHOICES);
     const room = { true: below, false: CHOICES - 1 - below };
     const wrong: Value[] = [];
+    // A likely mistake may be one that a careful student rules out, but only one, and not at a glance.
+    let unlikely = evident.isClear ? 1 : 0;
     const add = (value: Value, isAllowed: (side: "true" | "false") => boolean, isNamed = false) => {
       const side = `${isBelow(value)}` as const;
       const written = isAllowed(side) &&
         // The trick may also put 2.1 beside 21.
         (write(value, form, places) ?? (isNamed && form === "number" ? write(value, "decimal", 1) : null));
-      if (!written || chosen.includes(written)) return false;
+      if (!written || chosen.includes(written) || !isLikely(value) && ++unlikely > 1) return false;
       chosen.push(written);
       wrong.push(value);
       room[side]--;
@@ -384,15 +415,16 @@ export const withChoices = (
       take([opposite(right)], 1);
     }
     take(misaligned(question), 1);
-    take(results, MOST_FROM_WORK);
+    take(results.filter(([top, bottom]) => !alike || alike.isPossibleSize(top / bottom)), MOST_FROM_WORK);
     // The numbers of a list are good guesses at its median, but few others are asked for twice.
-    if (isAboutList(question)) take(given, 1);
-    const near = slipsOf(right);
+    if (isAboutList(question)) take(given.filter(isLikely), 1);
+    const near = [...slipsOf(right)];
+    if (near.length < 2 * CHOICES) near.push(...(alike?.near ?? []).map((x) => valueOf(x)).filter(isLikely));
     // In a calculation the last digit alone would tell the answer, unless other choices have it too.
-    if (isCalculation(question)) {
+    if (isCalculation(question) || !isNarrow && evident.two && evident.five && Math.abs(right[0]) >= 20) {
       const scale = 10 ** places;
       const sameEnd = ([top, bottom]: Value) =>
-        [10, -10, 20, -20, 100, -100].map((x) => valueOf(top * scale + x * bottom, bottom * scale)).filter((x) => isCloseTo(x, right));
+        [10, -10, 20, -20, 100, -100].map((x) => valueOf(top * scale + x * bottom, bottom * scale)).filter((x) => isCloseTo(x, right) && isLikely(x));
       const before = wrong.length;
       take(sameEnd(right), 1);
       if (wrong.length > before) take(sameEnd(wrong[before]), 1);
@@ -403,19 +435,23 @@ export const withChoices = (
     if (isSigned && other && random(3)) take([opposite(other)], 1);
     // The next ones are slips from a wrong choice, so that the answer isn't what all others look like.
     for (let i = 0; i < wrong.length && !isNarrow; i++)
-      if (isCloseTo(wrong[i], right)) take(slipsOf(wrong[i]).filter((x) => isCloseTo(x, wrong[i])), 1);
+      // In another base they keep the last digit, so a wrong one would come again and again.
+      if (isCloseTo(wrong[i], right) && (!base || base === 10 || wrong[i][0] % 10 === right[0] % 10))
+        take(slipsOf(wrong[i]).filter((x) => isCloseTo(x, wrong[i])), 1);
     if (isSigned) near.push(...near.map(opposite));
     take(near, CHOICES);
     // One side can have too few.
     room.true = room.false = CHOICES;
     take(near, CHOICES);
-    take(moreSlips(right, form), CHOICES);
+    take(moreSlips(right, form).filter(isLikely), CHOICES);
+    // Better a choice that some can rule out than none.
+    unlikely = -CHOICES;
+    take([...near, ...slips(right, form, places, problem, false), ...moreSlips(right, form)], CHOICES);
     return { chosen, values: [right, ...wrong] };
   };
 
   // Nobody should find the answer by looking for the choice that most others are close to. It may be
   // that one now and then, or it could be ruled out.
-  const scale = base || form === "number" ? 1 : form === "money" ? 100 : form === "decimal" ? 10 ** places : 1;
   let picked = pick();
   for (let tries = 0; tries < 20; tries++) {
     const [ofRight, ...others] = picked.values.map((x) =>
