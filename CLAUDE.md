@@ -108,6 +108,18 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 - Free access is a row in `membership_gifts` (by email, also before there is an account) or a code in `access_codes`. The owner gives both on `/membership/give`. Codes must be random, and never in git.
 - Another plan, such as a yearly one, is one more line in `PLANS`. Changing the price keeps the old one for those who pay already, and the terms promise an email 30 days before.
 
+## The tutor
+
+`supabase/functions/tutor` guides a student through a problem with questions. It is being tried out: only the accounts in `private.tutor_setup` have it, and everyone else gets a 404. The migration `add_tutor` in `numblitz-app` explains that table, which also limits the questions to the model in a day.
+
+- **How it teaches is private.** Those instructions are only in `private.tutor_setup`, never in this repo. A change there works at once, without a deploy.
+- **No student may use it yet.** First come a parent's yes, the privacy policy, and what the model's maker asks for children. Google doesn't allow Gemini for people under 18.
+- It answers only math. To anything else it says nothing at all, not even that it can't answer (the owner's wish, December 27, 2026).
+- `solve.ts` works a problem out twice in private before the tutor speaks, and checks it with the function `problems` where a trick fits. `teach.ts` writes the next words, and `answer.ts` stops them if they give the answer away before the student said it.
+- The model is a name in the table. `gateway.ts` reaches most of them with one key, the function secret `AI_GATEWAY_API_KEY`. `gemini.ts` is used only without that key, with `GEMINI_API_KEY`.
+- Photos go to the model and aren't kept. Conversations are in `tutor_chats`, and go with the account.
+- Deploy it with `verify_jwt` off, like the others: it checks the sign-in itself. It imports `contest/rest.ts` and `problems/retry.ts`.
+
 ## Emails to the owner
 
 `supabase/functions/tell-owner` emails the owner and nobody else, at most once a day. It takes only the id of a row in the private table `owner_mail`, so it is deployed with `verify_jwt` off. The migration `add_owner_mail` in `numblitz-app` says how to send one. The address is the Vault secret `owner_email`: never put it in git.
