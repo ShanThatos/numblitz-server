@@ -12,7 +12,7 @@ def problem_lines(code: str) -> list[str]:
         line = line.strip()
         if line.split(maxsplit=1)[:1] == ["@way"]:
             break
-        if line and not line.startswith(("#", "@read ", "@plain ")):
+        if line and not line.startswith(("#", "@read ", "@given ", "@text ", "@plain ")):
             lines.append(line)
     return lines
 

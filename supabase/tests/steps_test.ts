@@ -1,6 +1,6 @@
 // The ways here are made up. The real ones are only in the database.
 
-import { deepStrictEqual as same, throws } from "node:assert/strict";
+import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import { Generator, type Trick } from "../functions/problems/generator.ts";
 import { compileWays, methodsOf, sendSolutions, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
 
@@ -218,6 +218,73 @@ Deno.test("each kind of question hands over its own numbers", () => {
     );
   }
   same([...seen].sort(), ["compare larger", "compare smaller", "times #"]);
+});
+
+/** Questions in words that question.ts can't read. */
+const STICKERS = String.raw`
+  @var kind = choice(["packs", "days"])
+  @var a = rand(2, 9)
+  @var B = choice(["$1.5$", "$1,200$", "$-7$"])
+  @var size = {"$1.5$": 1.5, "$1,200$": 1200, "$-7$": -7}[B]
+  @var days = sample(range(10, 99), 3)
+  @var what = choice(["stickers", "red pens"])
+  @textquestion {f"Bo has {a} {what} (size {B}). How much is that?" if kind == "packs" else f"{a} times {join(days, ', ')} is how much?"}
+
+  @given a, size, days, kind
+  @answer {a * size if kind == "packs" else a * sum(days):simple}
+
+  @way kind == "packs"
+  @step {a} of {size:decimal}.
+  @way
+  @step {a} times {join(days, " and ")}.
+`;
+
+Deno.test("hands its numbers over without a pattern, for a question that nobody can read", () => {
+  const part = trick(STICKERS);
+  const seen = new Set<string>();
+  for (let i = 0; i < 100; i++) {
+    const { problem: asked, made } = new Generator(part).generate();
+    same(Object.keys(made!.numbers), ["a", "size", "days", "kind"]);
+    const steps = solve({ parts: [part] }, { ...asked, made: JSON.parse(JSON.stringify(made)) });
+    seen.add(steps![0].do.replace(/-?\d*\.?\d+/g, "#"));
+    // Without its numbers, nobody can work it out.
+    same(solve({ parts: [part] }, asked), null);
+  }
+  same([...seen].sort(), ["# of #.", "# times # and # and #."]);
+  // Below it, only its numbers are known.
+  const broken = trick(STICKERS.replace("@answer", "@condition len(what)\n  @answer"));
+  throws(() => new Generator(broken).generate(), /rejected/);
+  throws(() => new Generator(trick("@given a\n@textquestion {a}?\n@answer {a}")).generate(), /above @read and @given/);
+});
+
+Deno.test("finds its numbers in the words that it is written with", () => {
+  const part = trick(String.raw`
+    @var a = rand(2, 9)
+    @var size = choice([1.5, 2 / 3, 9 / 4, 1200, -7])
+    @var days = sample(range(10, 99), 3)
+    @var what = choice(["stickers", "red pens"])
+    @var shown = f"{size:comma}" if is_integer(size) else f"{size:decimal}" if size == 1.5 else f"{size:mixed}"
+    @textquestion Bo has {a} {what} (size ${"$"}{shown}$, in {join(days, ", ")}). How much is that?
+    @given a, size, days, what
+    @text Bo has {a} {what} (size ${"$"}{size}$, in {days:list}). How much is that?
+    @answer {a * size + sum(days):simple}
+    @way
+    @step {a} {what} of {size:simple}, and {join(days, " and ")}.
+  `);
+  for (let i = 0; i < 200; i++) {
+    const { problem: asked, made } = new Generator(part).generate();
+    const steps = solve({ parts: [part] }, { ...asked, made });
+    ok(steps);
+    same(solve({ parts: [part] }, asked), steps);
+  }
+  const words = (text: string, question: string) =>
+    solve({ parts: [trick(`@var a = 1\n@textquestion ?\n@given a\n${text}\n@answer {a * 2}\n@way\n@step Double {a}.`)] },
+      problem(question, "$12$"))?.[0].do;
+  same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 6)."), "Double 6.");
+  // The same name must stand for the same number, and every other letter must match.
+  same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 7)."), undefined);
+  same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 6)!"), undefined);
+  same(words("@text Double $x^{{{a}}}$.", "Double $x^{6}$."), "Double 6.");
 });
 
 Deno.test("what stands below @read knows only its numbers", () => {

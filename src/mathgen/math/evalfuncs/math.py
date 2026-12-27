@@ -80,14 +80,15 @@ def _convert_base(num: PN | str, *args: PN):
     if len(args) > 2:
         raise ValueError("convert_base: too many arguments")
     
-    if any(not x.is_integer for x in (num, *args)):
+    # A number in another base is text.
+    if any(not x.is_integer for x in (num, *args) if not isinstance(x, str)):
         raise ValueError("convert_base: expected integer arguments")
     
     is_neg = False
     if isinstance(num, str) and num[0] == "-":
         is_neg = True
         num = num[1:]
-    elif num < 0:
+    elif not isinstance(num, str) and num < 0:
         is_neg = True
         num = -num
 

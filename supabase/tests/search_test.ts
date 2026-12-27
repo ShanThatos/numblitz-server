@@ -220,6 +220,40 @@ Deno.test("tells what is asked", () => {
     ["$18 - 6 + 2 - \\dots$", "endless(18, -\\frac{1}{3})"],
     ["8 + 4 + 2 + 1 + ...", "endless(8, \\frac{1}{2})"],
     ["1 - 2 + 3 - 4 + ... + 25", "alternating(1, 2, 25)"],
+    ["What is the larger solution of $|2x + 6| = 10$?", "absolute(2, 6, 10)"],
+    ["|x - 5| = 9", "absolute(1, -5, 9)"],
+    ["The solutions of $|x - c| = d$ are $-4$ and $10$. What is $c$?", "absolute_ends(-4, 10)"],
+    ["How many integers $x$ make $|2x - 14| \\le 8$ true?", "absolute_integers(2, -14, 8, 1)"],
+    ["What is the sum of all integers $x$ that make $|x + 3| < 5$ true?", "absolute_integers(1, 3, 5, 0)"],
+    ["What is $|3 - 8| \\times |9 - 2|$?", "times(absolute(minus(3, 8)), absolute(minus(9, 2)))"],
+    ["|3 - 8| x |9 - 2|", "times(absolute(minus(3, 8)), absolute(minus(9, 2)))"],
+    ["What is the remainder of $2^{10} \\div 7$?", "remainder(power(2, 10), 7)"],
+    ["(13 x 25 - 4 x 9) mod 6", "remainder(minus(times(13, 25), times(4, 9)), 6)"],
+    ["From the third number on, each number is the sum of the two before it. What is $3 + 4 + 7 + 11 + \\dots + 47 + 76$?",
+      "fibonacci_series(3, 4, 47, 76)"],
+    ["1 + 1 + 2 + 3 + 5 + ... + 21", "fibonacci_series(1, 1, 13, 21)"],
+    ["1 + 2 + 3 + 4 + ... + 50", "series(1, 2, 50, 1)"],
+    ["What is the square root of $196$?", "root(196)"],
+    ["cube root of 27", "cube_root(27)"],
+    ["What is the height of a triangle with an area of $36$ sq ft and a base of $12$ ft?", "triangle_height_area_base(36, 12)"],
+    ["The bases of a trapezoid are $12$ m and $17$ m. How long is its median, the line halfway between the bases?",
+      "trapezoid_median(12, 17)"],
+    ["The three different faces of a box have areas of $12$ sq m, $15$ sq m and $20$ sq m. What is the volume of the box?",
+      "box_from_faces(12, 15, 20)"],
+    ["A box is $3$ in by $4$ in by $12$ in. How long is its inner diagonal, from one corner to the farthest corner?",
+      "box_diagonal_side_side_side(3, 4, 12)"],
+    ["An equilateral triangle has a perimeter of $30$ cm. Its area is $k\\sqrt{3}$ sq cm. What is $k$?", "equilateral_perimeter(30)"],
+    ["An isosceles triangle has a base angle of $70$°. How big is its vertex angle?", "isosceles_base(70)"],
+    ["How many edges does an octagonal prism have?", "solid_prism(8)"],
+    ["How many vertices does a regular icosahedron have?", "solid_regular(20)"],
+    ["faces of a cube", "solid_cube(4)"],
+    ["A solid with flat faces and no holes has $10$ faces and $24$ edges. How many vertices does it have?", "euler_other(10, 24)"],
+    ["A solid with flat faces and no holes has $10$ faces and $16$ vertices. How many edges does it have?", "euler_edges(10, 16)"],
+    ["The faces of a solid without holes are $6$ squares and $2$ hexagons. How many edges does it have?", "solid_faces(6, 4, 2, 6)"],
+    ["How many years are in $48$ months?", "to_bigger(48, 12)"],
+    ["How many decigrams are in $.5$ hectograms?", "to_smaller(\\frac{1}{2}, 1000)"],
+    ["How many dozen are in $60$ eggs?", "to_bigger(60, 12)"],
+    ["5 gross in dozen", "to_smaller(5, 12)"],
   ];
   for (const [typed, asked] of cases) same(show(readQuestion(typed)?.question), asked, typed);
 });
@@ -239,6 +273,7 @@ Deno.test("finds the step to do first when the operations differ", () => {
     ["39^2 - 31^2", undefined],
     ["-3^2 + 1", undefined],
     ["7! / 5!", undefined],
+    ["|2 - 9| + |3 - 4|", undefined],
   ];
   for (const [typed, name, start] of cases) {
     const [found] = search(typed, order).tricks;
@@ -252,6 +287,7 @@ Deno.test("knows what is not a problem", () => {
     "12 base 2", "1 + 2 + ... + ", "3 + 4 + 9 + ... + 20", "MMMMM", "1".repeat(200),
     "area of a circle", "inches", "5 feet to pounds", "5 feet", "divisors", "units digit",
     "right triangle", "slope", "x = 5", "y = 3x + 4", "f(4)", "2x + 3y", "x + 1 = x", "3/x = 0/5", "5 = 5",
+    "|3 - 8", "how many legs are in 5 dogs", "how many days are in 5 years", "edges of a cone", "5 dozen",
   ])
     same(readQuestion(typed), null, typed);
 });
@@ -259,7 +295,7 @@ Deno.test("knows what is not a problem", () => {
 Deno.test("stays quick on long and strange text", () => {
   const started = performance.now();
   for (const piece of ["1 ", "1.1", "(", "1+", "1,", "i", "1/1 ", "9…", "x", "(1,1)", "x^2+", "-", "((x+", "hypotenuse ", "1x=",
-    "5!", "1/2+", "8+4+", "1-2+", "mean of 1, ", "2 coins "])
+    "5!", "1/2+", "8+4+", "1-2+", "mean of 1, ", "2 coins ", "|", "|1-", "1+1+2+", "box 1 by "])
     readQuestion(piece.repeat(200).slice(0, 120));
   ok(performance.now() - started < 500);
 });

@@ -26,7 +26,7 @@
 //   GET  /contest/prints?id=             one of them, with its questions, answers and steps
 //   GET  /contest/prints?id=&file=       its stored PDF, or null: "test", "key" or "all"
 //   POST /contest/prints/files { id, files }  stores the PDFs, which the browser draws
-//   POST /contest/prints     { level }   makes another, or { subject: "math" } for general math
+//   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too
 //
 // The first four and those with `mail` need no sign-in: only the parent's emails have the code and
 // the tokens, and `mail` sends nothing that isn't due, however often it is asked.
@@ -104,7 +104,6 @@ export interface Contest {
   id: string;
   title: string;
   subject: Subject;
-  /** General math has one test, which counts as middle school. */
   level: Level;
   minutes: number;
   opens_at: string;
@@ -234,7 +233,6 @@ export interface Print {
   id: string;
   account_id: string;
   subject: Subject;
-  /** General math has one kind of test, which counts as middle school. */
   level: Level;
   questions: Question[];
   created_at: string;
@@ -494,8 +492,8 @@ const canTake = ({ grade }: Pick<Student, "grade">, { level }: Pick<Contest, "le
   return grade >= lowest && grade <= highest;
 };
 
-/** General math tests are made like those of middle school. */
-const canTakeMath = (student: Pick<Student, "grade">) => canTake(student, { level: "middle" });
+const kindOf = (subject: Subject, level: Level): TestKind =>
+  subject === "number_sense" ? level : level === "middle" ? "math" : "elementary_math";
 
 const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
   !hidden || (user !== null && testers.includes(user));
@@ -662,7 +660,7 @@ export const createHandler = (
    */
   const makeTests = async () => {
     for (const { id, subject, level } of await store.unmade()) {
-      const kind = subject === "math" ? "math" : level;
+      const kind = kindOf(subject, level);
       const [versions, steps, recent, printed] = await Promise.all([
         store.versions(kind),
         // Not `methods`: this can wait until the steps can be read, and the choices need them.
@@ -1053,8 +1051,7 @@ export const createHandler = (
       tests: pastOf("number_sense"),
       math_tests: pastOf("math"),
       practice: practiceOf("number_sense"),
-      /** Null for students who are too young for it. */
-      math_practice: canTakeMath(student) ? practiceOf("math") : null,
+      math_practice: practiceOf("math"),
     };
   };
 
@@ -1070,8 +1067,6 @@ export const createHandler = (
     const student = await memberOf(user, app);
     if (!student) throw new Refusal(402, "Practice tests are for members");
     const isMath = subject === "math";
-    if (isMath && !canTakeMath(student))
-      throw new Refusal(403, "General math tests are for grades 6 to 8");
     const rules = PRACTICE[subject];
     const tests = await store.practicesOf(student.id, subject);
     const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];
@@ -1087,7 +1082,7 @@ export const createHandler = (
     }
 
     const level: Level = canTake(student, { level: "elementary" }) ? "elementary" : "middle";
-    const kind = isMath ? "math" : level;
+    const kind = kindOf(subject, level);
     const [versions, secret, steps] = await Promise.all([
       store.versions(kind),
       store.secretQuestions(new Date(now()).toISOString()),
@@ -1178,7 +1173,8 @@ export const createHandler = (
     if (subject !== "number_sense" && subject !== "math")
       throw new Refusal(422, "There are no such tests to print");
     const isMath = subject === "math";
-    const level = isMath ? "middle" : body.level;
+    // The website from before 2027-01 names no level for general math, which was only for middle school.
+    const { level = isMath ? "middle" : undefined } = body;
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
     if (isPrintLocked(await store.membership(user)))
       throw new Refusal(402, "Tests to print are for members");
@@ -1188,7 +1184,7 @@ export const createHandler = (
         `You already made ${MOST_PRINTS_A_MONTH} tests this month. You can make more next month`,
       );
     }
-    const kind = isMath ? "math" : level;
+    const kind = kindOf(subject, level);
     const [versions, steps, recent, secret, old] = await Promise.all([
       store.versions(kind),
       isMath ? methods() : undefined,

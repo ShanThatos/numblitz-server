@@ -33,6 +33,11 @@
 //   without the text says which kind it is, and the first that agrees with the picked numbers counts:
 //     @read sale(price, off) with kind = "sale"
 //     @read taxed(price, tax) with kind = "tax"
+// - `@given a, b, word` hands over the same without a pattern, for questions in words that question.ts
+//   can't read. Then `@text` lines say how the question is written, so that its numbers are found in
+//   its text too: `@text What is {a}% of {b}?` finds numbers and words, and `{list:list}` finds
+//   numbers with commas between. A question that only tests ask always has its numbers, so it needs
+//   no @text.
 // - `@way` says when a way fits. The first that does is used. ways.ts has the lines of a way.
 // - `@plain` says which problems are plain schoolwork, where only the answer helps.
 // - `test` is where the steps are for: "number sense" (quizzes too), "general math" or "choices",
@@ -234,7 +239,8 @@ const noRandom: RandomInt = () => {
 };
 
 interface Read {
-  pattern: Pattern;
+  /** Null after @given: its numbers are found with the @text lines. */
+  pattern: Pattern | null;
   names: string[];
   /** After `with`. `fixed` is undefined where the value comes from the problem's text. */
   others: { name: string; value: ReturnType<typeof compileExpression>; fixed?: Value }[];
@@ -256,6 +262,47 @@ const compileRead = (text: string): Read => {
   return { pattern, names: [...namesIn(pattern)], others };
 };
 
+const NUMBER = /^(-?)(?:(\d*)\\frac\{(\d+)\}\{(\d+)\}|(\d[\d,]*)?(?:\.(\d+))?)$/;
+
+/** A number as a question shows it, or the text itself. */
+const readValue = (text: string): Value => {
+  const [, minus, whole, top, bottom, digits = "", places = ""] = NUMBER.exec(text) ?? [];
+  if (minus === undefined || !(bottom || digits || places)) return text;
+  const size = bottom
+    ? new Num(BigInt(whole || 0) * BigInt(bottom) + BigInt(top), BigInt(bottom))
+    : new Num(BigInt(digits.replace(/,/g, "") + places), 10n ** BigInt(places.length));
+  return minus ? new Num(-size.num, size.den) : size;
+};
+
+type Text = (question: string) => Names | null;
+
+/** Finds the numbers and words in a question that is written like `source`. */
+const compileText = (source: string): Text => {
+  const names: { name: string; isList: boolean }[] = [];
+  const pattern = source
+    .split(/(\{\{|\}\}|\{[A-Za-z_]\w*(?::list)?\})/)
+    .map((part) => {
+      if (part === "{{" || part === "}}") return `\\${part[0]}`;
+      const [, name, list] = /^\{(\w+)(:list)?\}$/.exec(part) ?? [];
+      if (!name) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      names.push({ name, isList: !!list });
+      return "(.+?)";
+    })
+    .join("");
+  const regex = new RegExp(`^${pattern}$`);
+  return (question) => {
+    const values = regex.exec(question)?.slice(1);
+    if (!values) return null;
+    const found: Names = {};
+    for (const [i, { name, isList }] of names.entries()) {
+      const value = isList ? values[i].split(/, */).map(readValue) : readValue(values[i]);
+      if (found[name] !== undefined && !equal(found[name], value)) return null;
+      found[name] = value;
+    }
+    return found;
+  };
+};
+
 interface Way {
   fits: ReturnType<typeof compileExpression> | null;
   lines: Line[];
@@ -264,6 +311,7 @@ interface Compiled {
   /** All lines of a trick without a @read. */
   pick: Directive[];
   reads: Read[];
+  texts: Text[];
   problem: Directive[];
   plain: ReturnType<typeof compileExpression>[];
   ways: Way[];
@@ -275,16 +323,19 @@ const compileDirectives = (lines: Source[]) =>
     return DIRECTIVES[name](text);
   });
 
+const HANDS_OVER = ["read", "given"];
+const NOT_IN_PROBLEM = [...HANDS_OVER, "text", "plain"];
+
 const compileTrick = (code: string): Compiled => {
   const lines = readLines(code);
   const indexOr = (index: number, other: number) => index < 0 ? other : index;
-  const start = indexOr(lines.findIndex(({ name }) => name === "read"), lines.length);
+  const start = indexOr(lines.findIndex(({ name }) => HANDS_OVER.includes(name)), lines.length);
   const end = indexOr(lines.findIndex(({ name }) => name === "way"), lines.length);
-  if (end < start) throw new Error("a @way needs a @read before it");
+  if (end < start) throw new Error("a @way needs a @read or @given before it");
   const middle = lines.slice(start, end);
   const isAsking = ({ name }: Source) => name === "question" || name === "textquestion";
   // Its words can be random, and what they say must be in the @read.
-  if (middle.some(isAsking)) throw new Error("the question must stand above @read");
+  if (middle.some(isAsking)) throw new Error("the question must stand above @read and @given");
 
   const ways: { fits: string; lines: Source[] }[] = [];
   for (const line of lines.slice(end))
@@ -292,8 +343,11 @@ const compileTrick = (code: string): Compiled => {
     else ways[ways.length - 1].lines.push(line);
   return {
     pick: compileDirectives(lines.slice(0, start)),
-    reads: middle.filter(({ name }) => name === "read").map(({ text }) => compileRead(text)),
-    problem: compileDirectives(middle.filter(({ name }) => name !== "read" && name !== "plain")),
+    reads: middle.filter(({ name }) => HANDS_OVER.includes(name)).map(({ name, text }) =>
+      name === "read" ? compileRead(text) : { pattern: null, names: text.split(/\s*,\s*/), others: [] }
+    ),
+    texts: middle.filter(({ name }) => name === "text").map(({ text }) => compileText(text)),
+    problem: compileDirectives(middle.filter(({ name }) => !NOT_IN_PROBLEM.includes(name))),
     plain: middle.filter(({ name }) => name === "plain").map(({ text }) => compileExpression(text)),
     ways: ways.map(({ fits, lines }) => ({
       fits: fits ? compileExpression(fits) : null,
@@ -458,8 +512,13 @@ export class Generator {
 
 /** Every way to find the numbers of a trick in the text of a problem. */
 export function* readNumbers(trick: Trick, find: (pattern: Pattern) => Iterable<Names>, text: Names) {
-  for (const { pattern, others } of compile(trick.code).reads)
-    for (const found of find(pattern)) {
+  const { reads, texts } = compile(trick.code);
+  for (const readText of texts) {
+    const found = typeof text.question === "string" && readText(text.question);
+    if (found) yield { ...text, ...found };
+  }
+  for (const { pattern, others } of reads)
+    for (const found of pattern ? find(pattern) : []) {
       let rest: Names;
       try {
         rest = readOthers(others, { ...text, ...found });
@@ -481,6 +540,10 @@ export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIt
   );
   const read = compile(trick.code).reads.find((read) => isFixed(read, numbers));
   if (!read) return;
+  if (!read.pattern) {
+    yield { ...text, ...numbers };
+    return;
+  }
   const fill = (pattern: Pattern): Part => {
     if ("value" in pattern) return pattern.value;
     if ("kind" in pattern) return { kind: pattern.kind, parts: pattern.parts.map(fill) };

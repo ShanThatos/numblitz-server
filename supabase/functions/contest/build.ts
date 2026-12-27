@@ -6,9 +6,9 @@
 //   at a place where contests ask that kind of question.
 // - Real tests ask some things more often than others, such as percents. So each version has its own
 //   chance, which was fitted to them.
-// - A trick comes at most MOST_USES times (twice in general math), each time in a harder version, and
-//   with at least TRICK_GAP questions between (MATH_TRICK_GAP in general math, which has fewer
-//   questions). Tricks that feel alike, such as times 25 and times 75, aren't close together either.
+// - A trick comes at most MOST_USES times, each time in a harder version, and with at least TRICK_GAP
+//   questions between (MATH_TRICK_GAP in general math, which has fewer questions). Tricks that feel
+//   alike, such as times 25 and times 75, aren't close together either.
 // - No question comes twice, whichever way it is written, and two in a row never have one answer.
 // - In number sense nothing is multiple choice, as in real contests: "Which is larger, 1/3 or 1/4?"
 //   takes 1/3. In general math every question has five choices, which choices.ts makes.
@@ -41,7 +41,7 @@ interface Shape {
 /** Wide tricks, such as Solving for x, come more than twice in many real tests. */
 export const MOST_USES = 4;
 const NUMBER_SENSE: Shape = { length: TEST_LENGTH, trickGap: TRICK_GAP, mostUses: MOST_USES };
-export const MATH: Shape = { length: MATH_LENGTH, trickGap: MATH_TRICK_GAP, mostUses: 2 };
+export const MATH: Shape = { length: MATH_LENGTH, trickGap: MATH_TRICK_GAP, mostUses: MOST_USES };
 /** Of a version that has no chance of its own. */
 const USUAL_CHANCE = 100;
 /** How many of the latest tests a new one must differ from. */
@@ -59,8 +59,9 @@ const QUESTION_TRIES = 200;
 const TEST_TRIES = 60;
 
 export type Level = "elementary" | "middle";
-/** What a test asks: number sense for one of the levels, or general math. */
-export type TestKind = Level | "math";
+/** What a test asks: number sense for one of the levels, or general math for middle or elementary school. */
+export type TestKind = Level | "math" | "elementary_math";
+export const isNumberSense = (kind: TestKind): kind is Level => kind === "elementary" || kind === "middle";
 
 /** A question with its answer. It must not reach the browser before the test is graded. */
 export interface Question extends Problem {
@@ -72,12 +73,18 @@ export interface Question extends Problem {
   made?: Made;
 }
 
+/** Some questions have no trick to learn, so they go by this name. Only `made` says what made them. */
+const NO_TRICK = "warmup";
+const trickOf = ({ name, made }: Pick<Question, "name" | "made">) => name === NO_TRICK && made ? made.by : name;
+
 /** The question as anyone may see it once the answers are out. */
 export const withoutNumbers = ({ made: _, ...question }: Question): Question => question;
 
 /** Some of a trick's problems, all about equally hard. */
 export interface Version {
   trick: string;
+  /** Without a page, a test asks it but there is no trick to link to. */
+  hasPage?: boolean;
   version: string;
   /** Tricks that feel alike share a kind. */
   kind: string;
@@ -99,7 +106,7 @@ const pickByChance = <T>(items: T[], chanceOf: (item: T) => number, random: Rand
 };
 
 /** What a new test needs to know about an earlier one. */
-type Earlier = Pick<Question, "name" | "question" | "choices" | "written">[];
+type Earlier = Pick<Question, "name" | "question" | "choices" | "written" | "made">[];
 
 /** What a place in the test allows, whatever comes before it. Null where it is taken. */
 type Place = { suited: Version[]; recentTricks: Set<string> } | null;
@@ -111,9 +118,9 @@ const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[], 
     const around = recent.flatMap((test) => test.slice(Math.max(0, i - NEAR), place + NEAR));
     return {
       suited: versions.filter((x) =>
-        x.from <= place && place <= x.to && !recent.some((test) => test[i]?.name === x.trick)
+        x.from <= place && place <= x.to && !recent.some((test) => test[i] && trickOf(test[i]) === x.trick)
       ),
-      recentTricks: new Set(around.map(({ name }) => name)),
+      recentTricks: new Set(around.map(trickOf)),
     };
   });
 
@@ -164,7 +171,7 @@ export const planTest = (
   shape: Shape = NUMBER_SENSE,
 ) => {
   const places = readPlaces(versions, taken, recent, shape.length);
-  const lastTricks = new Set(recent[0]?.map(({ name }) => name));
+  const lastTricks = new Set(recent[0]?.map(trickOf));
   for (let tries = 0; tries < PLAN_TRIES; tries++) {
     const plan = planOnce(places, shape, lastTricks, random);
     if (plan) return plan;
@@ -217,10 +224,10 @@ const buildOnce = (
   random: RandomInt,
   steps: Map<string, Methods>,
 ): Question[] | null => {
-  const isMath = kind === "math";
+  const isMath = !isNumberSense(kind);
   const made = new Map([
     ...makeWarmups(kind, random),
-    ...(kind === "math" ? [] : [...makeEstimates(random), ...makeFractions(kind, random)]),
+    ...(isNumberSense(kind) ? [...makeEstimates(kind, random), ...makeFractions(kind, random)] : []),
   ]);
   const taken = new Set(made.keys());
   const unspent = versions.filter((x) => !spent.has(x));
@@ -260,7 +267,11 @@ const buildOnce = (
       // Two letters in a row can be the same.
       if (before && !problem.choices && writtenAnswer(before) === problem.answer) continue;
       // Only the trick has a page, so its parts go by its name.
-      const question = ask({ ...problem, name: version.trick, ...(made && { made }) });
+      const question = ask({
+        ...problem,
+        name: version.hasPage === false ? NO_TRICK : version.trick,
+        ...(made && { made }),
+      });
       if (!question) continue;
       parts.add(partsOf(problem));
       keys.push(key);

@@ -56,8 +56,9 @@ def add_fraction_methods(cls):
 # Precise Number
 @add_fraction_methods
 class PN:
-    def __init__(self, num: int | Fraction = 0, den: int = 1):
-        self._frac = Fraction(num, den)
+    def __init__(self, num: int | float | Fraction = 0, den: int = 1):
+        # The code of a trick has decimals such as 2.5, which are exact.
+        self._frac = Fraction(repr(num)) if isinstance(num, float) else Fraction(num, den)
 
     @property
     def num(self):
