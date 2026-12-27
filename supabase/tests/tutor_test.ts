@@ -3,7 +3,7 @@
 import { deepStrictEqual as same, ok } from "node:assert/strict";
 import { givesAway, isSameAnswer } from "../functions/tutor/answer.ts";
 import { readDrawing } from "../functions/tutor/drawing.ts";
-import { createGateway } from "../functions/tutor/gateway.ts";
+import { createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
 import { createGemini } from "../functions/tutor/gemini.ts";
 import { type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
 import { ModelError, type Order, readJson } from "../functions/tutor/model.ts";
@@ -11,6 +11,7 @@ import type { Engine } from "../functions/tutor/solve.ts";
 import { SAFE_WORDS } from "../functions/tutor/teach.ts";
 
 const OWNER = "owner";
+const PASS = "00000000-0000-4000-8000-000000000000";
 const PAGE = { name: "squares", title: "Squares", category_name: "powers" };
 const SOLVED = {
   has_problem: true,
@@ -20,7 +21,7 @@ const SOLVED = {
   answer: "144",
   doubt: "",
 };
-const SAID = { thought: "stuck", is_math: true, new_problem: false, say: "What is $10 \\times 12$?", page: "" };
+const SAID = { insight: "stuck", is_math: true, new_problem: false, say: "What is $10 \\times 12$?", page: "" };
 const NO_ENGINE: Engine = {
   find: () => Promise.resolve({ problem: null, tricks: [] }),
   steps: () => Promise.resolve(null),
@@ -46,6 +47,7 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
       return Promise.resolve(key);
     },
     pages: () => Promise.resolve([PAGE]),
+    holder: (pass) => Promise.resolve(pass === PASS ? OWNER : null),
   };
   const handler = createHandler(
     store,
@@ -57,12 +59,13 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
       }
       : null,
+    () => Promise.resolve({ left: 20, spent: 0 }),
   );
-  const send = async (path: string, body?: unknown, user: string | null = OWNER) => {
+  const send = async (path: string, body?: unknown, user: string | null = OWNER, pass?: string) => {
     const response = await handler(
       new Request(`https://x.test/functions/v1/tutor${path}`, {
         method: body ? "POST" : "GET",
-        headers: user ? { Authorization: user } : {},
+        headers: { ...(user && { Authorization: user }), ...(pass && { "x-tutor-pass": pass }) },
         body: body ? JSON.stringify(body) : undefined,
       }),
     );
@@ -100,10 +103,11 @@ Deno.test("solves the problem twice in private, then asks a question", async () 
 });
 
 Deno.test("goes on with the same problem without solving it again", async () => {
-  const { send, orders } = start([SOLVED, SOLVED, SAID, { ...SAID, say: "Yes, 144.", page: "squares" }]);
+  const { send, orders } = start([SOLVED, SOLVED, SAID, { ...SAID, say: "Yes, 144.", page: "squares" }, { fits: true }]);
   const { body: { id } } = await send("/say", { text: "12 x 12" });
   const { body } = await send("/say", { chat: id, text: "120 + 24 is 144" });
-  same(orders.length, 4);
+  // The last one asked whether the page fits.
+  same(orders.length, 5);
   same(body.messages.at(-1), { who: "tutor", text: "Yes, 144.", page: PAGE });
 });
 
@@ -209,7 +213,7 @@ Deno.test("keeps the owner's notes on what the tutor said", async () => {
   const { body: { id } } = await send("/say", { text: "12 x 12" });
   const { body } = await send("/note", { chat: id, index: 1, note: " Too much help " });
   same(body.messages[1].note, "Too much help");
-  same(chats.get(id)?.messages[1].thought, "stuck");
+  same(chats.get(id)?.messages[1].insight, "stuck");
   same((await send("/note", { chat: id, index: 0, note: "x" })).status, 422);
   same((await send("/note", { chat: "nope", index: 1, note: "x" })).status, 404);
 });
@@ -296,4 +300,49 @@ Deno.test("asks Gemini directly, without saving the conversation there", async (
 
 Deno.test("puts back backslashes that a model forgot", () => {
   same(readJson('{"say":"$\\frac{1}{2} \\times 3$\\nNext"}'), { say: "$\\frac{1}{2} \\times 3$\nNext" });
+});
+
+Deno.test("with a pass, the credit can be read and the tutor tried without saving", async () => {
+  const { send, chats } = start([SOLVED, SOLVED, SAID, SAID]);
+  same((await send("/credit", undefined, null, PASS)).body, { left: 20, spent: 0 });
+  const { body } = await send("/try", { text: "12 x 12" }, null, PASS);
+  same(body.notes.answer, "144");
+  same(body.messages[1].insight, "stuck");
+  same((await send("/try", { chat: body, text: "120?" }, null, PASS)).body.messages.length, 4);
+  same(chats.size, 0);
+});
+
+Deno.test("with a pass, a model can be asked one thing", async () => {
+  const { send, orders } = start([{ say: "hi" }]);
+  const order = { instructions: "i", text: "t", schema: {}, effort: "low", timeoutMs: 1000 };
+  same((await send("/ask", order, null, PASS)).body, { answer: { say: "hi" } });
+  same(orders, [order]);
+});
+
+Deno.test("without a good pass there is nothing to look after", async () => {
+  const { send, orders } = start([SOLVED, SOLVED, SAID]);
+  for (const [user, pass] of [[OWNER, undefined], [null, undefined], [OWNER, "x"], [null, crypto.randomUUID()]] as const) {
+    same((await send("/credit", undefined, user, pass)).status, 404);
+    same((await send("/try", { text: "12 x 12" }, user, pass)).status, 404);
+  }
+  // A pass is for nothing else.
+  same((await send("", undefined, OWNER, PASS)).status, 404);
+  same(orders.length, 0);
+});
+
+Deno.test("reads the credit as numbers", async () => {
+  const send = () => Promise.resolve(Response.json({ balance: "19.50", token_pass: null, total_used: "0.50" }));
+  same(await readGatewayCredit("key", send as typeof fetch), { left: 19.5, spent: 0.5 });
+});
+
+Deno.test("notices the answer at once, and links a page only then", async () => {
+  const linked = { ...SAID, page: "squares" };
+  const { send, orders } = start([SOLVED, SOLVED, linked, linked, { fits: true }, linked, { fits: false }]);
+  const first = (await send("/say", { text: "12 x 12?" })).body;
+  same(first.messages.at(-1).page, undefined);
+  const say = async (text: string) => (await send("/say", { chat: first.id, text })).body.messages.at(-1);
+  same((await say("144")).page, PAGE);
+  same(orders.at(-2)!.text.includes("begin by saying that it is right"), true);
+  same((await say("what now?")).page, undefined);
+  same(orders.at(-2)!.text.includes("begin by saying that it is right"), false);
 });

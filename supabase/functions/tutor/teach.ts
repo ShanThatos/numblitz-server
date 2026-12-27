@@ -1,7 +1,7 @@
 // The tutor's next words. How it teaches is private: those instructions are in the database, in
 // private.tutor_setup, never in this repo.
 
-import { givesAway } from "./answer.ts";
+import { givesAway, names } from "./answer.ts";
 import { type Drawing, DRAWING_SCHEMA, readDrawing } from "./drawing.ts";
 import type { Model, Photo } from "./model.ts";
 import type { Notes } from "./solve.ts";
@@ -14,8 +14,8 @@ export interface Message {
   drawing?: Drawing;
   /** The name of a trick whose page is linked. */
   page?: string;
-  /** What the tutor thought about the student's message. Never sent to the app. */
-  thought?: string;
+  /** Where the student stands, in the tutor's eyes. Never sent to the app. */
+  insight?: string;
   /** What the owner would have said instead. */
   note?: string;
 }
@@ -36,11 +36,10 @@ export interface Page {
 const SCHEMA = {
   type: "object",
   properties: {
-    thought: {
+    // Only a summary: Anthropic's models refuse to write down how they think.
+    insight: {
       type: "string",
-      description:
-        "Private. First check the student's last message: work out whether each part is right. Then say where " +
-        "exactly they are stuck, and what the smallest question is that could move them",
+      description: "For the teacher who looks at this later, in one sentence: what the student has right, and where they are stuck",
     },
     is_math: {
       type: "boolean",
@@ -57,9 +56,36 @@ const SCHEMA = {
       description: "What you say to the student. Math in LaTeX between dollar signs, a price as \\$5, **bold** if needed",
     },
     drawing: DRAWING_SCHEMA,
-    page: { type: "string", description: "The name of one NumBlitz page from the list, or empty" },
+    page: {
+      type: "string",
+      description: "Left out, unless a NumBlitz page from the list practices exactly the idea you are teaching. Then its name",
+    },
   },
-  required: ["thought", "is_math", "new_problem", "say", "page"],
+  required: ["insight", "is_math", "new_problem", "say"],
+};
+
+const FITS_SCHEMA = {
+  type: "object",
+  properties: { fits: { type: "boolean" } },
+  required: ["fits"],
+};
+
+/** Models like to link something, so a page needs a second yes. */
+const fits = async (model: Model, page: Page, topic: string, timeoutMs: number) => {
+  try {
+    const answer = await model({
+      instructions: "A math website has a practice page for each kind of problem. Say whether a student who has " +
+        "worked on this would practice the very same kind of problem or idea on the page, not only a related one.",
+      text: `The page: ${page.title} (${page.category_name})\n\nThe student's work: ${topic}`,
+      schema: FITS_SCHEMA,
+      effort: "low",
+      timeoutMs,
+    }) as { fits?: unknown } | null;
+    return answer?.fits === true;
+  } catch (error) {
+    console.error("the page wasn't checked", error);
+    return false;
+  }
 };
 
 /** Says nothing about the problem, for when two tries both gave the answer away. */
@@ -104,11 +130,19 @@ export const teach = async (
   stopsAtNew: boolean,
 ): Promise<Reply> => {
   const list = pages.map(({ name, title }) => `${name}: ${title}`).join("\n");
-  const text = `${aboutProblem(notes)}\n\nTHE CONVERSATION SO FAR\n\n${transcript(messages)}`;
-  const known = [
-    notes?.problem ?? "",
-    ...messages.filter(({ who }) => who === "student").map((x) => x.text),
-  ].join("\n");
+  const said = messages.filter(({ who }) => who === "student").map((x) => x.text);
+  const known = [notes?.problem ?? "", ...said].join("\n");
+  // Models miss it when the answer comes early, and ask on as if it was wrong.
+  const isAnswered = !!notes?.isSure && !names(notes.problem, notes.answer) &&
+    names(said.at(-1) ?? "", notes.answer) && !said.slice(0, -1).some((x) => names(x, notes.answer));
+  const text = [
+    aboutProblem(notes),
+    `THE CONVERSATION SO FAR\n\n${transcript(messages)}`,
+    isAnswered && "The student's last message has the final answer of the problem in it, for the first time. " +
+      "Unless they clearly mean something else, begin by saying that it is right.",
+  ].filter(Boolean).join("\n\n");
+  // Before that, a page's title could say how to do it.
+  const mayLink = !notes || said.some((x) => names(x, notes.answer));
 
   const attempt = async (more = ""): Promise<Reply> => {
     const answer = await model({
@@ -121,7 +155,7 @@ export const teach = async (
     }) as Record<string, unknown> | null;
     const say = typeof answer?.say === "string" ? answer.say.trim().slice(0, MOST_LETTERS) : "";
     const drawing = readDrawing(answer?.drawing);
-    const page = pages.find(({ name }) => name === answer?.page)?.name;
+    const page = mayLink && pages.find(({ name }) => name === answer?.page)?.name;
     if (answer?.is_math === false) return { isNewProblem: false, message: null };
     return {
       isNewProblem: stopsAtNew && answer?.new_problem === true,
@@ -130,7 +164,7 @@ export const teach = async (
         text: say,
         ...(drawing && { drawing }),
         ...(page && { page }),
-        ...(typeof answer?.thought === "string" && { thought: answer.thought }),
+        ...(typeof answer?.insight === "string" && { insight: answer.insight }),
       },
     };
   };
@@ -144,11 +178,20 @@ export const teach = async (
       : null;
   };
 
+  const checked = async (reply: Reply): Promise<Reply> => {
+    const page = pages.find(({ name }) => name === reply.message?.page);
+    if (!reply.message || !page || notes?.tricks.includes(page.name)) return reply;
+    const topic = notes?.problem ?? transcript(messages);
+    if (await fits(model, page, topic, Math.min(10_000, timeLeft()))) return reply;
+    const { page: _, ...message } = reply.message;
+    return { ...reply, message };
+  };
+
   const first = await attempt();
   if (first.isNewProblem) return first;
   const problem = problemWith(first);
-  if (!problem) return first;
+  if (!problem) return checked(first);
   const second = await attempt(`\n\nWRITE IT AGAIN. ${problem}`);
-  if (!problemWith(second)) return second;
+  if (!problemWith(second)) return checked(second);
   return { isNewProblem: false, message: { who: "tutor", text: SAFE_WORDS } };
 };

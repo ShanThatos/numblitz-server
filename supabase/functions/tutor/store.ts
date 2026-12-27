@@ -41,6 +41,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       );
       return made;
     },
+    holder: async (pass) =>
+      await (await send("rpc/tutor_pass_holder", { method: "POST", body: { pass } })).json(),
     async pages() {
       if (!pages || Date.now() - pages.at > PAGES_MS)
         pages = {
