@@ -753,7 +753,7 @@ export const createHandler = (
       console.error(error.message);
       const midnight = new Date(Math.ceil(now() / DAY_MS) * DAY_MS);
       const hour = midnight.toLocaleTimeString("en-US", { timeZone: "America/Chicago", hour: "numeric" });
-      throw new Refusal(429, `We can't send more emails today. Try again after ${hour} Texas time`);
+      throw new Refusal(429, `We can't send more emails today. Try again after ${hour} Central Time`);
     }
   };
 
