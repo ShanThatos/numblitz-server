@@ -682,6 +682,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
         ...entry,
         id: id(100 + added++),
         answers: [],
+        seconds: [],
         started_at: new Date(time).toISOString(),
         finished_at: null,
         score: null,
@@ -713,14 +714,14 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       ),
     secretQuestions: (now) =>
       Promise.resolve(made && now < contest.results_at ? structuredClone(made) : []),
-    saveAnswers: async (id, before, answers) => {
+    saveAnswers: async (id, before, work) => {
       const entry = entries.find((x) => x.id === id)!;
       meanwhile.shift()?.(entry);
       if (entry.finished_at || JSON.stringify(entry.answers) !== JSON.stringify(before)) return false;
-      await update(id, { answers });
+      await update(id, work);
       return true;
     },
-    finish: (id, answers, result) => update(id, { answers, ...result }),
+    finish: (id, work, result) => update(id, { ...work, ...result }),
     unfinished: () => Promise.resolve(entries.filter((x) => !x.finished_at)),
     ranked: () =>
       Promise.resolve(
@@ -862,15 +863,15 @@ Deno.test("runs a contest from start to ranking", async () => {
   same([review.out, review.score, review.right, review.reached], [true, 45, 9, 9]);
   same([review.questions.length, review.tricks.length, review.answers.length], [80, 80, 9]);
   ok(review.questions[0].answer);
-  // Nothing was missed, so there is nothing to work out.
-  same(review.steps, Array(80).fill(null));
+  // Right answers have a solution too.
+  ok(review.steps.slice(0, 9).some((steps: unknown) => steps));
   same((await call("ann", `/ranking?contest=${id(1)}`)).body.entries, [
     { name: "Leo", grade: 5, score: 60, missed: 0, you: false },
     { name: "Maya P.", grade: 5, score: 45, missed: 0, you: true },
   ]);
 });
 
-Deno.test("works out the missed questions, but only once results are out", async () => {
+Deno.test("works out every question, but only once results are out", async () => {
   for (const stepsFail of [false, true]) {
     const { call, entries, start, wait } = setUp({}, stepsFail);
     const { entry } = (await start("ann")).body;
@@ -880,7 +881,7 @@ Deno.test("works out the missed questions, but only once results are out", async
     const answers = questions.slice(0, last + 1).map(({ answer }, i) => (i === last ? answer : ""));
     await call("ann", "/finish", { entry, answers });
     const early = (await call("ann", `/review?entry=${entry}`)).body;
-    same([early.steps, early.solutions], [undefined, undefined]);
+    same([early.steps, early.solutions, early.seconds, early.time], [undefined, undefined, undefined, undefined]);
     wait(38 * HOUR);
     const { steps, solutions, out } = (await call("ann", `/review?entry=${entry}`)).body;
     same([out, steps.length], [true, 80]);
@@ -888,12 +889,11 @@ Deno.test("works out the missed questions, but only once results are out", async
     same(solutions.map((x: Solution[] | null) => x?.[0].steps ?? null), steps);
     for (const [i, { name, question }] of questions.entries()) {
       // These need nothing from the database, and plain ones have no steps.
-      if (["warmup", "estimate"].includes(name) && i < last) {
+      if (["warmup", "estimate"].includes(name)) {
         same(steps[i], solvePlain(questions[i]));
         continue;
       }
-      const isWorkedOut = !stepsFail && i < last;
-      same(steps[i]?.[0].math, isWorkedOut ? [question.replace(/\$$/, ` = ${questions[i].answer.slice(1)}`)] : undefined);
+      same(steps[i]?.[0].math, !stepsFail ? [question.replace(/\$$/, ` = ${questions[i].answer.slice(1)}`)] : undefined);
     }
   }
 });
@@ -1529,6 +1529,26 @@ Deno.test("runs a general math contest beside number sense", async () => {
 Deno.test("keeps general math contests to grades 6 to 8", async () => {
   const { start } = setUp({ subject: "math", level: "middle", minutes: 40 });
   same((await start("ann")).status, 403);
+});
+
+Deno.test("keeps how long each question took", async () => {
+  const { call, entries, start, wait } = setUp();
+  const { entry, seconds: none } = (await start("ann")).body;
+  same(none, []);
+  const answers = rightAnswers(entries[0], 2);
+  wait(40_000);
+  await call("ann", "/save", { entry, changes: { 0: answers[0] }, seconds: [12.4, 20] });
+  // A second device knows less, and nonsense changes nothing.
+  await call("ann", "/save", { entry, changes: { 1: answers[1] }, seconds: [3, "x", 1e9, -4, null] });
+  await call("ann", "/save", { entry, changes: {}, seconds: "nonsense" });
+  // The app from before doesn't send any.
+  await call("ann", "/save", { entry, changes: {} });
+  const saved = (await start("ann")).body.seconds;
+  same([saved.length, saved.slice(0, 5)], [80, [12, 20, 600, 0, 0]]);
+  await call("ann", "/finish", { entry, changes: {}, seconds: [12, 25] });
+  wait(38 * HOUR);
+  const review = (await call("ann", `/review?entry=${entry}`)).body;
+  same([review.time, review.seconds.slice(0, 3)], [40, [12, 25, 600]]);
 });
 
 Deno.test("gives members practice tests, with the solutions right after", async () => {

@@ -14,9 +14,10 @@
 //   POST /contest/start      { contest }          starts a test, or goes on with one
 //   POST /contest/practice   { subject }          for members: starts a practice test, or goes on
 //                                        with one. The subject is number_sense if it is left out
-//   POST /contest/save       { entry, changes }   keeps new and changed answers, by question
-//                                        counting from 0. An answer in number sense stays
-//   POST /contest/finish     { entry, changes }   ends and grades the test
+//   POST /contest/save       { entry, changes, seconds }   keeps new and changed answers, by question
+//                                        counting from 0. An answer in number sense stays. The
+//                                        seconds are for each question so far, and can be left out
+//   POST /contest/finish     { entry, changes, seconds }   ends and grades the test
 //   GET  /contest/review?entry=          the score, and all the rest once results are out. A
 //                                        practice test has no results to wait for
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
@@ -197,6 +198,8 @@ export interface Entry {
   student_id: string;
   questions: Question[];
   answers: string[];
+  /** How long the student spent on each question so far. Empty when the app didn't say. */
+  seconds: number[];
   started_at: string;
   finished_at: string | null;
   /** The student's grade at that time. Null for older tests. */
@@ -205,6 +208,9 @@ export interface Entry {
   correct: number | null;
   missed: number | null;
 }
+
+/** What a student did in a test. */
+export type Work = Pick<Entry, "answers" | "seconds">;
 
 export type Result = Pick<Entry, "score" | "correct" | "missed"> & { finished_at: string };
 
@@ -327,9 +333,9 @@ export interface Store {
    * Changes nothing once the entry is finished, or when its answers aren't `before` any more, such
    * as after a save from a second device. False then.
    */
-  saveAnswers(entry: string, before: string[], answers: string[]): Promise<boolean>;
+  saveAnswers(entry: string, before: string[], work: Work): Promise<boolean>;
   /** Changes nothing once the entry is finished. */
-  finish(entry: string, answers: string[], result: Result): Promise<void>;
+  finish(entry: string, work: Work, result: Result): Promise<void>;
   unfinished(contest: string): Promise<Entry[]>;
   /** Finished entries only. */
   ranked(contest: string): Promise<RankedEntry[]>;
@@ -410,6 +416,23 @@ const withChanges = (
     next[index] = answer;
   }
   return next;
+};
+
+/**
+ * The app counts the seconds, because only it knows which question the student is at. They change no
+ * score, so what can't be read is left out. A total never goes down, such as on a second device.
+ */
+const withSeconds = (
+  { seconds: before, questions }: Pick<Entry, "seconds" | "questions">,
+  given: unknown,
+  most: number,
+) => {
+  if (!Array.isArray(given)) return before;
+  return questions.map((_, i) => {
+    const now: unknown = given[i];
+    const isTime = typeof now === "number" && now > 0;
+    return Math.max(before[i] ?? 0, isTime ? Math.min(Math.round(now), most) : 0);
+  });
 };
 
 /**
@@ -547,10 +570,10 @@ export const createHandler = (
   const isOut = ({ results_at }: Pick<Rules, "results_at">) =>
     !results_at || now() >= Date.parse(results_at);
 
-  const finish = async (entry: Entry, answers: string[], at: number) => {
+  const finish = async (entry: Entry, { answers, seconds }: Work, at: number) => {
     const { score, right, missed } = gradeEntry(entry, answers);
     const finished_at = new Date(at).toISOString();
-    await store.finish(entry.id, answers, { score, correct: right, missed, finished_at });
+    await store.finish(entry.id, { answers, seconds }, { score, correct: right, missed, finished_at });
   };
 
   /** What the browser may know during the test: no answers, and the time left by the server's clock. */
@@ -558,6 +581,7 @@ export const createHandler = (
     entry: entry.id,
     milliseconds_left: Math.max(0, deadlineOf(entry, contest) - now()),
     answers: entry.answers,
+    seconds: entry.seconds,
     points: POINTS[entry.subject],
     // Named one by one, so that nothing new gets out by itself.
     questions: entry.questions.map(({ question, choices, format, units, rtl, any_form, exact }) => ({
@@ -656,7 +680,7 @@ export const createHandler = (
       const contest = !finished_at && contests.find((x) => x.id === contest_id);
       const entry = contest && (await store.entry(id));
       if (!entry || !isOver(entry, contest)) return false;
-      await finish(entry, entry.answers, deadlineOf(entry, contest));
+      await finish(entry, entry, deadlineOf(entry, contest));
       return true;
     };
     const entries = await store.entriesOf(student.id);
@@ -893,8 +917,11 @@ export const createHandler = (
     for (let tries = 0; tries < MOST_SAVES; tries++) {
       const { entry, contest } = await entryFor(readId(body.entry), user);
       if (isOver(entry, contest)) throw new Refusal(409, "This test is over");
-      const answers = withChanges(entry, changes);
-      if (await store.saveAnswers(entry.id, entry.answers, answers)) return { saved: true };
+      const work = {
+        answers: withChanges(entry, changes),
+        seconds: withSeconds(entry, body.seconds, contest.minutes * 60),
+      };
+      if (await store.saveAnswers(entry.id, entry.answers, work)) return { saved: true };
       // A second device saved something in between.
     }
     throw new Error("the answers keep changing");
@@ -907,7 +934,10 @@ export const createHandler = (
     if (!entry.finished_at) {
       await finish(
         entry,
-        isOver(entry, contest) ? entry.answers : withChanges(entry, changes),
+        isOver(entry, contest) ? entry : {
+          answers: withChanges(entry, changes),
+          seconds: withSeconds(entry, body.seconds, contest.minutes * 60),
+        },
         Math.min(now(), deadlineOf(entry, contest)),
       );
     }
@@ -917,9 +947,8 @@ export const createHandler = (
   const review = async (url: URL, user: string) => {
     const { entry, contest } = await entryFor(readId(url.searchParams.get("entry")), user);
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
-    const { questions, answers } = entry;
+    const { questions, answers, seconds } = entry;
     const { score, ...grade } = gradeEntry(entry, answers);
-    const isMiss = (i: number) => ["wrong", "skipped"].includes(grade.marks[i]);
     const { id, title, results_at } = contest;
     const early = { contest: id, title, results_at, score, points: POINTS[entry.subject] };
     // Others may still take the same test.
@@ -933,8 +962,12 @@ export const createHandler = (
       tricks: questions.map(({ name }) => name),
       questions: questions.map(withoutNumbers),
       answers,
-      /** For each miss, how to work it out, or null without steps. */
-      ...sendSolutions(questions.map((x, i) => isMiss(i) ? solutionsFor(known, x) : null)),
+      /** From start to finish. */
+      time: Math.round((Date.parse(entry.finished_at) - Date.parse(entry.started_at)) / 1000),
+      /** For each question, or empty for tests from before we counted them. */
+      seconds,
+      /** For every question, how to work it out, or null where only the answer helps. */
+      ...sendSolutions(questions.map((question) => solutionsFor(known, question))),
     };
   };
 
@@ -943,7 +976,7 @@ export const createHandler = (
     if (now() < Date.parse(contest.results_at)) throw new Refusal(403, "The results aren't out yet");
     // Tests that were left open still count, with the answers saved in time.
     for (const entry of await store.unfinished(contest.id))
-      await finish(entry, entry.answers, deadlineOf(entry, contest));
+      await finish(entry, entry, deadlineOf(entry, contest));
     const isMath = contest.subject === "math";
     const entries = (await store.ranked(contest.id)).map((entry) => ({
       ...entry,
@@ -1043,7 +1076,7 @@ export const createHandler = (
     const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];
     if (latest && !latest.finished_at) {
       if (!isOver(latest, rules)) return running(latest, rules);
-      await finish(latest, latest.answers, deadlineOf(latest, rules));
+      await finish(latest, latest, deadlineOf(latest, rules));
     }
     if (oldest && now() < Date.parse(oldest.started_at) + DAY_MS) {
       throw new Refusal(
