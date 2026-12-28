@@ -455,3 +455,9 @@ export const buildTest = (
   }
   throw new Error("these versions have too few problems for a new test");
 };
+
+/** One of each two neighbors, so that a short test still goes from easy to hard. */
+export const halfOf = (questions: Question[], random: RandomInt = secureRandomInt): Question[] =>
+  questions.filter((_, i) => i % 2 === 0).map((question, i) =>
+    random(2) ? question : questions[2 * i + 1] ?? question
+  );
