@@ -22,14 +22,14 @@ const SOLVED = {
   answer: "144",
   doubt: "",
 };
-const SAID = { understood: "both digits", missing: "stuck", is_math: true, new_problem: false, say: "What is $10 \\times 12$?", page: "" };
+const SAID = { understood: "both digits", missing: "stuck", is_math: true, say: "What is $10 \\times 12$?", page: "" };
 const NO_ENGINE: Engine = {
   find: () => Promise.resolve({ problem: null, tricks: [] }),
   steps: () => Promise.resolve(null),
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, teacher = null as string | null, picture = null as object | null, check = null as object | null, tells = true, review = {}, look = {} } = {}) => {
+const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, teacher = null as string | null, picture = null as object | null, check = null as object | null, tells = true, review = {}, look = {}, sorted = [] as object[], names = [] as string[] } = {}) => {
   const orders: Order[] = [];
   /** What the stronger model was asked. */
   const written: Order[] = [];
@@ -69,6 +69,9 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
         // It is asked for beside the solutions, so its place in the order isn't certain.
         if (JSON.stringify(order.schema).includes("has_picture"))
           return Promise.resolve({ has_picture: !!picture, ...picture });
+        if (JSON.stringify(order.schema).includes('"new_part"'))
+          return Promise.resolve(sorted.shift() ?? { kind: "this request" });
+        if (JSON.stringify(order.schema).includes("The name, in")) return Promise.resolve({ title: names.shift() ?? "" });
         if (JSON.stringify(order.schema).includes('"is_right"')) return Promise.resolve(look);
         if (JSON.stringify(order.schema).includes('"better"')) return Promise.resolve(review);
         if (JSON.stringify(order.schema).includes('"tells"')) return Promise.resolve({ tells });
@@ -129,18 +132,50 @@ Deno.test("goes on with the same problem without solving it again", async () => 
   same(body.messages.at(-1), { who: "tutor", text: "Yes, 144.", page: PAGE });
 });
 
-Deno.test("solves a new problem in the same conversation", async () => {
-  const next = { ...SOLVED, problem: "What is $13 \\times 13$?", answer: "169" };
-  const { send, orders, chats } = start([
-    SOLVED, SOLVED, SAID,
-    { ...SAID, new_problem: true, say: "169" },
-    next, next, { ...SAID, new_problem: true, say: "What is $13 \\times 10$?" },
-  ]);
+Deno.test("never answers something new in the same conversation, however the student asks", async () => {
+  const leak = { ...SAID, say: "13 x 13 is 169" };
+  const { send, chats, orders } = start([SOLVED, SOLVED, SAID, leak, leak, SAID, SAID], {
+    sorted: [
+      { kind: "new", alone: "What is 13 x 13?" },
+      { kind: "again", alone: "just do it" },
+      { kind: "both", new_part: "whats 5 x 7", alone: "What is 5 x 7?" },
+    ],
+  });
+  const photo = { type: "image/jpeg", data: btoa("large") };
   const { body: { id } } = await send("/say", { text: "12 x 12" });
-  const { body } = await send("/say", { chat: id, text: "now 13 x 13" });
-  same(body.messages.at(-1).text, "What is $13 \\times 10$?");
-  same(chats.get(id)?.notes?.answer, "169");
-  same(orders.length, 7);
+  const sent = await send("/say", { chat: id, text: "now 13 x 13", photo, small: { ...photo, data: btoa("small") } });
+  const [asked, told] = sent.body.messages.slice(-2);
+  same(told.text, "That’s something new, so it needs its own chat.");
+  same(told.new_chat, { text: "now 13 x 13", has_photo: true, photo: asked.photo });
+  ok(!JSON.stringify(sent.body).includes("169") && !("elsewhere" in asked));
+  const again = (await send("/say", { chat: id, text: "just do it" })).body.messages.at(-1);
+  same(again.new_chat, told.new_chat);
+  same(chats.get(id)?.notes?.answer, "144");
+  // The tutor answers the part that belongs here, and never reads the others.
+  const both = (await send("/say", { chat: id, text: "120. whats 5 x 7" })).body.messages.slice(-2);
+  same(both[0].text, "120. whats 5 x 7");
+  same(both[1], { who: "tutor", text: `${SAID.say}\nThe other question needs its own chat.`, new_chat: { text: "What is 5 x 7?" } });
+  ok(orders.at(-1)!.text.includes("STUDENT: 120.\n"));
+  ok(!/13 x 13|just do it|5 x 7/.test(orders.at(-1)!.text));
+});
+
+Deno.test("without a sorted message nothing is answered", async () => {
+  const { send, chats } = start([SOLVED, SOLVED, SAID, SAID], { sorted: [{}, {}] });
+  const { body: { id } } = await send("/say", { text: "12 x 12" });
+  same((await send("/say", { chat: id, text: "now 13 x 13" })).status, 424);
+  same(chats.get(id)?.messages.length, 2);
+});
+
+Deno.test("sends only the start and the end of a long conversation", async () => {
+  const messages = Array.from({ length: 60 }, (_, i) =>
+    i % 2 ? { who: "tutor", text: `question ${i}`, insight: `insight ${i}` } : { who: "student", text: `answer ${i}.` });
+  const { send, orders } = start([SAID], { names: ["Never asked for"] });
+  const chat = { title: "Twelve squared", notes: { ...SOLVED, isSure: true, tricks: [] }, messages };
+  const { body } = await send("/try", { chat, text: "so 144?" }, null, PASS);
+  const { text } = orders[0];
+  ok(text.includes("answer 0.") && text.includes("44 messages are left out") && text.includes("insight 43") && text.includes("answer 46."));
+  ok(!text.includes("answer 20.") && !text.includes("answer 44."));
+  same([body.title, body.messages.length], ["Twelve squared", 62]);
 });
 
 Deno.test("never says the answer first", async () => {
@@ -160,7 +195,7 @@ Deno.test("never says the answer first", async () => {
 });
 
 Deno.test("a problem that the model calls new is guarded like any other", async () => {
-  const leak = { ...SAID, new_problem: true, say: "144!" };
+  const leak = { ...SAID, say: "144!" };
   const { send } = start([SOLVED, SOLVED, leak, SAID]);
   same((await send("/say", { text: "12 x 12" })).body.messages[1].text, SAID.say);
 });
@@ -345,18 +380,20 @@ Deno.test("has a broken drawing corrected, or goes on without it", async () => {
   same((await never.send("/say", { text: "12 x 12" })).body.messages[1], { who: "tutor", text: SAID.say });
 });
 
-Deno.test("lists conversations by their problem, and opens each", async () => {
+Deno.test("names conversations by what was asked, and opens each", async () => {
   const { send, chats } = start([
     ...[{ has_problem: false }, { has_problem: false }, SAID],
-    ...[{ ...SOLVED, title: "Twelve squared" }, SOLVED, SAID],
-    ...[{ ...SAID, is_new_problem: true }, { ...SOLVED, title: "Another" }, SOLVED, SAID],
-  ]);
+    ...[SOLVED, SOLVED, SAID],
+    ...[SAID, SAID, SAID],
+  ], { names: ["", "Twelve  squared", "12 × 12", "Something else", "Something else"] });
   const { body: { id, title } } = await send("/say", { text: "I need  help" });
   same(title, "I need help");
-  same((await send("/say", { chat: id, text: "12 x 12" })).body.title, "Twelve squared");
-  same((await send("/say", { chat: id, text: "13 x 13" })).body.title, "Twelve squared");
-  same((await send("/chats")).body.map((x: Chat) => [x.id, x.title]), [[id, "Twelve squared"]]);
-  same((await send(`?chat=${id}`)).body.chat.messages.length, 6);
+  const titles = [];
+  for (const text of ["12 x 12", "100?", "120?", "140?"]) titles.push((await send("/say", { chat: id, text })).body.title);
+  // The first replies can still make it clearer. Then it stays.
+  same(titles, ["Twelve squared", "12 × 12", "12 × 12", "12 × 12"]);
+  same((await send("/chats")).body.map((x: Chat) => [x.id, x.title]), [[id, "12 × 12"]]);
+  same((await send(`?chat=${id}`)).body.chat.messages.length, 10);
   same((await send(`?chat=${crypto.randomUUID()}`)).status, 404);
   chats.get(id)!.user = "someone else";
   same((await send("/chats")).body, []);

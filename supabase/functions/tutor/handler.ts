@@ -7,6 +7,10 @@
 //   GET  /tutor/photo?id=…               the small copy of a photo in a conversation
 //   POST /tutor/say { chat, text, photo, small }  the next message. Without `chat` it starts a conversation
 //
+// A conversation is about one request. A message that brings something new isn't answered there:
+// sort.ts finds out, before the tutor's words are used, and the answer has `new_chat` with what to ask in
+// a new conversation.
+//
 // Nothing here deletes a conversation (the owner's wish, December 2026). Deleting the account does, with
 // its photos. To remove one when a parent asks, delete its row in tutor_chats.
 //
@@ -22,6 +26,7 @@
 import { type Model, ModelError, type Photo } from "./model.ts";
 import { drawProblem } from "./picture.ts";
 import { type Engine, type Notes, solve } from "./solve.ts";
+import { nameChat, sort } from "./sort.ts";
 import { type Message, type Page, teach, transcript } from "./teach.ts";
 
 const MOST_LETTERS = 4000;
@@ -31,6 +36,8 @@ const MOST_PHOTO = 4_000_000;
 /** Of the copy that is kept, in base64: about 1000 pixels wide. */
 const MOST_SMALL = 400_000;
 const MOST_TITLE = 80;
+/** The tutor's first replies can still make the request clearer. After that its name stays. */
+const NAMED_FOR = 3;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 /** Supabase ends a request after 150 seconds. */
 const MOST_MS = 140_000;
@@ -67,6 +74,12 @@ export interface Store {
   /** The account that a pass stands for, or null if it isn't good. */
   holder(pass: string): Promise<string | null>;
 }
+
+const NEW_WORDS = {
+  first: "That’s something new, so it needs its own chat.",
+  again: "Each chat is for one problem or idea. Start a new one, and we’ll do it there.",
+  rest: "The other question needs its own chat.",
+};
 
 class Refusal extends Error {
   constructor(readonly status: number, message: string) {
@@ -126,7 +139,7 @@ export const createHandler = (
   const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
     title,
-    messages: messages.map(({ insight: _, sketch: __, page, ...message }) => {
+    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, page, ...message }) => {
       const found = pages.find(({ name }) => name === page);
       return { ...message, ...(found && { page: found }) };
     }),
@@ -168,39 +181,78 @@ export const createHandler = (
     const model = counted(setup.model);
     const teacher = setup.teacher ? counted(setup.teacher) : null;
 
-    const messages: Message[] = [
-      ...chat.messages,
-      { who: "student", text, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) },
-    ];
+    const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) };
     const pages = await store.pages();
-    // Only the newest messages are about a new problem.
-    const solveIt = async () => {
-      const newest = transcript(messages.slice(-6));
-      const [solved, picture] = await Promise.all([
-        solve(model, engine, newest, photo, timeLeft),
-        drawProblem(model, newest, photo, timeLeft).catch((error) => {
-          // It only helps, so the tutor goes on without it.
-          console.error("the problem wasn't drawn", error);
-          return null;
-        }),
-      ]);
-      return solved && { ...solved, ...(picture && { picture }) };
+    const known = chat.messages.filter((x) => !x.elsewhere).map(({ here, ...x }) => ({ ...x, text: here ?? x.text }));
+    const told = known.filter(({ who }) => who === "tutor").length;
+
+    /** The tutor's words, which know nothing of what was sent elsewhere. */
+    const answer = async (here: string) => {
+      const messages = [...known, { ...asked, text: here }];
+      const solveIt = async () => {
+        const newest = transcript(messages.slice(-6));
+        const [solved, picture] = await Promise.all([
+          solve(model, engine, newest, photo, timeLeft),
+          drawProblem(model, newest, photo, timeLeft).catch((error) => {
+            // It only helps, so the tutor goes on without it.
+            console.error("the problem wasn't drawn", error);
+            return null;
+          }),
+        ]);
+        return solved && { ...solved, ...(picture && { picture }) };
+      };
+      const naming = told < NAMED_FOR
+        ? nameChat(model, chat.title ?? "", chat.notes?.problem, messages, photo, timeLeft)
+        : null;
+      const notes = chat.notes ?? await solveIt();
+      const { message } = await teach(model, setup.instructions, notes, messages, pages, photo, timeLeft, teacher);
+      return { notes, message, title: await naming };
     };
-    let notes = chat.notes ?? await solveIt();
-    const next = (stopsAtNew: boolean) =>
-      teach(model, setup.instructions, notes, messages, pages, photo, timeLeft, stopsAtNew, teacher);
-    let answer = await next(!!chat.notes);
-    if (answer.isNewProblem) {
-      notes = await solveIt() ?? notes;
-      answer = await next(false);
+
+    const answering = answer(text);
+    // Nothing was asked for until the tutor has said something.
+    if (told) {
+      // Both start at once, so that nobody waits longer. If it is something new, the words are thrown away.
+      answering.catch(() => {});
+      const { here, elsewhere, isInsisting } = await sort(
+        model,
+        chat.title ?? "",
+        chat.notes,
+        [...chat.messages, asked],
+        photo,
+        timeLeft,
+      );
+      const before = isInsisting ? chat.messages.findLast((x) => x.new_chat)?.new_chat : undefined;
+      if (elsewhere !== null && (before || !isInsisting)) {
+        const new_chat = before ?? { text: elsewhere, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) };
+        const sent = { title: chat.title ?? "", notes: chat.notes };
+        const rest = here ? await answer(here) : null;
+        if (rest?.message)
+          return {
+            title: rest.title ?? sent.title,
+            notes: rest.notes,
+            messages: [
+              ...chat.messages,
+              { ...asked, here: here! },
+              { ...rest.message, text: `${rest.message.text}\n${NEW_WORDS.rest}`, new_chat },
+            ],
+          };
+        return {
+          ...sent,
+          messages: [
+            ...chat.messages,
+            { ...asked, elsewhere: true },
+            { who: "tutor", text: before ? NEW_WORDS.again : NEW_WORDS.first, elsewhere: true, new_chat } as Message,
+          ],
+        };
+      }
     }
 
-    // It keeps the name of its first problem, and has that of its first words until then.
-    const title = (chat.notes && chat.title) || notes?.title || chat.title || text || "Photo";
+    const { notes, message, title } = await answering;
     return {
-      title: title.replace(/\s+/g, " ").slice(0, MOST_TITLE),
+      title: (title ?? (told && chat.title || text || chat.title || "Photo")).replace(/\s+/g, " ").slice(0, MOST_TITLE),
       notes,
-      messages: answer.message ? [...messages, answer.message] : messages,
+      messages: [...chat.messages, asked, ...(message ? [message] : [])],
     };
   };
 

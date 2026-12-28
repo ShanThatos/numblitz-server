@@ -12,8 +12,6 @@ import type { Model, Photo } from "./model.ts";
 export interface Notes {
   /** All of it, with what a picture shows, because the model sees a photo only once. */
   problem: string;
-  /** A few words for the list of conversations. */
-  title?: string;
   answer: string;
   solution: string;
   /** The theorem, formula or idea that it rests on, by its name. Older conversations have none. */
@@ -42,7 +40,6 @@ export interface Notes {
 interface Try {
   has_problem: boolean;
   problem: string;
-  title: string;
   typed: string;
   solution: string;
   answer: string;
@@ -71,11 +68,6 @@ const SCHEMA = {
       description:
         "The problem, word for word, with math in LaTeX between dollar signs. Describe every picture " +
         "exactly: shapes, labels, lengths, and what is where. Leave out the student's own work",
-    },
-    title: {
-      type: "string",
-      description: "A name for this problem in a list of many, in 2 to 6 plain words that tell it from others, such as " +
-        '"Shaded area in a hexagon" or "51² − 49²". No LaTeX, and never the answer or how to find it',
     },
     typed: {
       type: "string",
@@ -128,7 +120,7 @@ const SCHEMA = {
         "what can't be read, what is missing, or how else the problem can be read",
     },
   },
-  required: ["has_problem", "problem", "title", "typed", "solution", "answer", "topic", "meaning", "level", "routine", "challenge", "opening", "plan", "doubt"],
+  required: ["has_problem", "problem", "typed", "solution", "answer", "topic", "meaning", "level", "routine", "challenge", "opening", "plan", "doubt"],
 };
 
 const INSTRUCTIONS = `You prepare competition math problems for a tutor. Solve the problem that the
@@ -143,7 +135,6 @@ const readTry = (value: unknown): Try => {
   return {
     has_problem: given.has_problem === true && !!text("problem") && !!text("answer"),
     problem: text("problem"),
-    title: text("title"),
     typed: text("typed"),
     solution: text("solution"),
     answer: text("answer"),
@@ -203,7 +194,6 @@ export const solve = async (
   const [first, second] = found;
   const notes = (chosen: Try, isSure: boolean, doubt = chosen.doubt): Notes => ({
     problem: chosen.problem,
-    title: chosen.title,
     answer: chosen.answer,
     solution: chosen.solution,
     topic: chosen.topic,
