@@ -2,10 +2,12 @@
 // in many words, so each line looks for the few that name the strategy. question.ts tidies the text
 // first: it has small letters and no $, and a × is a *.
 
-/** The kind of question, its whole numbers and what we understood. */
+import { CONCEPTS } from "./concepts.ts";
+
+/** The kind of question, its numbers and what we understood. Text such as "5/6" or ".45" is a number too. */
 export type Found = [kind: string, numbers: (number | string)[], shown: string];
 /** `n` has the whole numbers of the text, from left to right. */
-type Strategy = [pattern: RegExp, read: (n: number[], m: RegExpExecArray) => Found | null];
+export type Strategy = [pattern: RegExp, read: (n: number[], m: RegExpExecArray) => Found | null];
 
 const COUNTS: Record<string, number> = {
   once: 1, one: 1, two: 2, twice: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
@@ -138,7 +140,7 @@ const STRATEGIES: Strategy[] = [
     [m[2] === "+" ? "endless_plus" : "endless_minus", [m[1], m[3] || 1], `√(${m[1]} ${m[2]} ${m[3]}√(${m[1]} ${m[2]} …`]],
   [/^(?:\d+ ?[-+*]? ?)?(?:√|sqrt) ?\(?(\d+) ?(?:√|sqrt) ?\(?\1 ?(?:√|sqrt).*…\)*$/, (_, m) =>
     ["endless_times", [m[1]], `√(${m[1]}√(${m[1]} …`]],
-  [/^(\d+) ?\+ ?(?:frac)?(\d+)\/?\(?\1 ?\+ ?(?:frac)?\2\/?\(?\1 ?\+ ?…\)*$/, (_, m) =>
+  [/^(\d+) ?\+ ?(?:frac)?\(?(\d+)\)?\/?\(?\1 ?\+ ?(?:frac)?\(?\2\)?\/?\(?\1 ?\+ ?…\)*$/, (_, m) =>
     ["endless_fraction", [m[1], m[2]], `${m[1]} + ${m[2]}/(${m[1]} + ${m[2]}/(${m[1]} + …`]],
   // Shapes
   [/\bsides (\d+), ?(\d+),? and (\d+)\b.*\bsimilar\b.*?\bis (\d+)\b/, (n) =>
@@ -245,7 +247,7 @@ const STRATEGIES: Strategy[] = [
 
 export const readStrategy = (text: string): Found | null => {
   const numbers = (text.match(/\d+/g) ?? []).map(Number);
-  for (const [pattern, read] of STRATEGIES) {
+  for (const [pattern, read] of [...STRATEGIES, ...CONCEPTS]) {
     const m = pattern.exec(text);
     const found = m && read(numbers, m);
     if (found) return found;
