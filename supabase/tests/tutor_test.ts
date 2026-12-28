@@ -50,6 +50,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   const mails: Mail[] = [];
   const codes = new Map<string, { id: string; account_id: string; email: string; hash: string; sent_at: string; tries: number }>();
   const permissions = new Map<string, Permission & { confirm_mail?: string }>();
+  const changed: [account: string, email: string][] = [];
   const SETUP = { teacher: "strong", instructions: "Teach." };
   const store: Store = {
     addCode: (code) => Promise.resolve(void codes.set(code.id, { ...code, tries: 0 })),
@@ -62,6 +63,11 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     },
     addPermission: (given) => Promise.resolve(void permissions.set(given.account_id, { ...given, name: "Maya" })),
     parentOf: (account) => Promise.resolve(permissions.get(account)?.parent_email ?? null),
+    changeParent: (account, parent_email) => {
+      const found = permissions.get(account);
+      if (found) permissions.set(account, { ...found, parent_email });
+      return Promise.resolve(void changed.push([account, parent_email]));
+    },
     permissionWith: (token) => Promise.resolve([...permissions.values()].find((x) => x.token === token) ?? null),
     stop: ({ account_id }) => {
       for (const [id, { user }] of chats) if (user === account_id) chats.delete(id);
@@ -140,7 +146,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     );
     return { status: response.status, body: await response.json() };
   };
-  return { send, orders, chats, notes, spent, mails, permissions };
+  return { send, orders, chats, notes, spent, mails, permissions, changed };
 };
 
 const PHOTO = { type: "image/jpeg", data: btoa("large") };
@@ -305,6 +311,37 @@ Deno.test("a code to give permission doesn't clear anything", async () => {
   await send("/say", { text: "12 x 12" }, CHILD);
   same((await send("/clear/enter", { id, code }, CHILD)).status, 422);
   same(chats.size, 1);
+});
+
+Deno.test("changes the parent's address with a code to the current and to the new one", async () => {
+  // Without the tutor too: this student only takes part in competitions.
+  const { send, mails, changed } = start([], {
+    access: { [CHILD]: { access: "member", parent_email: "old@x.test", name: "Maya" }, none: { access: "member" } },
+  });
+  const codeIn = (i: number) => mails[i].text.match(/\d{6}/)![0];
+  same((await send("/parent/code", { email: "new@x.test" }, null)).status, 401);
+  same((await send("/parent/code", { email: "new@x.test" }, "none")).status, 403);
+  for (const email of ["new", "OLD@x.test "]) same((await send("/parent/code", { email }, CHILD)).status, 422);
+
+  const { id, email } = (await send("/parent/code", { email: "New@x.test" }, CHILD)).body;
+  same([email, mails[0].to], ["old@x.test", "old@x.test"]);
+  ok(mails[0].text.includes("Maya") && mails[0].text.includes("new@x.test"));
+  // The email said which address, so the code is good for no other, and it doesn't skip the second one.
+  const code = codeIn(0);
+  same((await send("/parent/enter", { id, code, email: "other@x.test" }, CHILD)).status, 422);
+  same((await send("/parent/finish", { id, code }, CHILD)).status, 422);
+  same((await send("/parent/enter", { id, code, email: "new@x.test" }, OWNER)).status, 410);
+  same(mails.length, 1);
+
+  const next = (await send("/parent/enter", { id, code, email: "new@x.test" }, CHILD)).body.id;
+  same(mails[1].to, "new@x.test");
+  // It may be a stranger's.
+  ok(!mails[1].text.includes("Maya") && !mails[1].text.includes("old@x.test"));
+  same((await send("/parent/finish", { id: next, code: "x" }, CHILD)).status, 422);
+  same(changed, []);
+  same((await send("/parent/finish", { id: next, code: codeIn(1) }, CHILD)).body, { email: "new@x.test" });
+  same(changed, [[CHILD, "new@x.test"]]);
+  same((await send("/parent/finish", { id: next, code: codeIn(1) }, CHILD)).status, 410);
 });
 
 Deno.test("cuts a note that got too long after a whole sentence", () => {

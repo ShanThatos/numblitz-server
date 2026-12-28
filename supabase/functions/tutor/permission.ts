@@ -11,9 +11,14 @@
 //   POST /tutor/clear/code                    emails that parent a code to delete all that the tutor has, so that
 //                                             no student can hide a chat alone (the owner's wish, December 2026)
 //   POST /tutor/clear/enter { id, code }      deletes it: all conversations, photos and the tutor's note
+//   POST /tutor/parent/code { email }         to change the parent's address, for competitions too. Emails a code
+//                                             to the current one, so that no student can do it alone
+//   POST /tutor/parent/enter { id, code, email }  takes it, and emails another to the new address, because we
+//                                             write to it about a child and it can sign in
+//   POST /tutor/parent/finish { id, code }    takes that one, and changes the address
 //   POST /tutor/chores                        sends the second emails that are due
 
-import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, write } from "../contest/mail.ts";
+import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, RefusedMail, write } from "../contest/mail.ts";
 import { secureRandomInt } from "../problems/random.ts";
 
 /**
@@ -53,6 +58,8 @@ export interface PermissionStore {
   addPermission(permission: Omit<Permission, "name"> & { terms: number; agreed_at: string }): Promise<void>;
   /** The address that gave the permission of this account. */
   parentOf(account: string): Promise<string | null>;
+  /** For the tutor and competitions, whichever this account has. */
+  changeParent(account: string, email: string): Promise<void>;
   /** Deletes all conversations with their photos, and empties the note. What was used today still counts. */
   clear(account: string): Promise<void>;
   permissionWith(token: string): Promise<Permission | null>;
@@ -120,6 +127,41 @@ export const clearMail = (
   });
 };
 
+export const changeMail = (
+  { name, email, next }: { name: string | null; email: string; next: string },
+  { id, code }: { id: string; code: string },
+): Mail => {
+  const who = name ?? "your student";
+  return write({
+    key: `code-${id}`,
+    to: email,
+    subject: `${code} changes the parent's email on NumBlitz`,
+    code,
+    paragraphs: [
+      `Someone using ${who}'s NumBlitz account asked to change the parent's email from this address to ${next}.`,
+      `If you want that, enter the code in NumBlitz within ${MINUTES_TO_ENTER} minutes. We then email a second ` +
+      `code to the new address. After that, our emails to ${who}'s parent go there and not here.`,
+      "If you don't want it, do nothing and don't share the code. Without it, nothing changes.",
+    ],
+    links: [PRIVACY],
+  });
+};
+
+/** Says nothing about the child, because the address may be a stranger's. */
+export const newAddressMail = (email: string, { id, code }: { id: string; code: string }): Mail =>
+  write({
+    key: `code-${id}`,
+    to: email,
+    subject: `Your NumBlitz code is ${code}`,
+    code,
+    paragraphs: [
+      "Someone asked to use this address as the parent's email of a student on NumBlitz. If you are the parent " +
+      `or guardian and want that, enter the code in NumBlitz within ${MINUTES_TO_ENTER} minutes.`,
+      "If this wasn't you, do nothing. Without the code, we don't use this address, and we delete it within 2 days.",
+    ],
+    links: [PRIVACY],
+  });
+
 export const confirmPermissionMail = ({ name, parent_email, token }: Permission): Mail => {
   const who = name ?? "your student";
   return write({
@@ -156,16 +198,20 @@ export const createPermission = (
   now: () => number,
 ) => {
   /** A code works only for what its email said. */
-  const secretOf = (what: "agree" | "clear", code: string) => what === "clear" ? `clear ${code}` : code;
+  const secretOf = (what: string, code: string) => what === "agree" ? code : `${what} ${code}`;
+  const changeTo = (email: string) => `change to ${email}`;
 
   const emailCode = async (
-    what: "agree" | "clear",
+    what: string,
     account: string,
-    { name, email }: { name: string | null; email: string },
+    email: string,
+    mailWith: (sent: { id: string; code: string }) => Mail,
+    /** Right after another code, nobody should have to wait. */
+    { waits = true } = {},
   ) => {
     if (!mailer) throw refuse(403, "We can’t send emails yet");
     const sent = await store.codesSent(account, email);
-    if (sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS)
+    if (waits && sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS)
       throw refuse(429, "Wait a minute before asking for another code");
     if (sent.length >= MOST_CODES_A_DAY)
       throw refuse(429, `We already sent ${MOST_CODES_A_DAY} codes today. Try again tomorrow`);
@@ -179,18 +225,19 @@ export const createPermission = (
       sent_at: new Date(now()).toISOString(),
     });
     try {
-      await mailer.send((what === "clear" ? clearMail : permissionMail)({ name, email }, { id, code }));
+      await mailer.send(mailWith({ id, code }));
     } catch (error) {
       // Or else asking again would have to wait for a code that never comes.
       await store.forgetCode(id).catch(console.error);
       if (error instanceof OutOfMail) throw refuse(429, "We can’t send more emails today. Try again tomorrow");
+      if (error instanceof RefusedMail) throw refuse(422, "We can’t email this address. Check it");
       throw error;
     }
     return { id };
   };
 
   /** Gives the address that the code went to. */
-  const checkCode = async (what: "agree" | "clear", account: string, id: string, code: unknown) => {
+  const checkCode = async (what: string, account: string, id: string, code: unknown) => {
     const found = await store.tryCode(account, id);
     if (!found) throw refuse(410, "This code no longer works. Ask for a new one");
     if (typeof code !== "string" || (await hashOf(id, secretOf(what, code))) !== found.hash)
@@ -206,7 +253,7 @@ export const createPermission = (
     ) {
       const email = parent_email ?? readEmail(given);
       if (!email) throw refuse(422, "Check the email address");
-      return await emailCode("agree", account, { name, email });
+      return await emailCode("agree", account, email, (sent) => permissionMail({ name, email }, sent));
     },
 
     async enter(account: string, id: string, code: unknown) {
@@ -224,7 +271,7 @@ export const createPermission = (
     async sendClearCode(account: string, name: string | null) {
       const email = await store.parentOf(account);
       if (!email) throw refuse(403, "First a parent has to give permission");
-      return { ...await emailCode("clear", account, { name, email }), email };
+      return { ...await emailCode("clear", account, email, (sent) => clearMail({ name, email }, sent)), email };
     },
 
     async clear(account: string, id: string, code: unknown) {
@@ -233,6 +280,35 @@ export const createPermission = (
       // It works once. If this fails, it still ends after some minutes.
       await store.forgetCode(id).catch(console.error);
       return { cleared: true };
+    },
+
+    async sendChangeCode(
+      account: string,
+      { parent_email, name }: { parent_email: string | null; name: string | null },
+      given: unknown,
+    ) {
+      const email = (await store.parentOf(account)) ?? parent_email;
+      // Ordinary sign-in asks for no parent (the owner's choice), so there is nothing to change.
+      if (!email) throw refuse(403, "This account has no parent’s email");
+      const next = readEmail(given);
+      if (!next) throw refuse(422, "Check the email address");
+      if (next === email.toLowerCase()) throw refuse(422, "This is already the parent’s email");
+      return { ...await emailCode(changeTo(next), account, email, (sent) => changeMail({ name, email, next }, sent)), email };
+    },
+
+    /** The first code stays good for a few minutes, so that the second can be sent again with it. */
+    async enterChange(account: string, id: string, code: unknown, given: unknown) {
+      const next = readEmail(given);
+      if (!next) throw refuse(422, "Check the email address");
+      await checkCode(changeTo(next), account, id, code);
+      return await emailCode("new address", account, next, (sent) => newAddressMail(next, sent), { waits: false });
+    },
+
+    async finishChange(account: string, id: string, code: unknown) {
+      const email = await checkCode("new address", account, id, code);
+      await store.changeParent(account, email);
+      await store.forgetCode(id).catch(console.error);
+      return { email };
     },
 
     async show(token: string) {

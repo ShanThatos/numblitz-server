@@ -384,6 +384,15 @@ export const createHandler = (
       // iPhone apps that sell the membership say "ios-store". In others, what was paid elsewhere may not
       // open anything (App Review Guideline 3.1.3(b)). `isMember` in contest/handler.ts has the same rule.
       const { access, setup, ...parent } = await store.access(user, request.headers.get("x-numblitz-app") !== "ios");
+      // For everyone with a parent's address, also without the tutor.
+      if (user && request.method === "POST" && path.startsWith("/parent/")) {
+        const { id, code, email } = await readBody(request);
+        if (path === "/parent/code") return reply(await permission.sendChangeCode(user, parent, email));
+        if (!isId(id)) throw new Refusal(422, "An id is missing");
+        if (path === "/parent/enter") return reply(await permission.enterChange(user, id, code, email));
+        if (path === "/parent/finish") return reply(await permission.finishChange(user, id, code));
+        return nothing();
+      }
       if (access === "off") {
         if (route !== "GET ") throw new Refusal(403, TURNED_OFF);
         // Version 1.4.0 of the iPhone app doesn't know `is_off`. It offers to email a code, and hears why not.
