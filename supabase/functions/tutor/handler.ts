@@ -23,6 +23,7 @@
 //
 // The makers and sellers of the models have rules about children, and so does the law: see anthropic.ts.
 
+import { HEADERS, readBody, Refusal, reply } from "../contest/http.ts";
 import type { Mailer } from "../contest/mail.ts";
 import { createPermission, type PermissionStore } from "./permission.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
@@ -105,20 +106,6 @@ const NEW_WORDS = {
   again: "Each chat is for one problem or idea. Start a new one, and we’ll do it there.",
   rest: "The other question needs its own chat.",
 };
-
-class Refusal extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
-
-const HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-numblitz-app",
-  "Cache-Control": "no-store",
-};
-const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
 
 const MODEL_WORDS = {
   busy: "The AI model is busy or its free limit is used up. Try again in a minute, or tomorrow",
@@ -325,18 +312,13 @@ export const createHandler = (
         const answer = await lookAfter(`${request.method} ${path}`, pass, request);
         return answer ? reply(answer) : nothing();
       }
-      const readBody = async () => {
-        const body = await request.json().catch(() => null) as Record<string, unknown> | null;
-        if (typeof body !== "object" || body === null) throw new Refusal(422, "The message can’t be read");
-        return body;
-      };
       const route = `${request.method} ${path}`;
       if (route === "POST /chores") {
         await permission.sendConfirms();
         return reply({ done: true });
       }
       if (route === "GET /permission" || route === "POST /permission/stop") {
-        const token = request.method === "GET" ? url.searchParams.get("token") : (await readBody()).token;
+        const token = request.method === "GET" ? url.searchParams.get("token") : (await readBody(request)).token;
         if (!isId(token)) throw new Refusal(404, "This link no longer works");
         return reply(await (request.method === "GET" ? permission.show(token) : permission.stop(token)));
       }
@@ -354,9 +336,9 @@ export const createHandler = (
         if (!user) throw new Refusal(401, "Sign in first");
         if (access !== "permission") throw new Refusal(402, "The tutor is for members");
         if (route === "POST /permission/code")
-          return reply(await permission.sendCode(user, parent, (await readBody()).email));
+          return reply(await permission.sendCode(user, parent, (await readBody(request)).email));
         if (route === "POST /permission/enter") {
-          const { id, code } = await readBody();
+          const { id, code } = await readBody(request);
           if (!isId(id)) throw new Refusal(422, "An id is missing");
           return reply(await permission.enter(user, id, code));
         }
@@ -377,7 +359,7 @@ export const createHandler = (
         return photo ? reply(photo) : nothing();
       }
       if (request.method !== "POST" || path !== "/say") return nothing();
-      return reply(await say(user, setup, await readBody()));
+      return reply(await say(user, setup, await readBody(request)));
     } catch (error) {
       if (error instanceof Refusal) return reply({ detail: error.message }, error.status);
       console.error(path, error);

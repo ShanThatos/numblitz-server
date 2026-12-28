@@ -3,7 +3,6 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
-  halfOf,
   DRAWN_GAP,
   isNumberSense,
   KIND_GAP,
@@ -2001,7 +2000,7 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   const { call, prints, wait } = setUp();
   const make = (user: string | null, level: string) => call(user, "/prints", { level });
   same([(await make(null, "middle")).status, (await call(null, "/prints")).status], [401, 401]);
-  same((await call("ann", "/prints")).body, { tests: [], worksheets: [], locked: false, left: 10 });
+  same((await call("ann", "/prints")).body, { tests: [], worksheets: [], locked: false });
   same((await make("ann", "high")).status, 422);
 
   const { status, body: test } = await make("ann", "middle");
@@ -2012,7 +2011,6 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
     tests: [{ id, subject, level, created_at, length: TEST_LENGTH }],
     worksheets: [],
     locked: false,
-    left: 10,
   });
   // It stays the same test, and nobody else's.
   const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${id}`)).body;
@@ -2050,15 +2048,6 @@ Deno.test("makes general math tests to print", async () => {
   same(again, test);
   same(steps.length, MATH_LENGTH);
   ok(steps.some(Boolean));
-});
-
-Deno.test("makes short tests to print, which still go from easy to hard", async () => {
-  const { call } = setUp();
-  const make = async (body: object) => (await call("ann", "/prints", { level: "middle", short: true, ...body })).body;
-  same((await make({})).questions.length, TEST_LENGTH / 2);
-  same((await make({ subject: "math" })).questions.length, MATH_LENGTH / 2);
-  const whole = Array.from({ length: 80 }, (_, i) => ({ question: `${i}` })) as Question[];
-  halfOf(whole).forEach(({ question }, i) => same(Math.floor(Number(question) / 2), i));
 });
 
 Deno.test("deletes a test to print, but nobody else's", async () => {

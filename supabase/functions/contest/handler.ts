@@ -28,8 +28,7 @@
 //   GET  /contest/prints?id=&file=       its stored PDF, or null: "test", "key", "all" or, for a
 //                                        worksheet, "lessons"
 //   POST /contest/prints/files { id, files }  stores the PDFs, which the browser draws
-//   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too,
-//                                        and one with half of the questions with { short: true }
+//   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too
 //   POST /contest/prints     { topics, shuffled }  makes a worksheet with problems of these topics:
 //                                        [{ name, count }], at most 5 with 50 problems
 //   POST /contest/prints/delete { id }   deletes one, with its files
@@ -46,7 +45,6 @@ import { hasFigure, type Trick } from "../problems/generator.ts";
 import { secureRandomInt } from "../problems/random.ts";
 import {
   buildTest,
-  halfOf,
   type Level,
   MATH_LENGTH,
   type Question,
@@ -57,6 +55,7 @@ import {
   withoutNumbers,
 } from "./build.ts";
 import { gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
+import { HEADERS, readBody, Refusal, reply } from "./http.ts";
 import {
   codeMail,
   confirmMail,
@@ -390,20 +389,6 @@ export interface Store {
   forgetPrint(id: string): Promise<void>;
 }
 
-class Refusal extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
-
-const HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-numblitz-app",
-  "Cache-Control": "no-store",
-};
-const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
-
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const readId = (value: unknown) => {
   if (typeof value !== "string" || !UUID.test(value)) throw new Refusal(422, "An id is missing");
@@ -492,12 +477,6 @@ const refuseUndrawn = (questions: Question[], figures: unknown, app: string | nu
 
 const withoutFigures = (versions: Version[]) =>
   versions.filter(({ makers }) => !makers.some(hasFigure));
-
-const readBody = async (request: Request): Promise<Record<string, unknown>> => {
-  const body: unknown = await request.json().catch(() => null);
-  if (typeof body !== "object" || body === null) throw new Refusal(422, "The request can't be read");
-  return body as Record<string, unknown>;
-};
 
 /** What a test needs to know about its contest. */
 type Rules = Pick<Contest, "title" | "minutes"> & {
@@ -1212,8 +1191,6 @@ export const createHandler = (
         tests: prints.filter(({ subject }) => subject !== "worksheet"),
         worksheets: prints.filter(({ subject }) => subject === "worksheet"),
         locked: isPrintLocked(membership),
-        /** Only for the website from before December 28, 2026, which had a limit for each month. */
-        left: 10,
       };
     }
     const print = await printOf(id, user);
@@ -1261,7 +1238,7 @@ export const createHandler = (
     ]);
     const drawn = canDraw(body.figures) ? versions : withoutFigures(versions);
     const questions = buildClear(drawn, kind, recent, secret, old, steps);
-    return { account_id: user, subject, level, questions: body.short === true ? halfOf(questions) : questions };
+    return { account_id: user, subject, level, questions };
   };
 
   const makePrint = async (request: Request, user: string) => {
