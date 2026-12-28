@@ -52,12 +52,16 @@ export interface Setup {
   instructions: string;
 }
 
+/** For a student whose parent asked us to turn the tutor off. */
+const TURNED_OFF = "A parent asked us to turn the tutor off. To turn it on again, they can email support@numblitz.app";
+
 /**
  * `member` is for someone without the membership, also when nobody is signed in, and `permission` for a
- * member whose parent hasn't said yes.
+ * member whose parent hasn't said yes. `off` is for a member whose parent emailed us to turn the tutor off:
+ * the migration `turn_off_tutor_for_parents` in numblitz-app says how.
  */
 export interface Access {
-  access: "member" | "permission" | "open";
+  access: "member" | "off" | "permission" | "open";
   /** The parent's address, if one signed up a student. */
   parent_email: string | null;
   /** The student's first name, if we know it. */
@@ -340,6 +344,11 @@ export const createHandler = (
       // iPhone apps that sell the membership say "ios-store". In others, what was paid elsewhere may not
       // open anything (App Review Guideline 3.1.3(b)). `isMember` in contest/handler.ts has the same rule.
       const { access, setup, ...parent } = await store.access(user, request.headers.get("x-numblitz-app") !== "ios");
+      if (access === "off") {
+        if (route !== "GET ") throw new Refusal(403, TURNED_OFF);
+        // Version 1.4.0 of the iPhone app doesn't know `is_off`. It offers to email a code, and hears why not.
+        return reply({ access: "permission", parent_email: null, name: null, is_off: true });
+      }
       if (!user || !setup) {
         if (route === "GET ") return reply({ access, ...(access === "permission" && parent) });
         if (!user) throw new Refusal(401, "Sign in first");
