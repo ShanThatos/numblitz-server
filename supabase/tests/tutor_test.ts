@@ -13,6 +13,8 @@ import type { Engine } from "../functions/tutor/solve.ts";
 import { isComparison, namesTopic, SAFE_WORDS } from "../functions/tutor/teach.ts";
 
 const OWNER = "owner";
+const PAID = "00000000-0000-4000-8000-000000000009";
+const NOBODY_YET = { parent_email: null, name: null, setup: null };
 const PASS = "00000000-0000-4000-8000-000000000000";
 const PAGE = { name: "squares", title: "Squares", category_name: "powers" };
 const SOLVED = {
@@ -60,7 +62,8 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     unconfirmed: () => Promise.resolve([...permissions.values()].filter((x) => !x.confirm_mail)),
     confirmed: (account, id) => Promise.resolve(void (permissions.get(account)!.confirm_mail = id)),
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
-    access: (user) => {
+    access: (user, countsPayment) => {
+      if (user === PAID) return Promise.resolve({ ...NOBODY_YET, access: countsPayment ? "permission" as const : "member" as const });
       const known = { access: "closed" as const, parent_email: null, name: null, setup: null, ...access[user ?? ""] };
       const isOpen = user === OWNER || (known.access === "permission" && permissions.has(user!));
       return Promise.resolve(isOpen ? { ...known, access: "open" as const, setup: SETUP } : known);
@@ -110,11 +113,11 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       : null,
     { send: (mail) => Promise.resolve({ id: "sent", today: mails.push(mail) }) },
   );
-  const send = async (path: string, body?: unknown, user: string | null = OWNER, pass?: string) => {
+  const send = async (path: string, body?: unknown, user: string | null = OWNER, pass?: string, app?: string) => {
     const response = await handler(
       new Request(`https://x.test/functions/v1/tutor${path}`, {
         method: body ? "POST" : "GET",
-        headers: { ...(user && { Authorization: user }), ...(pass && { "x-tutor-pass": pass }) },
+        headers: { ...(user && { Authorization: user }), ...(pass && { "x-tutor-pass": pass }), ...(app && { "x-numblitz-app": app }) },
         body: body ? JSON.stringify(body) : undefined,
       }),
     );
@@ -678,6 +681,13 @@ Deno.test("everyone but members only hears that the tutor is for members", async
   same((await send("/say", { text: "12 x 12" }, "guest")).status, 402);
   same((await send("/permission/code", { email: "a@b.c" }, "guest")).status, 402);
   same(orders.length, 0);
+});
+
+Deno.test("a payment counts only where the membership is sold", async () => {
+  const { send } = start([]);
+  for (const [app, access] of [[undefined, "permission"], ["ios-store", "permission"], ["ios", "member"]])
+    same((await send("", undefined, PAID, undefined, app)).body.access, access);
+  same((await send("/say", { text: "12 x 12" }, PAID, undefined, "ios")).status, 402);
 });
 
 Deno.test("a member gets in with a parent's yes, and out when it is taken back", async () => {

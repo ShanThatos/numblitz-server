@@ -15,9 +15,9 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   let pages: { rows: Page[]; at: number } | null = null;
   return {
     userId,
-    access: async (account) => {
+    access: async (account, counts_payment) => {
       const response = await retry(() =>
-        send("rpc/tutor_access_of", { method: "POST", body: { account } })
+        send("rpc/tutor_access_of", { method: "POST", body: { account, counts_payment } })
       );
       const [{ access, parent_email, name, ...setup }] = (await response.json()) as (Omit<Access, "setup"> & Setup)[];
       return { access, parent_email, name, setup: access === "open" ? setup : null };

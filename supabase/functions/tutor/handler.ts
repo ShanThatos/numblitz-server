@@ -77,8 +77,8 @@ export interface Chat {
 
 export interface Store extends PermissionStore {
   userId(request: Request): Promise<string | null>;
-  /** Null for someone who isn't signed in. */
-  access(user: string | null): Promise<Access>;
+  /** Null for someone who isn't signed in. `countsPayment` is false in an app where a payment counts for nothing. */
+  access(user: string | null, countsPayment: boolean): Promise<Access>;
   /** Counts one message of an account. `reached` says which limit of today doesn't allow it. */
   count(user: string): Promise<{ reached: "messages" | "dollars" | null; most: number }>;
   /** Tests, which use a pass, have a limit of their own. */
@@ -113,7 +113,7 @@ class Refusal extends Error {
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-numblitz-app",
   "Cache-Control": "no-store",
 };
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
@@ -302,7 +302,7 @@ export const createHandler = (
 
   const lookAfter = async (route: string, pass: string, request: Request) => {
     const user = isId(pass) ? await store.holder(pass) : null;
-    const setup = user && (await store.access(user)).setup;
+    const setup = user && (await store.access(user, true)).setup;
     if (!user || !setup) return null;
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
     const { chat, model = setup.model, teacher = setup.teacher, ...body } = await request.json();
@@ -340,7 +340,9 @@ export const createHandler = (
         return reply(await (request.method === "GET" ? permission.show(token) : permission.stop(token)));
       }
       const user = await store.userId(request);
-      const { access, setup, ...parent } = await store.access(user);
+      // iPhone apps that sell the membership say "ios-store". In others, what was paid elsewhere may not
+      // open anything (App Review Guideline 3.1.3(b)). `isMember` in contest/handler.ts has the same rule.
+      const { access, setup, ...parent } = await store.access(user, request.headers.get("x-numblitz-app") !== "ios");
       if (access === "closed") return nothing();
       if (!user || !setup) {
         if (route === "GET ") return reply({ access, ...(access === "permission" && parent) });

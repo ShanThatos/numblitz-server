@@ -110,7 +110,7 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 
 ## The tutor
 
-`supabase/functions/tutor` guides a student through a problem with questions. It is for members (the owner's wish, December 28, 2026). The migration `open_tutor_to_members` in `numblitz-app` has the switch `is_open` and the rules for who gets in: `closed`, `member` (they aren't one), `permission` (a parent hasn't said yes) or `open`. The accounts named in `private.tutor_setup` always have it.
+`supabase/functions/tutor` guides a student through a problem with questions. It is for members (the owner's wish, December 28, 2026). The migration `open_tutor_to_members` in `numblitz-app` has the switch `is_open` and the rules for who gets in: `closed`, `member` (they aren't one), `permission` (a parent hasn't said yes) or `open`. The accounts named in `private.tutor_setup` always have it. In iPhone apps that sell nothing (`x-numblitz-app: ios`), a payment doesn't open it, as in `contest`.
 
 - **How it teaches is private.** Those instructions are only in `private.tutor_setup`, never in this repo. A change there works at once, without a deploy.
 - **A parent says yes first**, with a code from an email of its own (`permission.ts`), because the yes to competitions doesn't cover it. A day later a second email has the link that closes the tutor and deletes its chats and photos. When the tutor saves or shares more about a child, change the words there, the privacy policy, and `TERMS` with the number in `tutor_access_of`: then every parent is asked again.
