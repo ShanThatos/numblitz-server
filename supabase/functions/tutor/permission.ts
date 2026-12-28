@@ -16,6 +16,9 @@
 //   POST /tutor/parent/enter { id, code, email }  takes it, and emails another to the new address, because we
 //                                             write to it about a child and it can sign in
 //   POST /tutor/parent/finish { id, code }    takes that one, and changes the address
+//   POST /tutor/delete/code                   emails the parent a code to delete the account, so that no student does
+//                                             it alone (the owner's wish, December 2026)
+//   POST /tutor/delete/enter { id, code }     takes it. The app can then delete the account for some minutes
 //   POST /tutor/chores                        sends the second emails that are due
 
 import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, RefusedMail, write } from "../contest/mail.ts";
@@ -47,6 +50,12 @@ export interface Permission {
   name: string | null;
 }
 
+interface Parent {
+  parent_email: string | null;
+  /** The student's first name. */
+  name: string | null;
+}
+
 export interface PermissionStore {
   addCode(code: { id: string; account_id: string; email: string; hash: string; sent_at: string }): Promise<void>;
   forgetCode(id: string): Promise<void>;
@@ -60,6 +69,8 @@ export interface PermissionStore {
   parentOf(account: string): Promise<string | null>;
   /** For the tutor and competitions, whichever this account has. */
   changeParent(account: string, email: string): Promise<void>;
+  /** For some minutes, the database function `delete_user` then deletes this account. */
+  allowDeletion(account: string): Promise<void>;
   /** Deletes all conversations with their photos, and the note. What was used today still counts. */
   clear(account: string): Promise<void>;
   permissionWith(token: string): Promise<Permission | null>;
@@ -125,6 +136,26 @@ export const clearMail = (
       `photos, and what the tutor learned about ${who} from them. This can't be undone.`,
       `If you want that, enter the code in NumBlitz within ${MINUTES_TO_ENTER} minutes. To look at the chats ` +
       "first, open Tutor on NumBlitz in that account.",
+      "If you don't want it, do nothing and don't share the code. Without it, nothing is deleted.",
+    ],
+    links: [PRIVACY],
+  });
+};
+
+export const deleteMail = (
+  { name, email }: { name: string | null; email: string },
+  { id, code }: { id: string; code: string },
+): Mail => {
+  const who = name ?? "your student";
+  return write({
+    key: `code-${id}`,
+    to: email,
+    subject: `${code} deletes ${name ? `${name}'s` : "your student's"} NumBlitz account`,
+    code,
+    paragraphs: [
+      `Someone using ${who}'s NumBlitz account asked to delete it, with everything in it: all scores, tests and ` +
+      "results, and all chats with the tutor. This can't be undone.",
+      `If you want that, enter the code in NumBlitz within ${MINUTES_TO_ENTER} minutes.`,
       "If you don't want it, do nothing and don't share the code. Without it, nothing is deleted.",
     ],
     links: [PRIVACY],
@@ -240,6 +271,13 @@ export const createPermission = (
     return { id };
   };
 
+  const addressOf = async (account: string, parent_email: string | null) => {
+    const email = (await store.parentOf(account)) ?? parent_email;
+    // Ordinary sign-in asks for no parent (the owner's choice).
+    if (!email) throw refuse(403, "This account has no parent’s email");
+    return email;
+  };
+
   /** Gives the address that the code went to. */
   const checkCode = async (what: string, account: string, id: string, code: unknown) => {
     const found = await store.tryCode(account, id);
@@ -252,7 +290,7 @@ export const createPermission = (
   return {
     async sendCode(
       account: string,
-      { parent_email, name }: { parent_email: string | null; name: string | null },
+      { parent_email, name }: Parent,
       given: unknown,
     ) {
       const email = parent_email ?? readEmail(given);
@@ -286,14 +324,24 @@ export const createPermission = (
       return { cleared: true };
     },
 
+    async sendDeleteCode(account: string, { parent_email, name }: Parent) {
+      const email = await addressOf(account, parent_email);
+      return { ...await emailCode("delete", account, email, (sent) => deleteMail({ name, email }, sent)), email };
+    },
+
+    async allowDeletion(account: string, id: string, code: unknown) {
+      await checkCode("delete", account, id, code);
+      await store.allowDeletion(account);
+      await store.forgetCode(id).catch(console.error);
+      return { allowed: true };
+    },
+
     async sendChangeCode(
       account: string,
-      { parent_email, name }: { parent_email: string | null; name: string | null },
+      { parent_email, name }: Parent,
       given: unknown,
     ) {
-      const email = (await store.parentOf(account)) ?? parent_email;
-      // Ordinary sign-in asks for no parent (the owner's choice), so there is nothing to change.
-      if (!email) throw refuse(403, "This account has no parent’s email");
+      const email = await addressOf(account, parent_email);
       const next = readEmail(given);
       if (!next) throw refuse(422, "Check the email address");
       if (next === email.toLowerCase()) throw refuse(422, "This is already the parent’s email");

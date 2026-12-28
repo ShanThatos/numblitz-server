@@ -385,10 +385,12 @@ export const createHandler = (
       // open anything (App Review Guideline 3.1.3(b)). `isMember` in contest/handler.ts has the same rule.
       const { access, setup, ...parent } = await store.access(user, request.headers.get("x-numblitz-app") !== "ios");
       // For everyone with a parent's address, also without the tutor.
-      if (user && request.method === "POST" && path.startsWith("/parent/")) {
+      if (user && request.method === "POST" && /^\/(parent|delete)\//.test(path)) {
         const { id, code, email } = await readBody(request);
+        if (path === "/delete/code") return reply(await permission.sendDeleteCode(user, parent));
         if (path === "/parent/code") return reply(await permission.sendChangeCode(user, parent, email));
         if (!isId(id)) throw new Refusal(422, "An id is missing");
+        if (path === "/delete/enter") return reply(await permission.allowDeletion(user, id, code));
         if (path === "/parent/enter") return reply(await permission.enterChange(user, id, code, email));
         if (path === "/parent/finish") return reply(await permission.finishChange(user, id, code));
         return nothing();
