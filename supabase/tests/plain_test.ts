@@ -196,6 +196,10 @@ Deno.test("every estimate has a true answer, room for it, and steps that lead th
 Deno.test("an estimate goes the way that a person would", () => {
   const cases: [question: string, exact: number, line: string][] = [
     ["$33.333 \\times 231$", 7700, "$231 \\div 3 = 77$"],
+    ["$142857 \\times 63$", 142857 * 63, "$9 \\times 1000000 = 9000000$"],
+    ["$356 \\times 1429$", 1429 * 356, "$50 \\times 10000 = 500000$"],
+    ["$428571 \\times 56$", 428571 * 56, "$8 \\times 3 = 24$"],
+    ["$8333 \\times 72$", 8333 * 72, "$60 \\times 10000 = 600000$"],
     ["$30 \\times e^2$", 30 * Math.E ** 2, "$30 \\times 7.4 = 222$"],
     ["$20820 \\div 25$", 832.8, "$208 \\times 4 = 832$"],
     ["$34218 \\div 44$", 34218 / 44, "$35200 \\div 44 = 800$"],
