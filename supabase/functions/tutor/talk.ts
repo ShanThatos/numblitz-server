@@ -8,13 +8,42 @@
 
 import type Anthropic from "npm:@anthropic-ai/sdk@1.25.0";
 import { givesAway, withoutChoices } from "./answer.ts";
-import type { Claude } from "./anthropic.ts";
+import { type Claude, imageOf, jsonIn } from "./anthropic.ts";
 import { draw, type Figure, HOW_TO_DRAW, labelsIn, overlapsIn, readSketch, type Sketch, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
 import { askEngine, type Library, listOf } from "./library.ts";
-import { ModelError, type Photo, readJson } from "./model.ts";
+import { ModelError, type Photo } from "./model.ts";
 import type { See } from "./see.ts";
 
 export type Talk = Anthropic.MessageParam[];
+
+/** What the app shows, and what is saved for it. */
+export interface Message {
+  who: "student" | "tutor";
+  text: string;
+  has_photo?: boolean;
+  /** The id of its small copy. Older photos have none. */
+  photo?: string;
+  figure?: Figure;
+  /** The name of a trick whose page is linked. */
+  page?: string;
+  /** For a new conversation: what to ask there. The app makes a button of it. */
+  new_chat?: { text: string; has_photo?: boolean; photo?: string };
+  /** When it was sent, on a last message that the tutor hasn't answered yet. */
+  sent?: string;
+  /** On a last message that got no answer, because something went wrong. */
+  failed?: true;
+}
+
+/** Messages that the model doesn't know, in words. */
+export const transcript = (messages: Message[]) =>
+  messages.map(({ who, text, has_photo, figure, page }) =>
+    [
+      `${who === "student" ? "STUDENT" : "YOU"}: ${text}`,
+      has_photo && "(with a photo)",
+      figure && `(with your drawing: ${figure.about})`,
+      page && `(with a link to the page ${page})`,
+    ].filter(Boolean).join(" ")
+  ).join("\n\n");
 
 export interface Said {
   /** Empty when the tutor stays silent, as it does for everything but math. */
@@ -118,11 +147,6 @@ const REPLY = {
   additionalProperties: false,
 };
 
-const imageOf = ({ type, data }: Photo): Anthropic.ImageBlockParam => ({
-  type: "image",
-  source: { type: "base64", media_type: type as Anthropic.Base64ImageSource["media_type"], data },
-});
-
 /** The app has a mark of its own for digits, and would show other colors and bold in a formula as code. */
 export const withMarks = (math: string) =>
   math
@@ -133,14 +157,26 @@ export const withMarks = (math: string) =>
 const textOf = ({ content }: Anthropic.MessageParam) =>
   typeof content === "string" ? content : content.map((x) => x.type === "text" ? x.text : "").join("\n");
 
+/** One line of the list of past chats on a small phone. */
+const MOST_TITLE = 32;
+
+/** For a name that the model made too long, or words of the student that stand in for one. */
+export const shorten = (title: string) => {
+  const line = title.replace(/\s+/g, " ").trim();
+  if (line.length <= MOST_TITLE) return line;
+  const start = line.slice(0, MOST_TITLE);
+  const end = start.lastIndexOf(" ");
+  // One long word is cut anywhere.
+  return `${start.slice(0, end > MOST_TITLE / 2 ? end : MOST_TITLE - 1).replace(/[\s,;:.(–-]+$/, "")}…`;
+};
+
 /** What the program writes into the conversation begins like this. */
 const UNSENT = "[NOT SENT]";
 
 /** The tutor's answer to the last message of `talk`, and the conversation with it. */
 export const converse = async (
-  { claude, model, instructions, library, see, timeLeft }: {
+  { claude, instructions, library, see, timeLeft }: {
     claude: Claude;
-    model: string;
     instructions: string;
     library: Library;
     see: See;
@@ -189,32 +225,25 @@ export const converse = async (
     }
   };
 
-  const ask = async (): Promise<Anthropic.Message> => {
-    const body = {
-      model,
-      max_tokens: 16_000,
+  const once = () =>
+    claude({
       system: [{
-        type: "text" as const,
+        type: "text",
         text: `${instructions}\n\n${HOW_TO_DRAW}\n\nPAGES ON NUMBLITZ\n${listOf(library.pages)}`,
-        cache_control: { type: "ephemeral" as const },
+        cache_control: { type: "ephemeral" },
       }],
-      cache_control: { type: "ephemeral" as const },
+      // It reads all that was said again each time, for a twentieth of the price.
+      cache_control: { type: "ephemeral" },
       tools: TOOLS,
       messages: talk,
-      output_config: { effort: "low" as const, format: { type: "json_schema" as const, schema: REPLY } },
-    };
-    const once = async () => {
-      const answer = await claude(body, Math.min(60_000, timeLeft()));
-      if (answer.stop_reason !== "end_turn" && answer.stop_reason !== "tool_use")
-        throw new ModelError("failed", `the model stopped early: ${answer.stop_reason}`);
-      return answer;
-    };
-    return once().catch((error) => {
+      output_config: { effort: "low", format: { type: "json_schema", schema: REPLY } },
+    }, Math.min(60_000, timeLeft()));
+  const ask = () =>
+    once().catch((error) => {
       if (error instanceof ModelError && error.reason === "refused" || timeLeft() < 10_000) throw error;
       console.warn("asking again", error);
       return once();
     });
-  };
 
   let isWarned = false;
   for (let i = 0; i < MOST_STEPS; i++) {
@@ -228,7 +257,7 @@ export const converse = async (
       talk.push({ role: "user", content: results });
       continue;
     }
-    const given = readJson(answer.content.findLast((x) => x.type === "text")?.text ?? "") as Record<string, unknown>;
+    const given = jsonIn(answer);
     const word = (x: string) => typeof given[x] === "string" ? (given[x] as string).trim() : "";
     const equations = (Array.isArray(given.equations) ? given.equations as unknown[] : [])
       .filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, MOST_EQUATIONS);
@@ -243,7 +272,7 @@ export const converse = async (
       title: word("title"),
     };
     // The student says the answer first. The model looks once more, because the same number can stand for something else.
-    const known = talk.filter((x) => x.role === "user").map((x) => withoutChoices(textOf(x))).join("\n");
+    const known = talk.filter((x) => x.role === "user").map(textOf).filter((x) => !x.startsWith(UNSENT)).map(withoutChoices).join("\n");
     const shown = [said.text, shows && labelsIn(shows)].filter(Boolean).join("\n");
     if (!isWarned && word("answer") && givesAway(shown, word("answer"), known)) {
       isWarned = true;
@@ -278,3 +307,42 @@ const lastPicture = (talk: Talk): Picture | null => {
   }
   return last;
 };
+
+// How a conversation is saved: beside the messages that the app shows, with the tutor's thoughts, tools and
+// drawings. A student's photo isn't copied into it, because photos are deleted after 30 days.
+
+export interface Kept {
+  /** How many of the messages it knows. Those after them got no answer, or one from a version before this. */
+  knows: number;
+  talk: Talk;
+}
+
+/** Stands for a photo in a kept conversation. */
+interface PhotoMark {
+  type: "photo";
+  /** Empty for one without a copy. */
+  id: string;
+}
+
+export const keep = (talk: Talk, knows: number, photos: Map<string, string>): Kept => ({
+  knows,
+  talk: talk.map((x) => ({
+    ...x,
+    content: typeof x.content === "string" ? x.content : x.content.map((part) => {
+      const id = part.type === "image" && part.source.type === "base64" && photos.get(part.source.data);
+      return typeof id === "string" ? { type: "photo", id } satisfies PhotoMark : part;
+    }),
+  })) as Talk,
+});
+
+/** The conversation as the model knew it. `find` gives a kept photo, or null once it is deleted. */
+export const recall = async ({ talk }: Kept, find: (id: string) => Promise<Photo | null>) =>
+  await Promise.all(talk.map(async (x) => ({
+    ...x,
+    content: typeof x.content === "string" ? x.content : await Promise.all(x.content.map(async (part) => {
+      const mark = part as unknown as PhotoMark;
+      if (mark.type !== "photo") return part;
+      const photo = await find(mark.id);
+      return photo ? imageOf(photo) : { type: "text" as const, text: "(This photo wasn't kept.)" };
+    })),
+  }))) as Talk;

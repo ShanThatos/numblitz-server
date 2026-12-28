@@ -1,10 +1,7 @@
 // Turns a drawing into the picture that the student will see, so that the model can look at it too.
 // The layout is the app's own: scripts/bundle-figure.js in numblitz-app writes app_figure.js.
 
-<<<<<<< HEAD
-=======
 import { Buffer } from "node:buffer";
->>>>>>> origin/main
 import { initWasm, Resvg } from "npm:@resvg/resvg-wasm@2.6.2";
 // @ts-types="./app_figure.d.ts"
 import { layoutFigure, toPath } from "./app_figure.js";
@@ -48,21 +45,14 @@ export const toSvg = (figure: Figure): string => {
     `viewBox="${-MARGIN} ${-MARGIN} ${w} ${h}">${[...drawn, ...written].join("")}</svg>`;
 };
 
-<<<<<<< HEAD
-=======
 // Supabase runs an older Deno, whose byte arrays have no toHex and toBase64.
->>>>>>> origin/main
 let ready: Promise<void> | null = null;
 const prepare = () =>
   ready ??= (async () => {
     const response = await fetch(WASM, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error(`no renderer: ${response.status}`);
     const code = await response.arrayBuffer();
-<<<<<<< HEAD
-    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", code)).toHex();
-=======
     const hash = Buffer.from(await crypto.subtle.digest("SHA-256", code)).toString("hex");
->>>>>>> origin/main
     if (hash !== WASM_HASH) throw new Error("the renderer isn't the one we tested");
     await initWasm(code);
   })().catch((error) => {
@@ -77,9 +67,5 @@ export type See = (figure: Figure) => Promise<Photo>;
 export const see: See = async (figure) => {
   await prepare();
   const image = new Resvg(toSvg(figure), { background: "#fff", font: { loadSystemFonts: false } }).render();
-<<<<<<< HEAD
-  return { type: "image/png", data: image.asPng().toBase64() };
-=======
   return { type: "image/png", data: Buffer.from(image.asPng()).toString("base64") };
->>>>>>> origin/main
 };

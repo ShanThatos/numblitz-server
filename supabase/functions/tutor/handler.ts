@@ -5,20 +5,15 @@
 //                                        conversation, or the latest, and whether the model can be reached
 //   GET  /tutor/chats                    the names of all conversations, the newest first
 //   GET  /tutor/photo?id=…               the small copy of a photo in a conversation
-//   POST /tutor/say { chat, text, photo, small, again }  the next message. Without `chat` it starts a
-<<<<<<< HEAD
-//                                        conversation. `again` is the large photo of an earlier message
-=======
-//                                        conversation, whose id the app may choose as `id`. `again` is the
-//                                        large photo of an earlier message
+//   POST /tutor/say { chat, text, photo, small }  the next message. Without `chat` it starts a
+//                                        conversation, whose id the app may choose as `id`. The tutor looks at
+//                                        the copy `small`, and at `photo` only without one
 //
 // A message is saved before the tutor thinks, so whoever leaves finds it again. Until the answer is there,
 // the last message has `waiting`, and `failed` if none came. Sending it again then takes its place.
->>>>>>> origin/main
 //
-// A conversation is about one request. A message that brings something new isn't answered there:
-// sort.ts finds out, before the tutor's words are used, and the answer has `new_chat` with what to ask in
-// a new conversation. Of several questions that come at once, the student first chooses one: see pick.ts.
+// One model has the whole conversation: see talk.ts. A conversation is about one request. What else a student
+// brings isn't answered there, and the answer has `new_chat` with what to ask in a new conversation.
 //
 // A student can't delete a conversation (the owner's wish, December 2026). Deleting the account does it,
 // and so does a parent who takes the permission back. To remove one when a parent asks, delete its row in
@@ -27,7 +22,7 @@
 // Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
 //
-//   POST /tutor/try { chat, text, photo, teacher }  like `say`, but saves nothing and shows its notes
+//   POST /tutor/try { chat, text, photo, teacher }  like `say`, but saves nothing and shows `talk`
 //   POST /tutor/ask { model, … }         one `Order` to a model, to try new words before a deploy
 //
 // The makers and sellers of the models have rules about children, and so does the law: see anthropic.ts.
@@ -36,13 +31,10 @@ import { HEADERS, readBody, Refusal, reply } from "../contest/http.ts";
 import type { Mailer } from "../contest/mail.ts";
 import type { Engine, Page } from "./library.ts";
 import { createPermission, type PermissionStore } from "./permission.ts";
-import { type Model, ModelError, type Photo } from "./model.ts";
-import { pick, PICK_TITLE, PICK_WORDS } from "./pick.ts";
-import { drawProblem } from "./picture.ts";
-import type { See } from "./see.ts";
-import { type Notes, solve } from "./solve.ts";
-import { nameChat, shorten, sort } from "./sort.ts";
-import { type Message, teach, transcript } from "./teach.ts";
+import { type Claude, askOnce } from "./anthropic.ts";
+import { ModelError, type Order, type Photo } from "./model.ts";
+import { see as drawn, type See } from "./see.ts";
+import { converse, keep, type Kept, type Message, recall, shorten, transcript } from "./talk.ts";
 
 const MOST_LETTERS = 4000;
 const MOST_MESSAGES = 200;
@@ -50,8 +42,6 @@ const MOST_MESSAGES = 200;
 const MOST_PHOTO = 4_000_000;
 /** Of the copy that is kept, in base64: about 1000 pixels wide. */
 const MOST_SMALL = 400_000;
-/** The tutor's first replies can still make the request clearer. After that its name stays. */
-const NAMED_FOR = 3;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 /** Supabase ends a request after 150 seconds. */
 const MOST_MS = 140_000;
@@ -59,9 +49,7 @@ const MOST_MS = 140_000;
 const MOST_WAIT_MS = 160_000;
 
 export interface Setup {
-  /** Solves, sorts, checks, draws the problem and names the chat. */
-  model: string;
-  /** Writes the tutor's words. */
+  /** The model that has the whole conversation. */
   teacher: string;
   instructions: string;
 }
@@ -87,7 +75,8 @@ export interface Access {
 export interface Chat {
   id: string;
   title: string;
-  notes: Notes | null;
+  /** What the model knows of it. Missing for a conversation from before, and where nobody needs it. */
+  talk?: Kept | null;
   messages: Message[];
 }
 
@@ -103,9 +92,11 @@ export interface Store extends PermissionStore {
   spend(user: string | null, dollars: number): Promise<void>;
   latest(user: string): Promise<Chat | null>;
   chat(user: string, id: string): Promise<Chat | null>;
+  /** What the model knows of one, which is long. */
+  talk(user: string, id: string): Promise<Kept | null>;
   /** Makes a new conversation. Fails if another account has one with this id. */
   begin(user: string, chat: Chat): Promise<void>;
-  /** Changes one of this account. If it was deleted, it stays away. */
+  /** Changes one of this account. Without `talk` that stays as it was. If it was deleted, it stays away. */
   save(user: string, chat: Chat): Promise<void>;
   chats(user: string): Promise<{ id: string; title: string; updated_at: string }[]>;
   /** Only from a conversation of this account. */
@@ -117,12 +108,6 @@ export interface Store extends PermissionStore {
   /** What a try with this pass runs with, or null if the pass isn't good. */
   setupFor(pass: string): Promise<Setup | null>;
 }
-
-const NEW_WORDS = {
-  first: "That’s something new, so it needs its own chat.",
-  again: "Each chat is for one problem or idea. Start a new one, and we’ll do it there.",
-  rest: "The other question needs its own chat.",
-};
 
 const MODEL_WORDS = {
   busy: "The AI model is busy or its free limit is used up. Try again in a minute, or tomorrow",
@@ -180,11 +165,10 @@ export const createHandler = (
   store: Store,
   engine: Engine,
   /** Null without a key. */
-  createModel: ((name: string, spend: (dollars: number) => Promise<void>) => Model) | null,
+  createModel: ((name: string, spend: (dollars: number) => Promise<void>) => Claude) | null,
   mailer: Mailer | null = null,
   now = Date.now,
-  /** Without it, nobody looks at the drawings. */
-  see: See | null = null,
+  see: See = drawn,
 ) => {
   const permission = createPermission(store, mailer, (status, message) => new Refusal(status, message), now);
 
@@ -197,23 +181,18 @@ export const createHandler = (
   const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
     title,
-<<<<<<< HEAD
-    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices, page, ...message }) => {
+    messages: messages.map(({ who, text, has_photo, photo, figure, page, new_chat, sent, failed }) => {
       const found = pages.find(({ name }) => name === page);
-=======
-    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices, sent, failed, page, ...message }) => {
-      const found = pages.find(({ name }) => name === page);
-      const state = stateOf({ ...message, sent, failed });
->>>>>>> origin/main
+      const state = stateOf({ who, text, sent, failed });
       return {
-        ...message,
+        who,
+        text,
+        ...(has_photo && { has_photo }),
+        ...(photo && { photo }),
+        ...(figure && { figure }),
+        ...(new_chat && { new_chat }),
         ...(found && { page: found }),
-        // Then the app sends the large photo once more, as `again`, because only a small copy is kept.
-        ...(message.who === "tutor" && choices && { asks_which: true }),
-<<<<<<< HEAD
-=======
         ...(state && { [state]: true }),
->>>>>>> origin/main
       };
     }),
   });
@@ -233,18 +212,17 @@ export const createHandler = (
     /** Null for a test. */
     user: string | null,
     setup: Setup,
-    chat: Pick<Chat, "notes" | "messages"> & { title?: string },
+    chat: Pick<Chat, "messages" | "talk"> & { title?: string },
     body: Record<string, unknown>,
-    /** Where its photo will be kept. */
-    photoId?: string,
+    /** The copy of its photo that will be kept, and where. */
+    small?: { id: string; photo: Photo },
     /** Saves the student's message, before anything that takes long. */
     begin?: (asked: Message) => Promise<void>,
   ) => {
     if (!createModel) throw new Refusal(409, "The tutor has no key for its AI model yet");
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    const photo = readPhoto(body.photo);
-    /** The photo of an earlier message in its full size. */
-    const again = readPhoto(body.again);
+    // The model sees the kept copy at once, so that the next time it finds the conversation as it was.
+    const photo = small?.photo ?? readPhoto(body.photo);
     if (!text && !photo) throw new Refusal(422, "Type something first");
     if (text.length > MOST_LETTERS) throw new Refusal(422, "This message is too long");
     if (chat.messages.length >= MOST_MESSAGES)
@@ -259,127 +237,55 @@ export const createHandler = (
       if (reached)
         throw new Refusal(429, "The tutor has reached its limit for today, for everyone. It’s back after midnight, Central Time");
     }
-    const model = createModel(setup.model, spendFor(user));
-    const teacher = createModel(setup.teacher, spendFor(user));
 
-    const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) };
+    const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(small && { photo: small.id }) }) };
     await begin?.(asked);
-    const pages = await store.pages();
-    const known = chat.messages.filter((x) => !x.elsewhere).map(({ here, ...x }) => ({ ...x, text: here ?? x.text }));
-    const told = known.filter(({ who }) => who === "tutor").length;
-    /** Questions that the tutor has just asked to choose from. */
-    const waiting = chat.messages.findLast(({ who }) => who === "tutor")?.choices;
-    const title = waiting ? "" : chat.title ?? "";
-    // With notes, the question of this conversation is known, and sort.ts sends others away. The cheap model
-    // once took a worksheet with 13 questions for one, so the strong one looks at photos.
-    const picking = chat.notes ? null : pick(photo ? teacher : model, waiting ?? [], [...known, asked], photo, photoId, timeLeft);
-    picking?.catch(() => {});
 
-    /** The tutor's words, which know nothing of what was sent elsewhere. */
-    const answer = async (here: string, photo?: Photo, isCounted = true, from = photoId) => {
-      const messages = [...known, { ...asked, text: here }];
-      // Solving from a photo costs more, so that waits until it is clear that there is one question.
-      if (!isCounted && photo && (await picking)?.choices.length) return { notes: null, message: null, title: null };
-      const solveIt = async () => {
-        const newest = transcript(messages.slice(-6));
-        const [solved, picture] = await Promise.all([
-          // The cheap model often misreads a figure, and then needs longer because its tries disagree.
-          solve(photo ? teacher : model, { pages, engine, lesson: store.lesson }, newest, photo, timeLeft),
-          drawProblem(teacher, newest, photo, timeLeft, see).catch((error) => {
-            // It only helps, so the tutor goes on without it.
-            console.error("the problem wasn't drawn", error);
-            return null;
-          }),
-        ]);
-        return solved && { ...solved, ...(picture && { picture }), ...(photo && from && { photo: from }) };
-      };
-      const naming = told < NAMED_FOR
-        ? nameChat(model, title, chat.notes?.problem, messages, photo, timeLeft)
-        : null;
-      const notes = chat.notes ?? await solveIt();
-      // Its figure is needed again, such as when the student says that a drawing is wrong.
-      const earlier = user && !photo && notes?.picture && notes.photo
-        ? await store.photo(user, notes.photo).catch(() => null)
-        : null;
-      // For several questions at once these words would be thrown away.
-      if (!isCounted && (await picking)?.choices.length) return { notes, message: null, title: null };
-      const { message } = await teach(model, teacher, setup.instructions, notes, messages, pages, photo ?? earlier ?? undefined, timeLeft, see);
-      return { notes, message, title: await naming };
-    };
-
-    // While questions wait, only the chosen one is worth solving.
-    const answering = waiting ? null : answer(text, photo, false);
-    answering?.catch(() => {});
-    // Nothing was asked for until the tutor has said something.
-    if (told && !waiting) {
-      // Both start at once, so that nobody waits longer. If it is something new, the words are thrown away.
-      const { here, elsewhere, isInsisting, photo: from } = await sort(
-        model,
-        chat.title ?? "",
-        chat.notes,
-        [...chat.messages, asked],
-        photo,
+    // A photo without a copy isn't kept in the conversation either.
+    const photos = new Map(user && photo ? [[photo.data, small?.id ?? ""]] : []);
+    const kept = chat.talk ?? { knows: 0, talk: [] };
+    const [pages, before] = await Promise.all([
+      store.pages(),
+      recall(kept, async (id) => {
+        const found = user && id ? await store.photo(user, id) : null;
+        if (found) photos.set(found.data, id);
+        return found;
+      }),
+    ]);
+    const missed = chat.messages.slice(kept.knows);
+    const { talk, said } = await converse(
+      {
+        claude: createModel(setup.teacher, spendFor(user)),
+        instructions: setup.instructions,
+        library: { pages, engine, lesson: store.lesson },
+        see,
         timeLeft,
-      );
-      const before = isInsisting ? chat.messages.findLast((x) => x.new_chat)?.new_chat : undefined;
-      if (elsewhere !== null) {
-        const kept = photo ? photoId : from;
-        const new_chat = before ?? { text: elsewhere, ...((photo || from) && { has_photo: true, ...(kept && { photo: kept }) }) };
-        const sent = { title: chat.title ?? "", notes: chat.notes };
-        const rest = here ? await answer(here, photo) : null;
-        if (rest?.message)
-          return {
-            title: rest.title ?? sent.title,
-            notes: rest.notes,
-            messages: [
-              ...chat.messages,
-              { ...asked, here: here! },
-              { ...rest.message, text: `${rest.message.text}\n${NEW_WORDS.rest}`, new_chat },
-            ],
-          };
-        return {
-          ...sent,
-          messages: [
-            ...chat.messages,
-            { ...asked, elsewhere: true },
-            { who: "tutor", text: before ? NEW_WORDS.again : NEW_WORDS.first, elsewhere: true, new_chat } as Message,
-          ],
-        };
-      }
-    }
+      },
+      before,
+      missed.length ? `[EARLIER IN THIS CHAT]\n${transcript(missed)}\n\n[NOW]\n${text}` : text,
+      photo,
+    );
 
-    const picked = await picking;
-    if (picked?.kind === "several") {
-      const words = waiting ? PICK_WORDS.again : PICK_WORDS.first;
-      return {
-        title: PICK_TITLE,
-        notes: null,
-        messages: [
-          ...chat.messages,
-          { ...asked, elsewhere: true },
-          { who: "tutor", text: words, elsewhere: true, choices: picked.choices } as Message,
-        ],
-      };
+    const messages = [...chat.messages, asked];
+    if (said.text || said.elsewhere) {
+      const shown = messages.findLast((x) => x.has_photo)?.photo;
+      messages.push({
+        who: "tutor",
+        text: said.text,
+        ...(said.figure && { figure: said.figure }),
+        ...(said.page && { page: said.page }),
+        ...(said.elsewhere && {
+          new_chat: {
+            text: said.elsewhere.text,
+            ...(said.elsewhere.has_photo && { has_photo: true, ...(shown && { photo: shown }) }),
+          },
+        }),
+      });
     }
-    // To what isn't math it says nothing, and the questions wait on.
-    if (waiting && picked?.kind === "none")
-      return { title: chat.title ?? PICK_TITLE, notes: null, messages: [...chat.messages, { ...asked, elsewhere: true }] };
-
-    const chosen = picked?.chosen;
-    if (chosen) {
-      asked.here = [chosen.text, picked.work].filter(Boolean).join("\n\n");
-      asked.choices = picked.choices;
-    }
-    // The photo came with an earlier message. Without its copy, the words say what it shows.
-    const earlier = photo || !chosen
-      ? null
-      : again ?? (user && chosen.photo ? await store.photo(user, chosen.photo).catch(() => null) : null);
-    const isAnswered = answering && !chosen;
-    const { notes, message, title: name } = await (isAnswered ? answering : answer(asked.here ?? text, photo ?? earlier ?? undefined, true, chosen?.photo ?? photoId));
     return {
-      title: shorten(name ?? (told && title || asked.here || text || title || "Photo")),
-      notes,
-      messages: [...chat.messages, asked, ...(message ? [message] : [])],
+      title: shorten(said.title || chat.title || text || "Photo"),
+      messages,
+      talk: keep(talk, messages.length, photos),
     };
   };
 
@@ -395,7 +301,8 @@ export const createHandler = (
     if (state === "waiting") throw new Refusal(409, "The tutor is still working on your last message");
     if (found && isNamed && !state && found.messages[0]?.text === text) return show(found, await store.pages());
 
-    const chat: Chat = found ?? { id: isNamed ? body.id as string : crypto.randomUUID(), title: "", notes: null, messages: [] };
+    if (found) found.talk = await store.talk(user, found.id);
+    const chat: Chat = found ?? { id: isNamed ? body.id as string : crypto.randomUUID(), title: "", messages: [] };
     if (last && state === "failed") {
       const { sent: _, failed: __, ...unanswered } = last;
       const isAgain = last.text === text && !!last.has_photo === !!body.photo;
@@ -403,10 +310,10 @@ export const createHandler = (
     }
     const small = body.photo ? readSmall(body.small) : null;
     const photoId = small ? crypto.randomUUID() : undefined;
-    const saveWith = (asked: Message) => ({ ...chat, messages: [...chat.messages, asked] });
+    const saveWith = (asked: Message) => ({ id: chat.id, title: chat.title, messages: [...chat.messages, asked] });
     let saved: Message | null = null;
     try {
-      const next = await goOn(user, setup, chat, body, photoId, async (asked) => {
+      const next = await goOn(user, setup, chat, body, small && photoId ? { id: photoId, photo: small } : undefined, async (asked) => {
         const waiting = saveWith({ ...asked, sent: new Date(now()).toISOString() });
         await (found ? store.save(user, waiting) : store.begin(user, waiting));
         saved = { ...asked };
@@ -432,10 +339,10 @@ export const createHandler = (
     const setup = isId(pass) ? await store.setupFor(pass) : null;
     if (!setup) return null;
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
-    const { chat, model = setup.model, teacher = setup.teacher, ...body } = await request.json();
+    const { chat, model, teacher = model ?? setup.teacher, ...body } = await request.json();
     if (!(await store.mayTest())) throw new Refusal(429, "Today’s limit for tests is reached");
-    if (route === "POST /ask") return { answer: await createModel(model, spendFor(null))(body) };
-    return goOn(null, { ...setup, teacher }, chat ?? { notes: null, messages: [] }, body);
+    if (route === "POST /ask") return { answer: await askOnce(createModel(teacher, spendFor(null)), body as Order) };
+    return goOn(null, { ...setup, teacher }, chat ?? { messages: [] }, body);
   };
 
   return async (request: Request): Promise<Response> => {
