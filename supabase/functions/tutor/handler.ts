@@ -31,7 +31,7 @@ import { type Model, ModelError, type Photo } from "./model.ts";
 import { pick, PICK_TITLE, PICK_WORDS } from "./pick.ts";
 import { drawProblem } from "./picture.ts";
 import { type Notes, solve } from "./solve.ts";
-import { nameChat, sort } from "./sort.ts";
+import { nameChat, shorten, sort } from "./sort.ts";
 import { type Message, teach, transcript } from "./teach.ts";
 
 const MOST_LETTERS = 4000;
@@ -40,7 +40,6 @@ const MOST_MESSAGES = 200;
 const MOST_PHOTO = 4_000_000;
 /** Of the copy that is kept, in base64: about 1000 pixels wide. */
 const MOST_SMALL = 400_000;
-const MOST_TITLE = 80;
 /** The tutor's first replies can still make the request clearer. After that its name stays. */
 const NAMED_FOR = 3;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -128,6 +127,25 @@ const readPhoto = (value: unknown): Photo | undefined => {
 };
 
 /**
+ * A JPEG without the parts that can say where, when or with what it was taken. Safari writes such a part
+ * into every picture that it draws, even if only its size is in there. The colors (APP2, APP14) stay.
+ */
+const withoutData = (jpeg: string) => {
+  let kept = jpeg.slice(0, 2), at = 2;
+  if (kept !== "\xff\xd8") return jpeg;
+  while (jpeg.charCodeAt(at) === 0xff && at + 4 <= jpeg.length) {
+    const marker = jpeg.charCodeAt(at + 1);
+    // From here on it is the picture itself.
+    if (marker === 0xda) break;
+    const end = at + 2 + jpeg.charCodeAt(at + 2) * 256 + jpeg.charCodeAt(at + 3);
+    const isData = marker === 0xfe || (marker > 0xe0 && marker <= 0xef && marker !== 0xe2 && marker !== 0xee);
+    if (!isData) kept += jpeg.slice(at, end);
+    at = end;
+  }
+  return kept + jpeg.slice(at);
+};
+
+/**
  * The copy of a photo that is kept. The app draws it anew, so nothing says where or with what it was
  * taken. One that still has such data isn't kept.
  */
@@ -135,7 +153,8 @@ const readSmall = (value: unknown): Photo | null => {
   try {
     const small = readPhoto(value);
     if (small?.type !== "image/jpeg" || small.data.length > MOST_SMALL) return null;
-    return /Exif\0|ns\.adobe\.com|Photoshop/.test(atob(small.data)) ? null : small;
+    const data = withoutData(atob(small.data));
+    return /Exif\0|ns\.adobe\.com|Photoshop/.test(data) ? null : { ...small, data: btoa(data) };
   } catch {
     return null;
   }
@@ -210,8 +229,9 @@ export const createHandler = (
     /** Questions that the tutor has just asked to choose from. */
     const waiting = chat.messages.findLast(({ who }) => who === "tutor")?.choices;
     const title = waiting ? "" : chat.title ?? "";
-    // With notes, the question of this conversation is known, and sort.ts sends others away.
-    const picking = chat.notes ? null : pick(model, waiting ?? [], [...known, asked], photo, photoId, timeLeft);
+    // With notes, the question of this conversation is known, and sort.ts sends others away. The cheap model
+    // once took a worksheet with 13 questions for one, so the strong one looks at photos.
+    const picking = chat.notes ? null : pick(photo ? teacher : model, waiting ?? [], [...known, asked], photo, photoId, timeLeft);
     picking?.catch(() => {});
 
     /** The tutor's words, which know nothing of what was sent elsewhere. */
@@ -309,7 +329,7 @@ export const createHandler = (
     const isAnswered = answering && !chosen;
     const { notes, message, title: name } = await (isAnswered ? answering : answer(asked.here ?? text, photo ?? earlier ?? undefined));
     return {
-      title: (name ?? (told && title || asked.here || text || title || "Photo")).replace(/\s+/g, " ").slice(0, MOST_TITLE),
+      title: shorten(name ?? (told && title || asked.here || text || title || "Photo")),
       notes,
       messages: [...chat.messages, asked, ...(message ? [message] : [])],
     };

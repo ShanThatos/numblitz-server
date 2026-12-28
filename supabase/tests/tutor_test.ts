@@ -11,6 +11,7 @@ import type { Permission } from "../functions/tutor/permission.ts";
 import { ModelError, type Order, type Photo, readJson } from "../functions/tutor/model.ts";
 import { type Engine, lessonText } from "../functions/tutor/library.ts";
 import { isComparison, namesTopic, SAFE_WORDS, withMarks } from "../functions/tutor/teach.ts";
+import { shorten } from "../functions/tutor/sort.ts";
 
 const OWNER = "owner";
 const PAID = "00000000-0000-4000-8000-000000000009";
@@ -36,6 +37,8 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   const orders: Order[] = [];
   /** What the model was asked about several questions, and to sort. */
   const picks: Order[] = [], sorts: Order[] = [];
+  /** Which model looked for several questions. */
+  const pickers: string[] = [];
   /** What the stronger model was asked. */
   const written: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
@@ -100,14 +103,15 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     hasKey
       ? (name, spend) => (order) => {
         void spend(1);
+        if (JSON.stringify(order.schema).includes('"chosen"')) {
+          picks.push(order);
+          pickers.push(name);
+          return Promise.resolve(picked.shift() ?? { kind: "one", questions: [], chosen: "", work: "" });
+        }
         if (name !== "m") written.push(order);
         // It is asked for beside the solutions, so its place in the order isn't certain.
         if (JSON.stringify(order.schema).includes("has_picture"))
           return Promise.resolve({ has_picture: !!picture, ...picture });
-        if (JSON.stringify(order.schema).includes('"chosen"')) {
-          picks.push(order);
-          return Promise.resolve(picked.shift() ?? { kind: "one", questions: [], chosen: "", work: "" });
-        }
         if (JSON.stringify(order.schema).includes('"new_part"')) {
           sorts.push(order);
           return Promise.resolve(sorted.shift() ?? { kind: "this request" });
@@ -132,7 +136,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     );
     return { status: response.status, body: await response.json() };
   };
-  return { send, orders, picks, sorts, written, chats, spent, mails, permissions };
+  return { send, orders, picks, pickers, sorts, written, chats, spent, mails, permissions };
 };
 
 Deno.test("solves the problem twice in private, then asks a question", async () => {
@@ -240,6 +244,28 @@ Deno.test("starts at once when the student says which of several questions", asy
   const { body } = await send("/say", { text: "1. 5 x 7 2. 12 x 12. just number 2" });
   same(body.messages.at(-1), { who: "tutor", text: SAID.say });
   ok(!orders.at(-1)!.text.includes("5 \\times 7"));
+});
+
+Deno.test("a photo with several questions and no words always gets the question which one", async () => {
+  const photo = { type: "image/jpeg", data: btoa("large") };
+  const labels = ["74", "75"];
+  for (const picked of [
+    [{ kind: "one", labels, questions: [FIVE, TWELVE], chosen: TWELVE }],
+    // Even if the model twice forgets to write them down.
+    [{ kind: "one", labels, questions: [] }, { kind: "one", labels, questions: [] }],
+  ]) {
+    const { send, pickers, written } = start([SOLVED, SOLVED], { picked: [...picked] });
+    const { body } = await send("/say", { text: "", photo });
+    same(body.messages.at(-1).text, "One question at a time. Which one should we do here? Each of the others gets its own chat.");
+    // The stronger model looks at photos.
+    same([new Set(pickers), written.length], [new Set(["strong"]), 0]);
+  }
+});
+
+Deno.test("keeps names of chats to one line", () => {
+  same(shorten(" 15%  of 80 "), "15% of 80");
+  same(shorten("Worksheet problems 63 to 75 with mental math"), "Worksheet problems 63 to 75…");
+  same(shorten("x".repeat(50)).length, 32);
 });
 
 Deno.test("a new chat for one question of a worksheet doesn't ask again which one", async () => {
@@ -576,7 +602,7 @@ Deno.test("names conversations by what was asked, and opens each", async () => {
 
 Deno.test("keeps only a small copy of a photo, for its own account, without data of the camera", async () => {
   const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
-  const { send, chats } = start([SOLVED, SOLVED, SAID, SAID, SAID, SAID]);
+  const { send, chats } = start([SOLVED, SOLVED, SAID, SAID, SAID, SAID, SAID]);
   const { body } = await send("/say", { text: "this", photo, small });
   const { photo: id } = body.messages[0];
   same((await send(`/photo?id=${id}`)).body, small);
@@ -584,6 +610,12 @@ Deno.test("keeps only a small copy of a photo, for its own account, without data
     const said = (await send("/say", { chat: body.id, text: "and", photo, small: bad })).body.messages.at(-2);
     same([said.has_photo, said.photo], [true, undefined]);
   }
+  // Safari puts a part with data into every picture that it draws. Only that part goes.
+  const part = (marker: number, words: string) => `\xff${String.fromCharCode(marker, 0, words.length + 2)}${words}`;
+  const jpeg = (...parts: string[]) => ({ type: "image/jpeg", data: btoa(`\xff\xd8${parts.join("")}\xff\xda\xff\xe1 picture`) });
+  const safari = jpeg(part(0xe0, "JFIF\0"), part(0xe1, "Exif\0\0size"), part(0xfe, "me"), part(0xe2, "ICC_PROFILE\0"));
+  const said = (await send("/say", { chat: body.id, text: "and", photo, small: safari })).body.messages.at(-2);
+  same((await send(`/photo?id=${said.photo}`)).body, jpeg(part(0xe0, "JFIF\0"), part(0xe2, "ICC_PROFILE\0")));
   ok(!JSON.stringify([...chats.values()]).includes(photo.data));
   chats.get(body.id)!.user = "someone else";
   same((await send(`/photo?id=${id}`)).status, 404);
