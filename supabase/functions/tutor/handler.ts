@@ -21,7 +21,7 @@
 // Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
 //
-//   POST /tutor/try { chat, text, photo, teacher }  like `say`, but saves nothing and shows `talk`
+//   POST /tutor/try { chat, text, photo, teacher, instructions }  like `say`, but saves nothing and shows `talk`
 //   POST /tutor/ask { model, … }         one `Order` to a model, to try new words before a deploy
 //
 // The makers and sellers of the models have rules about children, and so does the law: see anthropic.ts.
@@ -336,10 +336,10 @@ export const createHandler = (
     const setup = isId(pass) ? await store.setupFor(pass) : null;
     if (!setup) return null;
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
-    const { chat, model, teacher = model ?? setup.teacher, ...body } = await request.json();
+    const { chat, model, teacher = model ?? setup.teacher, instructions = setup.instructions, ...body } = await request.json();
     if (!(await store.mayTest())) throw new Refusal(429, "Today’s limit for tests is reached");
     if (route === "POST /ask") return { answer: await askOnce(createModel(teacher, spendFor(null)), body as Order) };
-    return goOn(null, { ...setup, teacher }, chat ?? { messages: [] }, body);
+    return goOn(null, { ...setup, teacher, instructions }, chat ?? { messages: [] }, body);
   };
 
   return async (request: Request): Promise<Response> => {

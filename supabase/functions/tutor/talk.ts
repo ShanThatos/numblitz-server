@@ -119,7 +119,7 @@ const REPLY = {
     },
     say: {
       type: "string",
-      description: "What you say to the student, in 15 words or fewer. It stands above the equations and the drawing. Math in LaTeX " +
+      description: "What you say to the student, in whole sentences. It stands above the equations and the drawing. Math in LaTeX " +
         "between dollar signs, a price as \\$5, **bold** if needed. Empty to say nothing at all",
     },
     equations: {
