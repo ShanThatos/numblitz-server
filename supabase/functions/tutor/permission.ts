@@ -1,0 +1,201 @@
+// A parent's yes to the tutor, which US law (COPPA) wants before a child uses it. It works like the
+// sign-up for competitions: a code by email, typed on the website, and a second email a day later that
+// says how to take the yes back. The yes to competitions doesn't cover the tutor, because it saves more
+// about a child and sends it to another company.
+//
+//   POST /tutor/permission/code { email }     emails the code. A parent who signed up a student needs no
+//                                             address: the code goes to the one they gave us
+//   POST /tutor/permission/enter { id, code }
+//   GET  /tutor/permission?token=…            whose permission it is, for the link in the second email
+//   POST /tutor/permission/stop { token }     takes it back, and deletes the conversations and photos
+//   POST /tutor/chores                        sends the second emails that are due
+
+import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, write } from "../contest/mail.ts";
+import { secureRandomInt } from "../problems/random.ts";
+
+/**
+ * What a parent agreed to. When the tutor saves or shares more, or keeps it longer, raise this number here
+ * and in `tutor_access_of`, which then asks every parent again.
+ */
+export const TERMS = 1;
+/** The database deletes older ones: see the migration `open_tutor_to_members` in numblitz-app. */
+export const PHOTO_DAYS = 30;
+
+const SITE = "https://numblitz.app";
+const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
+const MOST_CODES_A_DAY = 5;
+const SEND_AGAIN_MS = 60_000;
+/** More than 60 emails in a day leave too little room for codes. */
+const BUSY_MAIL_DAY = 60;
+const CONFIRMS_AT_ONCE = 10;
+
+export interface Permission {
+  account_id: string;
+  parent_email: string;
+  /** Sent to the parent only: whoever has it may take the permission back. */
+  token: string;
+  /** The student's first name, or null when nobody told us. */
+  name: string | null;
+}
+
+export interface PermissionStore {
+  addCode(code: { id: string; account_id: string; email: string; hash: string; sent_at: string }): Promise<void>;
+  forgetCode(id: string): Promise<void>;
+  /** When codes were sent for this account or to this address in the last day, newest first. */
+  codesSent(account: string, email: string): Promise<string[]>;
+  /** Counts one more try. Null if the code is of another account, too old or tried too often. */
+  tryCode(account: string, id: string): Promise<{ hash: string; email: string } | null>;
+  /** Takes the place of an earlier one. */
+  addPermission(permission: Omit<Permission, "name"> & { terms: number; agreed_at: string }): Promise<void>;
+  permissionWith(token: string): Promise<Permission | null>;
+  /** With all conversations and photos of the account. */
+  stop(permission: Permission): Promise<void>;
+  /** Permissions from a day ago or more without a second email, oldest first. */
+  unconfirmed(count: number): Promise<Permission[]>;
+  confirmed(account: string, mail: string): Promise<void>;
+}
+
+const kept = (who: string) => [
+  `We save what ${who} writes to the tutor and its answers, to go on with a problem later, and a small copy ` +
+  `of each photo for ${PHOTO_DAYS} days. We may read them to make the tutor better. Nobody else can see them.`,
+  "The tutor is Claude, an AI made by Anthropic. Anthropic receives the messages and photos to write the " +
+  "answers, but no name or email from us. It doesn't train its AI with them, and deletes them within 30 " +
+  "days. What its safety checks flag it may keep for up to 2 years.",
+];
+
+/** Everything the law wants a parent to know before the yes, so check it before making it shorter. */
+export const permissionMail = (
+  { name, email }: { name: string | null; email: string },
+  { id, code }: { id: string; code: string },
+): Mail => {
+  const who = name ?? "your student";
+  return write({
+    key: `code-${id}`,
+    to: email,
+    subject: `Your NumBlitz code is ${code}`,
+    code,
+    paragraphs: [
+      `We need your permission before ${who} can use the math tutor on NumBlitz, which is an AI. To give it, ` +
+      `enter the code on our website within ${MINUTES_TO_ENTER} minutes. By entering it, you confirm that ` +
+      `you are the parent or guardian and that ${who} may use the tutor.`,
+      ...kept(who),
+      "You can take back your permission and have the chats and photos deleted at any time.",
+      "If this wasn't you, or you don't agree, do nothing. Without the code, the tutor stays closed, we " +
+      "collect nothing more for it, and we delete this request within 2 days. Our email service deletes its " +
+      "copy of this email after 30 days.",
+    ],
+    links: [PRIVACY],
+  });
+};
+
+export const confirmPermissionMail = ({ name, parent_email, token }: Permission): Mail => {
+  const who = name ?? "your student";
+  return write({
+    key: `confirm-tutor-${token}`,
+    to: parent_email,
+    subject: `${name ?? "Your student"} can use the NumBlitz tutor`,
+    paragraphs: [
+      `You gave permission for ${who} to use the math tutor on NumBlitz, which is an AI. You don't need to do ` +
+      "anything.",
+      ...kept(who),
+      "If this wasn't you, or you changed your mind, you can take back your permission at any time. That " +
+      "closes the tutor and deletes its chats and photos.",
+    ],
+    links: [["Close the tutor", `${SITE}/tutor/permission?token=${token}`], PRIVACY],
+  });
+};
+
+/** The same as in contest/handler.ts, which is too much to load for this. */
+const readEmail = (value: unknown) => {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return email.length <= 200 && /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(email) ? email : null;
+};
+
+const hashOf = async (id: string, code: string) => {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${id} ${code}`));
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+};
+
+export const createPermission = (
+  store: PermissionStore,
+  /** Null without a key for the mail service. */
+  mailer: Mailer | null,
+  refuse: (status: number, message: string) => Error,
+  now: () => number,
+) => ({
+  async sendCode(
+    account: string,
+    { parent_email, name }: { parent_email: string | null; name: string | null },
+    given: unknown,
+  ) {
+    const email = parent_email ?? readEmail(given);
+    if (!email) throw refuse(422, "Check the email address");
+    if (!mailer) throw refuse(403, "We can’t send emails yet");
+    const sent = await store.codesSent(account, email);
+    if (sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS)
+      throw refuse(429, "Wait a minute before asking for another code");
+    if (sent.length >= MOST_CODES_A_DAY)
+      throw refuse(429, `We already sent ${MOST_CODES_A_DAY} codes today. Try again tomorrow`);
+    const id = crypto.randomUUID();
+    const code = secureRandomInt(1_000_000).toString().padStart(6, "0");
+    await store.addCode({
+      id,
+      account_id: account,
+      email,
+      hash: await hashOf(id, code),
+      sent_at: new Date(now()).toISOString(),
+    });
+    try {
+      await mailer.send(permissionMail({ name, email }, { id, code }));
+    } catch (error) {
+      // Or else asking again would have to wait for a code that never comes.
+      await store.forgetCode(id).catch(console.error);
+      if (error instanceof OutOfMail) throw refuse(429, "We can’t send more emails today. Try again tomorrow");
+      throw error;
+    }
+    return { id };
+  },
+
+  async enter(account: string, id: string, code: unknown) {
+    const found = await store.tryCode(account, id);
+    if (!found) throw refuse(410, "This code no longer works. Ask for a new one");
+    if (typeof code !== "string" || (await hashOf(id, code)) !== found.hash)
+      throw refuse(422, "That’s not the right code. Check our latest email");
+    await store.addPermission({
+      account_id: account,
+      parent_email: found.email,
+      token: crypto.randomUUID(),
+      terms: TERMS,
+      agreed_at: new Date(now()).toISOString(),
+    });
+    return { agreed: true };
+  },
+
+  async show(token: string) {
+    const permission = await store.permissionWith(token);
+    if (!permission) throw refuse(404, "This link no longer works");
+    return { name: permission.name };
+  },
+
+  async stop(token: string) {
+    const permission = await store.permissionWith(token);
+    if (!permission) throw refuse(404, "This link no longer works");
+    await store.stop(permission);
+    return { stopped: true };
+  },
+
+  async sendConfirms() {
+    if (!mailer) return;
+    for (const permission of await store.unconfirmed(CONFIRMS_AT_ONCE)) {
+      try {
+        const { id, today } = await mailer.send(confirmPermissionMail(permission));
+        await store.confirmed(permission.account_id, id);
+        if (today >= BUSY_MAIL_DAY) return;
+      } catch (error) {
+        // One address that doesn't work must not hold up the others.
+        console.error(error);
+        if (error instanceof OutOfMail) return;
+      }
+    }
+  },
+});

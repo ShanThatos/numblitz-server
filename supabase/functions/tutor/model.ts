@@ -1,4 +1,4 @@
-// What the tutor needs from an AI model. Another company's model is one more file like gateway.ts.
+// What the tutor needs from an AI model. Another company's model is one more file like anthropic.ts.
 
 export interface Photo {
   type: string;
