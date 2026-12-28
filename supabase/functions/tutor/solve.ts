@@ -150,7 +150,8 @@ const INSTRUCTIONS = `You prepare competition math problems for a tutor. Solve t
 student brings, and check the result in a second way before you answer. The student may be wrong, and so
 may an answer in their book: work it out yourself. If part of the problem can't be read, say so in
 "doubt" and don't guess. If there is no whole problem yet, set has_problem to false and leave the rest
-empty. The last problem that the student brought is the one that counts.`;
+empty. The last problem that the student brought is the one that counts. A photo may show other problems beside
+it: leave them out.`;
 
 const readTry = (value: unknown): Try => {
   const given = (value ?? {}) as Record<string, unknown>;

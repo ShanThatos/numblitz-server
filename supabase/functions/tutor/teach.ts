@@ -7,6 +7,7 @@ import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKET
 import { aboutBlocks, type Page } from "./library.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
 import { makeDrawable } from "./picture.ts";
+import type { Choice } from "./pick.ts";
 import type { Notes } from "./solve.ts";
 
 export interface Message {
@@ -24,8 +25,10 @@ export interface Message {
   insight?: string;
   /** Part of asking for something new, which this conversation doesn't answer. The tutor never sees it. */
   elsewhere?: boolean;
-  /** Where only a part was new: the rest, which is all that the tutor sees. */
+  /** All that the tutor sees of it: the part that isn't new, or the question that they chose. */
   here?: string;
+  /** The several questions that the student brought, of which this conversation does one. Never sent to the app. */
+  choices?: Choice[];
   /** For a new conversation: what to ask there. The app makes a button of it. */
   new_chat?: { text: string; has_photo?: boolean; photo?: string };
 }

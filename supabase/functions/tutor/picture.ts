@@ -7,7 +7,7 @@ const MOST_TRIES = 3;
 
 const INSTRUCTIONS = `You draw the picture that belongs to a math problem, for a student in grades 3 to 8.
 
-- The last problem that the student brought is the one that counts. If a photo has a figure for it, redraw
+- The last problem that the student brought is the one that counts, also if a photo shows others. If it has a figure for it, redraw
   all of it: every line, shading and label, in the same position, and in the same color if a line has one.
 - Otherwise draw what the words say, true to scale, so that a student sees at once what is going on.
 - Label only what the problem gives. Never label or shade what must be found out first, such as an extra

@@ -9,7 +9,7 @@
 //
 // A conversation is about one request. A message that brings something new isn't answered there:
 // sort.ts finds out, before the tutor's words are used, and the answer has `new_chat` with what to ask in
-// a new conversation.
+// a new conversation. Of several questions that come at once, the student first chooses one: see pick.ts.
 //
 // A student can't delete a conversation (the owner's wish, December 2026). Deleting the account does it,
 // and so does a parent who takes the permission back. To remove one when a parent asks, delete its row in
@@ -28,6 +28,7 @@ import type { Mailer } from "../contest/mail.ts";
 import type { Engine, Page } from "./library.ts";
 import { createPermission, type PermissionStore } from "./permission.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
+import { pick, PICK_TITLE, PICK_WORDS } from "./pick.ts";
 import { drawProblem } from "./picture.ts";
 import { type Notes, solve } from "./solve.ts";
 import { nameChat, sort } from "./sort.ts";
@@ -156,7 +157,7 @@ export const createHandler = (
   const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
     title,
-    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, page, ...message }) => {
+    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices: _____, page, ...message }) => {
       const found = pages.find(({ name }) => name === page);
       return { ...message, ...(found && { page: found }) };
     }),
@@ -206,9 +207,15 @@ export const createHandler = (
     const pages = await store.pages();
     const known = chat.messages.filter((x) => !x.elsewhere).map(({ here, ...x }) => ({ ...x, text: here ?? x.text }));
     const told = known.filter(({ who }) => who === "tutor").length;
+    /** Questions that the tutor has just asked to choose from. */
+    const waiting = chat.messages.findLast(({ who }) => who === "tutor")?.choices;
+    const title = waiting ? "" : chat.title ?? "";
+    // With notes, the question of this conversation is known, and sort.ts sends others away.
+    const picking = chat.notes ? null : pick(model, waiting ?? [], [...known, asked], photo, photoId, timeLeft);
+    picking?.catch(() => {});
 
     /** The tutor's words, which know nothing of what was sent elsewhere. */
-    const answer = async (here: string) => {
+    const answer = async (here: string, photo?: Photo, isCounted = true) => {
       const messages = [...known, { ...asked, text: here }];
       const solveIt = async () => {
         const newest = transcript(messages.slice(-6));
@@ -223,19 +230,22 @@ export const createHandler = (
         return solved && { ...solved, ...(picture && { picture }) };
       };
       const naming = told < NAMED_FOR
-        ? nameChat(model, chat.title ?? "", chat.notes?.problem, messages, photo, timeLeft)
+        ? nameChat(model, title, chat.notes?.problem, messages, photo, timeLeft)
         : null;
       const notes = chat.notes ?? await solveIt();
+      // For several questions at once these words would be thrown away.
+      if (!isCounted && (await picking)?.choices.length) return { notes, message: null, title: null };
       const { message } = await teach(model, teacher, setup.instructions, notes, messages, pages, photo, timeLeft);
       return { notes, message, title: await naming };
     };
 
-    const answering = answer(text);
+    // While questions wait, only the chosen one is worth solving.
+    const answering = waiting ? null : answer(text, photo, false);
+    answering?.catch(() => {});
     // Nothing was asked for until the tutor has said something.
-    if (told) {
+    if (told && !waiting) {
       // Both start at once, so that nobody waits longer. If it is something new, the words are thrown away.
-      answering.catch(() => {});
-      const { here, elsewhere, isInsisting } = await sort(
+      const { here, elsewhere, isInsisting, photo: from } = await sort(
         model,
         chat.title ?? "",
         chat.notes,
@@ -245,9 +255,10 @@ export const createHandler = (
       );
       const before = isInsisting ? chat.messages.findLast((x) => x.new_chat)?.new_chat : undefined;
       if (elsewhere !== null) {
-        const new_chat = before ?? { text: elsewhere, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) };
+        const kept = photo ? photoId : from;
+        const new_chat = before ?? { text: elsewhere, ...((photo || from) && { has_photo: true, ...(kept && { photo: kept }) }) };
         const sent = { title: chat.title ?? "", notes: chat.notes };
-        const rest = here ? await answer(here) : null;
+        const rest = here ? await answer(here, photo) : null;
         if (rest?.message)
           return {
             title: rest.title ?? sent.title,
@@ -269,9 +280,36 @@ export const createHandler = (
       }
     }
 
-    const { notes, message, title } = await answering;
+    const picked = await picking;
+    if (picked?.kind === "several") {
+      const words = waiting ? PICK_WORDS.again : PICK_WORDS.first;
+      return {
+        title: PICK_TITLE,
+        notes: null,
+        messages: [
+          ...chat.messages,
+          { ...asked, elsewhere: true },
+          { who: "tutor", text: words, elsewhere: true, choices: picked.choices } as Message,
+        ],
+      };
+    }
+    // To what isn't math it says nothing, and the questions wait on.
+    if (waiting && picked?.kind === "none")
+      return { title: chat.title ?? PICK_TITLE, notes: null, messages: [...chat.messages, { ...asked, elsewhere: true }] };
+
+    const chosen = picked?.chosen;
+    if (chosen) {
+      asked.here = [chosen.text, picked.work].filter(Boolean).join("\n\n");
+      asked.choices = picked.choices;
+    }
+    // The photo came with an earlier message. Without its copy, the words say what it shows.
+    const earlier = user && !photo && chosen?.photo
+      ? await store.photo(user, chosen.photo).catch(() => null)
+      : null;
+    const isAnswered = answering && !chosen;
+    const { notes, message, title: name } = await (isAnswered ? answering : answer(asked.here ?? text, photo ?? earlier ?? undefined));
     return {
-      title: (title ?? (told && chat.title || text || chat.title || "Photo")).replace(/\s+/g, " ").slice(0, MOST_TITLE),
+      title: (name ?? (told && title || asked.here || text || title || "Photo")).replace(/\s+/g, " ").slice(0, MOST_TITLE),
       notes,
       messages: [...chat.messages, asked, ...(message ? [message] : [])],
     };
