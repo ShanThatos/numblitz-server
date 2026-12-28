@@ -31,6 +31,8 @@
 //   name p, "A", 90        a label close to a point, in that direction. Without it: away from the middle
 //   text p, "x"            a label with its middle there
 //   size 14, 8             how wide and high it can be, in letters. Without it 13 and 8
+//   turn 90                turns everything around, counterclockwise, while the letters stay upright. So
+//                          `@drawing` must not say what is at the bottom or on the left
 //
 // The app draws it: lib/figure in numblitz-app, on the screen and on paper. An app that is older than
 // that must not get such a question. The numbers of a new kind of thing need a newer FIGURES.
@@ -65,6 +67,12 @@ export interface Figure {
   items: Item[];
   /** How wide and high it can be, as a multiple of the size of its text. */
   size?: Point;
+}
+
+/** A drawing while its lines are read. */
+export interface Draft extends Figure {
+  /** In degrees, for all of it. */
+  turn?: number;
 }
 
 const MOST_ITEMS = 200;
@@ -150,12 +158,17 @@ const KINDS: Record<string, (args: Value[]) => Item[]> = {
 export const compileDraw = (source: string) => {
   const [, each, kind, rest] = /^(each )?(\w+)\s+(.+)$/.exec(source) ?? [];
   const isSize = kind === "size" && !each;
-  if (!kind || !isSize && !Object.hasOwn(KINDS, kind)) throw new Error(`cannot draw "${source}"`);
+  const isTurn = kind === "turn" && !each;
+  if (!kind || !isSize && !isTurn && !Object.hasOwn(KINDS, kind)) throw new Error(`cannot draw "${source}"`);
   const args = compileExpression(each ? rest : `[${rest}]`);
-  return (scope: Scope, figure: Figure) => {
+  return (scope: Scope, figure: Draft) => {
     const value = args(scope);
     if (isSize) {
       figure.size = point(value);
+      return;
+    }
+    if (isTurn) {
+      figure.turn = number(listOf(value)[0]);
       return;
     }
     const all = each ? [...iterate(value)].map(listOf) : [listOf(value)];
@@ -171,9 +184,35 @@ export const compileAbout = (source: string) => {
   };
 };
 
+const turnItem = (item: Item, turn: number): Item => {
+  const [cos, sin] = [Math.cos(turn * Math.PI / 180), Math.sin(turn * Math.PI / 180)];
+  const at = ([x, y]: Point): Point => [round(x * cos - y * sin), round(x * sin + y * cos)];
+  const turnLoop = (loop: Loop): Loop =>
+    Array.isArray(loop) ? loop.map(at) : {
+      ...loop,
+      center: at(loop.center),
+      ...(loop.from !== undefined && loop.to !== undefined && { from: loop.from + turn, to: loop.to + turn }),
+    };
+  switch (item.type) {
+    case "shaded":
+      return { ...item, loops: item.loops.map(turnLoop) };
+    case "circle":
+      return { ...item, center: at(item.center) };
+    case "arc":
+      return { ...item, center: at(item.center), from: item.from + turn, to: item.to + turn };
+    case "name":
+      return { ...item, at: at(item.at), ...(item.toward !== undefined && { toward: item.toward + turn }) };
+    case "dot":
+    case "text":
+      return { ...item, at: at(item.at) };
+    default:
+      return { ...item, points: item.points.map(at) };
+  }
+};
+
 /** Null if nothing was drawn. */
-export const finishFigure = (figure: Figure): Figure | null => {
+export const finishFigure = ({ turn, ...figure }: Draft): Figure | null => {
   if (!figure.items.length && !figure.about) return null;
   if (!figure.items.length || !figure.about) throw new Error("a drawing needs both @draw and @drawing");
-  return figure;
+  return turn ? { ...figure, items: figure.items.map((item) => turnItem(item, turn)) } : figure;
 };
