@@ -48,6 +48,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     async stop({ account_id }) {
       // The permission last, so that the link still works if something goes wrong before.
       await remove(`tutor_chats?account_id=eq.${account_id}`);
+      await remove(`tutor_notes?account_id=eq.${account_id}`);
       await remove(`tutor_permissions?account_id=eq.${account_id}`);
     },
     unconfirmed: async (most) =>
@@ -98,6 +99,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           prefer: "resolution=merge-duplicates",
         })
       )),
+    note: async (user) => (await readOne<{ note: string }>(`tutor_notes?select=note&account_id=eq.${user}`))?.note ?? null,
+    saveNote: (user, note) => change(`tutor_notes?account_id=eq.${user}`, { note, updated_at: new Date().toISOString() }),
     setupFor: async (pass) =>
       (await (await send("rpc/tutor_setup_for", { method: "POST", body: { pass } })).json())[0] ?? null,
     async pages() {
