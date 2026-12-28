@@ -1,7 +1,7 @@
 // The tutor, with a store in memory and a stand-in for the AI model.
 
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
-import { arithmeticIn, givesAway, isSameAnswer, withBlanks, withoutChoices } from "../functions/tutor/answer.ts";
+import { givesAway, isSameAnswer, withoutChoices } from "../functions/tutor/answer.ts";
 import { draw, labelsIn, overlapsIn, wordsIn } from "../functions/tutor/drawing.ts";
 import { askOnce, type Claude, costOf, createClaude } from "../functions/tutor/anthropic.ts";
 import { toSvg } from "../functions/tutor/see.ts";

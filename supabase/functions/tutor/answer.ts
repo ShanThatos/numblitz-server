@@ -51,32 +51,6 @@ export const says = (text: string, answer: string) =>
   names(text, answer) ||
   (numberIn(answer) !== null && (plain(text).match(/-?\d*\.?\d+(?:\/\d+)?/g) ?? []).some((x) => isSameAnswer(x, answer)));
 
-const BLANK = "\\underline{\\quad}";
-
-/**
- * A draft with a blank wherever it has the answer in an equation. Null if its words have it too, or if
- * nothing is left to ask. For when the model gives it away twice.
- */
-export const withBlanks = (text: string, answer: string) => {
-  const [words, ...lines] = text.split("\n");
-  if (names(words, answer)) return null;
-  const kept = lines.flatMap((line) => {
-    if (!names(line, answer)) return [line];
-    const at = line.lastIndexOf("=");
-    return at > 0 && names(line.slice(at + 1), answer) && !names(line.slice(0, at), answer) ? [`${line.slice(0, at + 1)} ${BLANK}$`] : [];
-  });
-  return [words, ...kept].join("\n");
-};
-
-/** What a line asks to work out, if that is only numbers: 16 - 1 for "$16 - 1 = \\underline{\\quad}$". */
-export const arithmeticIn = (line: string) => {
-  const [, task] = /^\$(?:[^=]*=)*([^=]+)=\s*\\underline\s*\{\\q?quad\}\s*\$$/.exec(line.trim()) ?? [];
-  if (!task || /underline|text/.test(task)) return null;
-  const numbers = plain(task).replace(/×/g, "*").replace(/\bdiv\b|÷/g, "/");
-  // Two numbers and what is done with them, and no letters.
-  return /\d\D+\d/.test(numbers) && /[-+*/^]/.test(numbers) && !/[a-z]/i.test(numbers) ? task.trim() : null;
-};
-
 /** Whether the tutor would be the first to say the answer. `known` is the problem and the student's words. */
 export const givesAway = (said: string, answer: string, known: string) =>
   names(said, answer) && !says(known, answer);
