@@ -31,6 +31,20 @@ Deno.test("reads the problems of the concept pages", () => {
     ["Ana gives away 2/5 of her marbles. Then 36 are left. How many did she have at first?", "left_whole(\\frac{2}{5}, 36)"],
     [".4 × .07", "times(\\frac{2}{5}, \\frac{7}{100})"],
     ["4.5 ÷ .09", "divide(4\\frac{1}{2}, \\frac{9}{100})"],
+    ["What do you call money that you owe to someone?", "financial_term(0)"],
+    ["The rent for Maya's apartment is 900 dollars every month. What kind of expense is that?", "term_example(0)"],
+    ["Leo earns 19 dollars an hour. How many dollars is the gross pay for 39 hours?", "wage_pay(19, 39)"],
+    ["Noah earns 20 dollars an hour, and time and a half for every hour above 40. How many dollars is the gross pay for a week of 46 hours?", "overtime_pay(20, 46)"],
+    ["Ana has a gross income of 3000 dollars a month, and 25% of it goes to taxes. How many dollars is the net income?", "net_percent(3000, 25)"],
+    ["Omar owns a car worth 7900 dollars and has 3800 dollars in savings. Omar owes 17100 dollars on a car loan and 600 dollars on a credit card. How many dollars is Omar's net worth?", "net_worth(7900, 3800, 17100, 600)"],
+    ["Leo buys 24 mugs for 240 dollars in all, and sells each of them for 11 dollars. How many dollars of profit does Leo make?", "profit(24, 240, 11)"],
+    ["Ana pays 110 dollars for tools to make mugs. Each one costs 3 dollars to make and sells for 8 dollars. How many must Ana sell to break even?", "break_even(110, 3, 8)"],
+    ["A lamp costs 90 dollars, plus 5% sales tax. How many dollars is the tax?", "just_tax(90, 5)"],
+    ["How many years does it take until 700 dollars earn 84 dollars of simple interest at 2% a year?", "interest_time(700, 84, 2)"],
+    ["Sam puts 800 dollars into an account that earns 20% interest a year, compounded yearly. How many dollars of interest does it earn in 3 years?", "compound_interest(800, 20, 3)"],
+    ["Ivy puts 600 dollars into an account that earns 10% interest a year, compounded twice a year. How many dollars are in the account after 1 year?", "compound_twice(600, 10)"],
+    ["Interest is compounded every three months. How many times is it added in 2 years?", "compound_times(4, 2)"],
+    ["Use the Rule of 72. About how many years does it take until money doubles at 4% interest, compounded yearly?", "rule_of_72(4)"],
   ];
   for (const [text, kind] of cases) same([text, read(text)], [text, kind]);
 });
