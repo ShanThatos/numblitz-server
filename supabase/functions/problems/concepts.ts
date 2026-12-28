@@ -39,6 +39,9 @@ const lasting = (hours = "0", rest = "0") => String(+hours * 60 + +rest);
 
 const MATRIX = String.raw`beginpmatrix ${N} & ${N} ${N} & ${N} endpmatrix`;
 
+const TIMES_A_YEAR: Record<string, string> = { "twice a year": "2", "every three months": "4", "every month": "12" };
+const MONEY_WORDS = /\b(?:money|pay|earn|price|tax|cost|costs|business|expense|bank|principal|own|sell|borrows)\b/;
+
 const CIRCLE_PARTS = /\b(?:circle|radii)\b/;
 
 export const CONCEPTS: Strategy[] = [
@@ -231,4 +234,46 @@ export const CONCEPTS: Strategy[] = [
   said("(?:gives away|loses|spends|eats|uses) ANY of .*then ANY of the rest\\. .*?NUM are left", "left_twice", (f, g, rest) => `the whole when ${rest} are left after {${f}} and {${g}} of the rest`),
   said("(?:gives away|loses|spends|eats|uses) ANY of .*then NUM are left", "left_whole", (f, rest) => `the whole when ${rest} are left after {${f}}`),
   said("sells NUM ?% of .*then NUM are left", "left_percent", (p, rest) => `the whole when ${rest} are left after ${p}%`),
+  // Financial math
+  [/^do you call (.*)$/, (_, m) => MONEY_WORDS.test(m[1]) ? ["financial_term", ["0"], "a financial term"] : null],
+  [/kind of expense is that$|called in a list of net worth$|^balance of .* bank account goes from \d+ to \d+ dollars\. what did|dollars (?:that you save )?called$|store call the \d+ dollars that it adds$/, () =>
+    ["term_example", ["0"], "an example of a financial term"]],
+  said("earns NUM dollars an hour\\. how many dollars is the gross pay for NUM hours", "wage_pay", (w, h) => `the pay for ${h} hours at ${w} dollars an hour`),
+  said("earns NUM dollars an hour, and time and a half for every hour above 40\\..* week of NUM hours", "overtime_pay", (w, h) => `the pay for ${h} hours at ${w} dollars an hour, with overtime`),
+  said("earns NUM dollars a week, \\+ a commission of NUM ?% .* with NUM dollars of sales", "commission_pay", (base, p, sales) => `${base} dollars plus ${p}% of ${sales}`),
+  said("gross income of NUM dollars a month\\. from that, NUM dollars go to income tax and NUM dollars to payroll tax", "net_after", (g, a, b) => `the net income from ${g} dollars, with taxes of ${a} and ${b}`),
+  said("gross income of NUM dollars a month, and NUM ?% of it goes to taxes", "net_percent", (g, p) => `the net income from ${g} dollars, with ${p}% in taxes`),
+  said("after NUM ?% is taken out for taxes, .* net income of NUM dollars", "gross_from_net", (p, net) => `the gross income when ${net} dollars are left after ${p}%`),
+  said("salary of NUM dollars a year.* each month", "monthly_pay", (year) => `a month’s part of ${year} dollars a year`),
+  said("has NUM dollars in a bank account, makes a deposit of NUM dollars and then a withdrawal of NUM dollars", "account_balance", (a, b, c) => `a balance of ${a}, plus ${b}, minus ${c}`),
+  said("net income of NUM dollars a month\\. the budget has NUM dollars for rent, NUM dollars for food and NUM dollars for everything else", "budget_left", (n) => `what a budget leaves of ${n} dollars`),
+  said("net income of NUM dollars a month and (?:spends|saves) NUM dollars of it", "budget_share", (n, part) => `${part} dollars as a percent of ${n}`),
+  said("net income of NUM dollars a month and budgets NUM ?% of it", "budget_part", (n, p) => `${p}% of a budget of ${n} dollars`),
+  said("that costs NUM dollars, and has NUM dollars already\\. how many weeks .* saves NUM dollars each week", "saving_weeks", (goal, have, w) => `saving ${w} dollars a week, from ${have} to ${goal}`),
+  said("car worth NUM dollars and has NUM dollars in savings\\..* owes NUM dollars on a car loan and NUM dollars on a credit card", "net_worth", (a, b, c, d) => `assets of ${a} and ${b}, and debts of ${c} and ${d}`),
+  said("buys NUM [a-z]+ for NUM dollars in all, and sells each of them for NUM dollars.*profit", "profit", (n, cost, each) => `the profit from ${n} things for ${each} dollars each, with costs of ${cost}`),
+  said("spends NUM dollars on .* bring in NUM dollars.*loss", "loss", (cost, got) => `the loss with costs of ${cost} and sales of ${got}`),
+  said("buys an? .* for NUM dollars and (?:adds a markup of|sells it for) NUM ?%", "markup", (n, p) => `${n} dollars with a markup of ${p}%`),
+  said("buys an? .* for NUM dollars and sells it for NUM dollars.*markup", "markup_rate", (a, b) => `the markup from ${a} to ${b} dollars`),
+  said("after a markup of NUM ?%, .* for NUM dollars", "before_markup", (p, sold) => `the cost before a markup of ${p}% to ${sold} dollars`),
+  said("pays NUM dollars for tools.* costs NUM dollars? to make and sells for NUM dollars.*break even", "break_even", (tools, make, price) => `breaking even with costs of ${tools}, and ${price} − ${make} for each one`),
+  said("costs NUM dollars, but today it is NUM ?% off\\..*do you save", "discount", (n, p) => `what ${p}% off ${n} dollars saves`),
+  said("costs NUM dollars, \\+ NUM ?% sales tax\\..*dollars is the tax", "just_tax", (n, p) => `${p}% tax on ${n} dollars`),
+  said("costs NUM dollars, \\+ an? NUM ?% tip", "tipped", (n, p) => `${n} dollars plus a tip of ${p}%`),
+  said("costs NUM dollars\\. how many dollars is an? NUM ?% tip", "just_tip", (n, p) => `a tip of ${p}% on ${n} dollars`),
+  said("puts NUM dollars into an account that earns NUM ?% simple interest a year\\. how many dollars are in the account after NUM years", "interest_total", (n, r, y) => `${n} dollars with ${r}% simple interest for ${y} years`),
+  said("years does it take until NUM dollars earn NUM dollars of simple interest at NUM ?%", "interest_time", (n, z, r) => `how long ${n} dollars at ${r}% take to earn ${z}`),
+  said("much money earns NUM dollars of simple interest in NUM years at NUM ?%", "interest_money", (z, y, r) => `what earns ${z} dollars in ${y} years at ${r}%`),
+  said("borrows NUM dollars for NUM years? at NUM ?% simple interest.*equal monthly payments", "loan_payment", (n, y, r) => `the monthly payment for ${n} dollars at ${r}% for ${y} years`),
+  said("borrows NUM dollars and pays back NUM dollars a month for NUM months", "loan_cost", (n, pay, k) => `the interest on ${n} dollars, paid back with ${k} times ${pay}`),
+  [/\b(\d+) dollars .*?(\d+) ?% interest a year, compounded (yearly|twice a year)\. how many dollars (are in|of interest).* (\d+) years?$/, (_, m) =>
+    m[3] !== "yearly"
+      ? m[4] === "are in" && m[5] === "1" ? ["compound_twice", [m[1], m[2]], `${m[1]} dollars at ${m[2]}%, compounded twice a year`] : null
+      : [m[4] === "are in" ? "compound_total" : "compound_interest", [m[1], m[2], m[5]], `${m[1]} dollars at ${m[2]}% compound interest for ${m[5]} years`]],
+  said("NUM dollars are saved for 2 years at NUM ?% a year\\. .* more .* compounded yearly than with simple interest", "compound_more", (n, r) => `compound and simple interest on ${n} dollars at ${r}%`),
+  [/earns (\d+) ?% interest a year, compounded (twice a year|every three months|every month)\. what % does it earn each/, (_, m) =>
+    ["compound_each", [m[1], TIMES_A_YEAR[m[2]]], `${m[1]}% a year, ${m[2]}`]],
+  [/interest is compounded (twice a year|every three months|every month)\. how many .* in (\d+) years/, (_, m) =>
+    ["compound_times", [TIMES_A_YEAR[m[1]], m[2]], `interest ${m[1]} for ${m[2]} years`]],
+  said("rule of 72\\b.* at NUM ?%", "rule_of_72", (r) => `how long money takes to double at ${r}%`),
 ];
