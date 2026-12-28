@@ -34,7 +34,7 @@ const FRACTIONS: Record<string, string> = {
 const WORDS: [RegExp, string][] = [
   // LaTeX, which is how the problems themselves are written
   [/\\d?frac\s*\{(\d+)\}\s*\{(\d+)\}/g, " $1/$2 "],
-  [/\\frac\s*\{(\d+|[a-z])\}\s*\{(\d+|[a-z])\}/g, " $1/$2 "],
+  [/\\frac\s*\{(\d+|[a-z])\}\s*\{(\d+|[a-z](?:\^\d)?)\}/g, " $1/$2 "],
   [/\\frac\s*\{(\d*)\s*(?:\\pi|π)\}\s*\{(\d+)\}/g, " $1π/$2 "],
   [/\\pi\b|\bpi\b/g, "π"],
   [/\\d?frac\s*\{(\d+)\}\s*\{\s*\\sqrt\s*\{(\d+)\}\s*\}/g, " $1/√$2 "],

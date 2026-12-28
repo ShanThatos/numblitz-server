@@ -10,6 +10,7 @@ type Strategy = [pattern: RegExp, read: (n: number[], m: RegExpExecArray) => Fou
 const COUNTS: Record<string, number> = {
   once: 1, one: 1, two: 2, twice: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
 };
+const power = (letter: string, n: string) => n === "1" ? letter : `${letter}^${n}`;
 const counted = (word: string) => COUNTS[word] ?? Number(word);
 
 const STRATEGIES: Strategy[] = [
@@ -74,10 +75,29 @@ const STRATEGIES: Strategy[] = [
       ? ["pascal_rows", [row], `the sum of rows 0 to ${row} of Pascal’s triangle`]
       : ["pascal_row", [row], `the sum of row ${row} of Pascal’s triangle`];
   }],
-  [/\b(?:number|coefficient|term)\b.*?\bx(?:\^(\d+))?y(?:\^(\d+))?(?: \([a-z ]*\))? (?:in|when) (?:the expansion of )?\(x ([-+]) (\d*)y\)\^(\d+)(?: is (?:multiplied out|expanded))?$/, (_, m) => {
-    const [, x = "1", y = "1", sign, times, power] = m;
-    return +x + +y === +power
-      ? ["binomial", [power, y], `the coefficient of x^${x}y^${y} in (x ${sign} ${times}y)^${power}`]
+  // The binomial theorem
+  [/\b(?:number|coefficient|term)\b.*?\b([a-z])(?:\^(\d+))?([a-z])(?:\^(\d+))?(?: \([a-z ]*\))? (?:in|of|when) (?:the expansion of )?\(\1 ?([-+]) ?(\d*)\3\)\^(\d+)(?: is (?:multiplied out|expanded))?$/, (_, m) => {
+    const [, a, i = "1", b, k = "1", sign, times, n] = m;
+    return +i + +k === +n
+      ? ["binomial", [n, k], `the coefficient of ${power(a, i)}${power(b, k)} in (${a} ${sign} ${times}${b})^${n}`]
+      : null;
+  }],
+  [/\b(?:number|coefficient|term)\b.*?\b([a-z])(?:\^(\d+))?(?: \([a-z ]*\))? (?:in|of|when) (?:the expansion of )?\((\d*)\1 ?([-+]) ?(\d+)\)\^(\d+)(?: is (?:multiplied out|expanded))?$/, (_, m) => {
+    const [, x, i = "1", a, sign, b, n] = m;
+    return +i < +n && +n <= 10
+      ? ["binomial_number", [a || 1, `${sign === "-" ? "-" : ""}${b}`, n, i], `the coefficient of ${power(x, i)} in (${a}${x} ${sign} ${b})^${n}`]
+      : null;
+  }],
+  [/\b(?:(sum|add)\b.*\b(?:coefficients|numbers in front)|how many terms)\b.*?\((\d*)([a-z]) ?([-+]) ?(\d*)([a-z])?\)\^(\d+)\b/, (_, m) => {
+    const [, sum, a, x, sign, b, y = "", n] = m;
+    if (!b && !y) return null;
+    return [sum ? "binomial_sum" : "binomial_terms", [a || 1, `${sign === "-" ? "-" : ""}${b || 1}`, n],
+      `${sum ? "the sum of the coefficients" : "the number of terms"} of (${a}${x} ${sign} ${b}${y})^${n}`];
+  }],
+  [/\b(?:constant term|term without)\b.*?\(([a-z])(?:\^(\d))? ?([-+]) ?(\d+)\/\1(?:\^(\d))? ?(?:right)?\)\^(\d+)\b/, (_, m) => {
+    const [, x, p = "1", sign, c, q = "1", n] = m;
+    return (+p * +n) % (+p + +q) === 0 && +n <= 10
+      ? ["binomial_constant", [`${sign === "-" ? "-" : ""}${c}`, p, q, n], `the constant term of (${power(x, p)} ${sign} ${c}/${power(x, q)})^${n}`]
       : null;
   }],
   // Probability
