@@ -98,8 +98,8 @@ export interface Store extends PermissionStore {
   /** Only from a conversation of this account. */
   photo(user: string, id: string): Promise<Photo | null>;
   savePhoto(chat: string, id: string, photo: Photo): Promise<void>;
-  /** The tutor's note about a student, which can be empty. Null for an account without one. */
-  note(user: string): Promise<string | null>;
+  /** The tutor's note about a student. Empty when there is none yet. */
+  note(user: string): Promise<string>;
   /** Changes nothing for an account without one. */
   saveNote(user: string, note: string): Promise<void>;
   pages(): Promise<Page[]>;

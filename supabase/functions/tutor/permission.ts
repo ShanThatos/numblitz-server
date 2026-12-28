@@ -7,7 +7,7 @@
 //                                             address: the code goes to the one they gave us
 //   POST /tutor/permission/enter { id, code }
 //   GET  /tutor/permission?token=…            whose permission it is, for the link in the second email
-//   POST /tutor/permission/stop { token }     takes it back, and deletes the conversations and photos
+//   POST /tutor/permission/stop { token }     takes it back, and deletes the conversations, photos and note
 //   POST /tutor/clear/code                    emails that parent a code to delete all that the tutor has, so that
 //                                             no student can hide a chat alone (the owner's wish, December 2026)
 //   POST /tutor/clear/enter { id, code }      deletes it: all conversations, photos and the tutor's note
@@ -25,7 +25,7 @@ import { secureRandomInt } from "../problems/random.ts";
  * What a parent agreed to. When the tutor saves or shares more, or keeps it longer, raise this number here
  * and in `tutor_access_of`, which then asks every parent again.
  */
-export const TERMS = 1;
+export const TERMS = 2;
 /** The database deletes older ones: see the migration `open_tutor_to_members` in numblitz-app. */
 export const PHOTO_DAYS = 30;
 
@@ -60,10 +60,10 @@ export interface PermissionStore {
   parentOf(account: string): Promise<string | null>;
   /** For the tutor and competitions, whichever this account has. */
   changeParent(account: string, email: string): Promise<void>;
-  /** Deletes all conversations with their photos, and empties the note. What was used today still counts. */
+  /** Deletes all conversations with their photos, and the note. What was used today still counts. */
   clear(account: string): Promise<void>;
   permissionWith(token: string): Promise<Permission | null>;
-  /** With all conversations and photos of the account. */
+  /** With all conversations and photos of the account, and the note. */
   stop(permission: Permission): Promise<void>;
   /** Permissions from a day ago or more without a second email, oldest first. */
   unconfirmed(count: number): Promise<Permission[]>;
@@ -73,8 +73,11 @@ export interface PermissionStore {
 const kept = (who: string) => [
   `We save what ${who} writes to the tutor and its answers, to go on with a problem later, and a copy ` +
   `of each photo for ${PHOTO_DAYS} days. We may read them to make the tutor better. Nobody else can see them.`,
-  "The tutor is Claude, an AI made by Anthropic. Anthropic receives the messages and photos to write the " +
-  "answers, but no name or email from us. It doesn't train its AI with them, and deletes them within 30 " +
+  `The tutor also keeps a short note about how ${who} does in math: what they know, what is hard for them and ` +
+  "what helps them learn. It writes the note itself from the chats and reads it in later ones. NumBlitz " +
+  `doesn't show the note, but you can ask us for a copy at ${SUPPORT}.`,
+  "The tutor is Claude, an AI made by Anthropic. Anthropic receives the messages, photos and note to write " +
+  "the answers, but no name or email from us. It doesn't train its AI with them, and deletes them within 30 " +
   "days. What its safety checks flag it may keep for up to 2 years.",
 ];
 
@@ -94,7 +97,8 @@ export const permissionMail = (
       `enter the code in NumBlitz within ${MINUTES_TO_ENTER} minutes. By entering it, you confirm that ` +
       `you are the parent or guardian and that ${who} may use the tutor.`,
       ...kept(who),
-      "You can take back your permission and have the chats and photos deleted at any time.",
+      `You can take back your permission and have the chats, photos and note deleted at any time: email ${SUPPORT}, ` +
+      "or use the link in the email that we send you a day later.",
       `If you don't want ${who} to use the tutor at all, email ${SUPPORT} and we will turn it off, so that ` +
       "a new code can't open it.",
       "If this wasn't you, or you don't agree, do nothing. Without the code, the tutor stays closed, we " +
@@ -173,7 +177,7 @@ export const confirmPermissionMail = ({ name, parent_email, token }: Permission)
       "anything.",
       ...kept(who),
       "If this wasn't you, or you changed your mind, you can take back your permission at any time. That " +
-      "closes the tutor and deletes its chats and photos.",
+      "closes the tutor and deletes its chats, photos and note.",
     ],
     links: [["Close the tutor", `${SITE}/tutor/permission?token=${token}`], PRIVACY],
   });

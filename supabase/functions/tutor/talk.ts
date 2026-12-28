@@ -152,7 +152,7 @@ const REPLY = {
 /** Of the tutor's note about a student. The database allows this many too. */
 const MOST_NOTE = 600;
 
-/** Only for an account with a note. */
+/** Not when the note couldn't be read, or it would be replaced unseen. */
 const REPLY_WITH_NOTE = {
   ...REPLY,
   properties: {
@@ -218,7 +218,7 @@ export const converse = async (
   before: Talk,
   text: string,
   photo?: Photo,
-  /** The note about the student, where this conversation doesn't know it yet. Undefined for an account without one. */
+  /** The note about the student, where this conversation doesn't know it yet. Undefined when it couldn't be read. */
   note?: { text: string; isKnown: boolean },
 ): Promise<{ talk: Talk; said: Said }> => {
   const talk: Talk = [
