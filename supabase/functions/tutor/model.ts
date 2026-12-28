@@ -6,20 +6,16 @@ export interface Photo {
   data: string;
 }
 
+/** One question without a conversation, for our tests. */
 export interface Order {
   instructions: string;
   text: string;
   photo?: Photo;
-  /** One of our own drawings, as the student will see it. */
-  drawing?: Photo;
   /** The JSON schema of the answer. */
   schema: object;
   effort: "low" | "medium" | "high";
   timeoutMs: number;
 }
-
-/** Answers with what the schema describes, as far as the model keeps to it: check it. */
-export type Model = (order: Order) => Promise<unknown>;
 
 /** `busy` is over in a while, `refused` needs someone to look at the key or the model's name. */
 export class ModelError extends Error {

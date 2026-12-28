@@ -4,9 +4,10 @@ import { createRest } from "../contest/rest.ts";
 import { retry } from "../problems/retry.ts";
 import type { Access, Chat, Setup, Store } from "./handler.ts";
 import { type Engine, type Lesson, lessonText, type Page } from "./library.ts";
+import type { Kept } from "./talk.ts";
 import type { Photo } from "./model.ts";
 
-const CHATS = "tutor_chats?select=id,title,notes,messages";
+const CHATS = "tutor_chats?select=id,title,messages";
 const PAGES_MS = 10 * 60_000;
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
@@ -60,23 +61,25 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       void (await send("rpc/add_tutor_cost", { method: "POST", body: { account, cost } })),
     latest: (user) => readOne<Chat>(`${CHATS}&account_id=eq.${user}&order=updated_at.desc&limit=1`),
     chat: (user, id) => readOne<Chat>(`${CHATS}&account_id=eq.${user}&id=eq.${id}`),
-    async begin(account_id, { id, title, notes, messages }) {
+    async begin(account_id, { id, title, messages }) {
       // Trying again makes no second one, and never changes one that is there.
       const made = await retry(async () =>
         (await send("tutor_chats?on_conflict=id&select=id", {
           method: "POST",
-          body: { id, account_id, title, notes, messages },
+          body: { id, account_id, title, messages },
           prefer: "resolution=ignore-duplicates,return=representation",
         })).json()
       );
       if (!made.length && !(await readOne(`${CHATS}&account_id=eq.${account_id}&id=eq.${id}`)))
         throw new Error("another account has a conversation with this id");
     },
-    save: (user, { id, title, notes, messages }) =>
+    talk: async (user, id) =>
+      (await readOne<{ talk: Kept | null }>(`tutor_chats?select=talk&account_id=eq.${user}&id=eq.${id}`))?.talk ?? null,
+    save: (user, { id, title, messages, talk }) =>
       change(`tutor_chats?id=eq.${id}&account_id=eq.${user}`, {
         title,
-        notes,
         messages,
+        ...(talk && { talk }),
         updated_at: new Date().toISOString(),
       }),
     chats: (user) =>
