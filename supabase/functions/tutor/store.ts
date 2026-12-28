@@ -22,7 +22,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       return ((await response.json()) as Setup[]).at(0) ?? null;
     },
     count: async (account) =>
-      await (await send("rpc/count_tutor_question", { method: "POST", body: { account } })).json(),
+      (await (await send("rpc/count_tutor_message", { method: "POST", body: { account } })).json())[0],
+    mayTest: async () => await (await send("rpc/may_test_tutor", { method: "POST", body: {} })).json(),
+    spend: async (account, cost) =>
+      void (await send("rpc/add_tutor_cost", { method: "POST", body: { account, cost } })),
     latest: (user) => readOne<Chat>(`${CHATS}&account_id=eq.${user}&order=updated_at.desc&limit=1`),
     chat: (user, id) => readOne<Chat>(`${CHATS}&account_id=eq.${user}&id=eq.${id}`),
     async save(user, { id, title, notes, messages }) {
