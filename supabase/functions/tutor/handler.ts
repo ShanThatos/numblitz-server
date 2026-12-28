@@ -5,6 +5,8 @@
 //                                        conversation, or the latest, and whether the model can be reached
 //   GET  /tutor/chats                    the names of all conversations, the newest first
 //   GET  /tutor/photo?id=…               a photo in a conversation
+//   GET  /tutor/note                     the tutor's own note about the student, or null for an account without one
+//   POST /tutor/note/clear               empties it
 //   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a
 //                                        conversation, whose id the app may choose as `id`
 //
@@ -21,7 +23,7 @@
 // Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
 //
-//   POST /tutor/try { chat, text, photo, teacher, instructions }  like `say`, but saves nothing and shows `talk`
+//   POST /tutor/try { chat, text, photo, teacher, instructions, note }  like `say`, but saves nothing and shows `talk`
 //   POST /tutor/ask { model, … }         one `Order` to a model, to try new words before a deploy
 //
 // The makers and sellers of the models have rules about children, and so does the law: see anthropic.ts.
@@ -99,6 +101,10 @@ export interface Store extends PermissionStore {
   /** Only from a conversation of this account. */
   photo(user: string, id: string): Promise<Photo | null>;
   savePhoto(chat: string, id: string, photo: Photo): Promise<void>;
+  /** The tutor's note about a student, which can be empty. Null for an account without one. */
+  note(user: string): Promise<string | null>;
+  /** Changes nothing for an account without one. */
+  saveNote(user: string, note: string): Promise<void>;
   pages(): Promise<Page[]>;
   /** What a page teaches, as plain text. */
   lesson(name: string): Promise<string | null>;
@@ -241,7 +247,14 @@ export const createHandler = (
     // A photo that can't be saved isn't kept in the conversation either.
     const photos = new Map(user && photo ? [[photo.data, kept?.id ?? ""]] : []);
     const past = chat.talk ?? { knows: 0, talk: [] };
-    const [pages, before] = await Promise.all([
+    const [note, pages, before] = await Promise.all([
+      // The tutor can do without it.
+      user
+        ? store.note(user).catch((error) => {
+          console.error("the note wasn't read", error);
+          return null;
+        })
+        : typeof body.note === "string" ? body.note : null,
       store.pages(),
       recall(past, async (id) => {
         const found = user && id ? await store.photo(user, id) : null;
@@ -261,7 +274,10 @@ export const createHandler = (
       before,
       missed.length ? `[EARLIER IN THIS CHAT]\n${transcript(missed)}\n\n[NOW]\n${text}` : text,
       photo,
+      note === null ? undefined : { text: note, isKnown: past.note === note },
     );
+    if (user && said.note)
+      await store.saveNote(user, said.note).catch((error) => console.error("the note wasn't saved", error));
 
     const messages = [...chat.messages, asked];
     if (said.text || said.elsewhere) {
@@ -282,7 +298,7 @@ export const createHandler = (
     return {
       title: shorten(said.title || chat.title || text || "Photo"),
       messages,
-      talk: keep(talk, messages.length, photos),
+      talk: keep(talk, messages.length, photos, said.note ?? note ?? undefined),
     };
   };
 
@@ -396,6 +412,11 @@ export const createHandler = (
         return reply({ access, is_ready: !!createModel, chat: chat && show(chat, pages) });
       }
       if (request.method === "GET" && path === "/chats") return reply(await store.chats(user));
+      if (route === "GET /note") return reply({ note: await store.note(user) });
+      if (route === "POST /note/clear") {
+        await store.saveNote(user, "");
+        return reply({ note: await store.note(user) });
+      }
       if (request.method === "GET" && path === "/photo") {
         const id = url.searchParams.get("id");
         const photo = isId(id) ? await store.photo(user, id) : null;

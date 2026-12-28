@@ -55,6 +55,8 @@ export interface Said {
   elsewhere?: { text: string; has_photo: boolean };
   /** What the student asked for, for the list of conversations. Empty if that isn't clear yet. */
   title: string;
+  /** The tutor's new note about the student, if it changed. */
+  note?: string;
 }
 
 interface Picture extends Sketch {
@@ -147,6 +149,37 @@ const REPLY = {
   additionalProperties: false,
 };
 
+/** Of the tutor's note about a student. The database allows this many too. */
+const MOST_NOTE = 600;
+
+/** Only for an account with a note. */
+const REPLY_WITH_NOTE = {
+  ...REPLY,
+  properties: {
+    ...REPLY.properties,
+    note: {
+      type: "string",
+      description: "Private: your new note about this student for later chats, which replaces the old one. Empty to leave it as it is, as after most " +
+        "messages. Write it when this chat showed something that would change how you teach another problem: which topics they know well, " +
+        "which idea trips them up and how, and what helps them learn, such as drawings or more explanation. Only what they showed " +
+        "themselves: one slip is no weakness, and what you showed them isn't known yet. Say how sure you are. Keep what still holds in the old " +
+        "note, and correct or drop what doesn't. At most 80 words, short and plain, because the student may read it. Never this problem or its " +
+        "answer, and nothing about the person: no name, age, school, family, health, feelings or character, also if they tell you",
+    },
+  },
+  required: [...REPLY.required, "note"],
+};
+
+/** Begins the part of a message that has the note. */
+const NOTE = "[YOUR NOTE ABOUT THIS STUDENT]";
+
+/** A note that got too long ends after a whole sentence. */
+export const fitNote = (note: string) => {
+  if (note.length <= MOST_NOTE) return note;
+  const start = note.slice(0, MOST_NOTE);
+  return start.slice(0, start.search(/[.;][^.;]*$/) + 1) || start;
+};
+
 /** The app has a mark of its own for digits, and would show other colors and bold in a formula as code. */
 export const withMarks = (math: string) =>
   math
@@ -155,7 +188,7 @@ export const withMarks = (math: string) =>
     .replace(/\\color\s*\{[^{}]*\}\s*/g, "");
 
 const textOf = ({ content }: Anthropic.MessageParam) =>
-  typeof content === "string" ? content : content.map((x) => x.type === "text" ? x.text : "").join("\n");
+  typeof content === "string" ? content : content.map((x) => x.type === "text" && !x.text.startsWith(NOTE) ? x.text : "").join("\n");
 
 /** One line of the list of past chats on a small phone. */
 const MOST_TITLE = 32;
@@ -185,10 +218,26 @@ export const converse = async (
   before: Talk,
   text: string,
   photo?: Photo,
+  /** The note about the student, where this conversation doesn't know it yet. Undefined for an account without one. */
+  note?: { text: string; isKnown: boolean },
 ): Promise<{ talk: Talk; said: Said }> => {
   const talk: Talk = [
     ...before,
-    { role: "user", content: [...(photo ? [imageOf(photo)] : []), { type: "text", text: text || "(only the photo)" }] },
+    {
+      role: "user",
+      content: [
+        // In the conversation and not in the instructions, which are the same for everyone and stay in the cache.
+        ...(note && !note.isKnown
+          ? [{
+            type: "text" as const,
+            text: `${NOTE}\n${note.text || "(empty)"}\n\nIt comes from your other chats with them, and takes the place of any earlier one. It is only a hint: ` +
+              "what they show in this chat counts more, and it is no reason to skip a step that they haven't shown you here. Don't mention it.",
+          }]
+          : []),
+        ...(photo ? [imageOf(photo)] : []),
+        { type: "text", text: text || "(only the photo)" },
+      ],
+    },
   ];
   let picture = lastPicture(before);
   let isNew = false;
@@ -236,7 +285,7 @@ export const converse = async (
       cache_control: { type: "ephemeral" },
       tools: TOOLS,
       messages: talk,
-      output_config: { effort: "low", format: { type: "json_schema", schema: REPLY } },
+      output_config: { effort: "low", format: { type: "json_schema", schema: note ? REPLY_WITH_NOTE : REPLY } },
     }, Math.min(60_000, timeLeft()));
   const ask = () =>
     once().catch((error) => {
@@ -270,6 +319,7 @@ export const converse = async (
       ...(library.pages.some((x) => x.name === given.page) && { page: word("page") }),
       ...(word("new_chat") && { elsewhere: { text: word("new_chat"), has_photo: given.new_chat_has_photo === true } }),
       title: word("title"),
+      ...(note && word("note") && { note: fitNote(word("note")) }),
     };
     // The student says the answer first. The model looks once more, because the same number can stand for something else.
     const known = talk.filter((x) => x.role === "user").map(textOf).filter((x) => !x.startsWith(UNSENT)).map(withoutChoices).join("\n");
@@ -315,6 +365,8 @@ export interface Kept {
   /** How many of the messages it knows. Those after them got no answer, or one from a version before this. */
   knows: number;
   talk: Talk;
+  /** The note about the student as this conversation knows it. */
+  note?: string;
 }
 
 /** Stands for a photo in a kept conversation. */
@@ -324,8 +376,9 @@ interface PhotoMark {
   id: string;
 }
 
-export const keep = (talk: Talk, knows: number, photos: Map<string, string>): Kept => ({
+export const keep = (talk: Talk, knows: number, photos: Map<string, string>, note?: string): Kept => ({
   knows,
+  ...(note !== undefined && { note }),
   talk: talk.map((x) => ({
     ...x,
     content: typeof x.content === "string" ? x.content : x.content.map((part) => {

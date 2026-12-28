@@ -10,7 +10,7 @@ import { type Access, type Chat, createHandler, type Store } from "../functions/
 import type { Permission } from "../functions/tutor/permission.ts";
 import { ModelError, type Order, type Photo, readJson } from "../functions/tutor/model.ts";
 import { type Engine, lessonText } from "../functions/tutor/library.ts";
-import { shorten, withMarks } from "../functions/tutor/talk.ts";
+import { fitNote, shorten, withMarks } from "../functions/tutor/talk.ts";
 
 const OWNER = "owner";
 const PAID = "00000000-0000-4000-8000-000000000009";
@@ -43,6 +43,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   /** What the model was sent. */
   const orders: Body[] = [];
   const chats = new Map<string, Chat & { user: string }>();
+  const notes = new Map<string, string>();
   const photos = new Map<string, { chat: string; photo: Photo }>();
   const spent: [string | null, number][] = [];
   let asked = 0;
@@ -101,6 +102,8 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       return Promise.resolve(found && chats.get(found.chat)?.user === user ? found.photo : null);
     },
     savePhoto: (chat, id, photo) => Promise.resolve(void photos.set(id, { chat, photo })),
+    note: (user) => Promise.resolve(notes.get(user) ?? null),
+    saveNote: (user, note) => Promise.resolve(void (notes.has(user) && notes.set(user, note))),
     pages: () => Promise.resolve([PAGE]),
     lesson: (name) => Promise.resolve(name === "squares" ? "Know them by heart" : null),
     setupFor: (pass) => Promise.resolve(pass === PASS ? SETUP : null),
@@ -132,7 +135,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     );
     return { status: response.status, body: await response.json() };
   };
-  return { send, orders, chats, spent, mails, permissions };
+  return { send, orders, chats, notes, spent, mails, permissions };
 };
 
 const PHOTO = { type: "image/jpeg", data: btoa("large") };
@@ -218,6 +221,53 @@ Deno.test("sends something new to a chat of its own, with the photo if it needs 
     new_chat: { text: "Number 2", has_photo: true, photo: messages[0].photo },
   });
   same((await next("13 x 13")).new_chat, { text: "What is 13 x 13?" });
+});
+
+Deno.test("keeps a note about a student from one chat to the next, only where there is one", async () => {
+  const learned = "Knows factoring well.";
+  const { send, orders, chats, notes } = start([
+    { ...SAID, note: learned },
+    { ...SAID, note: learned },
+    { ...SAID, note: "" },
+    { ...SAID, note: "" },
+    { ...SAID, note: "" },
+    { ...SAID, say: "It is 144", note: "" },
+    { ...SAID, note: "" },
+  ]);
+  // Someone without a note: nothing is asked for, told or saved.
+  await send("/say", { text: "12 x 12" });
+  ok(!JSON.stringify(orders[0]).includes("NOTE ABOUT") && !JSON.stringify(orders[0].output_config).includes('"note"'));
+  same([notes.size, (await send("/note")).body.note], [0, null]);
+
+  notes.set(OWNER, "");
+  const { body: { id, messages } } = await send("/say", { text: "12 x 12" });
+  ok(heard(orders[1]).includes("(empty)"));
+  same(messages.length, 2);
+  same((await send("/note")).body.note, learned);
+  // It wrote that itself in this chat, so it isn't told again.
+  await send("/say", { chat: id, text: "120" });
+  ok(!heard(orders[2]).includes("NOTE ABOUT"));
+  same(notes.get(OWNER), learned);
+  // The instructions stay the same, so they are read from the cache.
+  same(orders[2].system, orders[0].system);
+  await send("/say", { text: "15 x 15" });
+  ok(heard(orders[3]).includes(learned));
+  // Once it is cleared, a chat from before hears that too.
+  same((await send("/note/clear", {})).body.note, "");
+  await send("/say", { chat: id, text: "ok" });
+  ok(heard(orders[4]).includes("(empty)"));
+  // A number in the note isn't something that the student said here.
+  notes.set(OWNER, "Knows 144 by heart.");
+  await send("/say", { text: "12 x 12" });
+  ok(heard(orders[6]).includes("[NOT SENT]"));
+  ok(!JSON.stringify([...chats.values()].map((x) => x.messages)).includes("by heart"));
+});
+
+Deno.test("cuts a note that got too long after a whole sentence", () => {
+  same(fitNote("Short."), "Short.");
+  const long = fitNote("Knows fractions well. ".repeat(40));
+  ok(long.length <= 600 && long.endsWith("well."));
+  same(fitNote("x".repeat(700)).length, 600);
 });
 
 Deno.test("says nothing to what isn't math, and goes on afterwards", async () => {
