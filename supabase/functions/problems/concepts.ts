@@ -118,8 +118,8 @@ export const CONCEPTS: Strategy[] = [
   [make(`^round ANY (?:to|off to) the nearest ${PLACE}`), (_, m) => ["round_to", [PLACES[m[2]], m[1]], `${m[1]} rounded to the nearest ${m[2]}`]],
   [make(`(smallest|largest) whole number that rounds to NUM .*nearest ${PLACE}`), (_, m) =>
     [m[1] === "smallest" ? "rounds_least" : "rounds_most", [PLACES[m[3]], m[2]], `the ${m[1]} number that rounds to ${m[2]}`]],
-  said("many whole numbers (?:are there )?from NUM to NUM(?! (?:are|have|end|contain))", "count_whole", (a, b) => `the whole numbers from ${a} to ${b}`),
-  said("many whole numbers (?:are there |are )?between NUM and NUM(?! (?:are|have|end|contain))", "count_inside", (a, b) => `the whole numbers between ${a} and ${b}`),
+  said("many whole numbers (?:are there )?from NUM to NUM\\b(?! (?:are|have|end|contain))", "count_whole", (a, b) => `the whole numbers from ${a} to ${b}`),
+  said("many whole numbers (?:are there |are )?between NUM and NUM\\b(?! (?:are|have|end|contain))", "count_inside", (a, b) => `the whole numbers between ${a} and ${b}`),
   said("many multiples of NUM (?:are there |are )?from NUM to NUM", "count_multiples", (k, a, b) => `the multiples of ${k} from ${a} to ${b}`),
   said("many multiples of NUM (?:are there |are )?between NUM and NUM", "count_multiples_inside", (k, a, b) => `the multiples of ${k} between ${a} and ${b}`),
   said("many even numbers (?:are there |are )?from NUM to NUM", "count_even", (a, b) => `the even numbers from ${a} to ${b}`),
