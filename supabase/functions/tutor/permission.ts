@@ -8,6 +8,9 @@
 //   POST /tutor/permission/enter { id, code }
 //   GET  /tutor/permission?token=…            whose permission it is, for the link in the second email
 //   POST /tutor/permission/stop { token }     takes it back, and deletes the conversations and photos
+//   POST /tutor/clear/code                    emails that parent a code to delete all that the tutor has, so that
+//                                             no student can hide a chat alone (the owner's wish, December 2026)
+//   POST /tutor/clear/enter { id, code }      deletes it: all conversations, photos and the tutor's note
 //   POST /tutor/chores                        sends the second emails that are due
 
 import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, write } from "../contest/mail.ts";
@@ -48,6 +51,10 @@ export interface PermissionStore {
   tryCode(account: string, id: string): Promise<{ hash: string; email: string } | null>;
   /** Takes the place of an earlier one. */
   addPermission(permission: Omit<Permission, "name"> & { terms: number; agreed_at: string }): Promise<void>;
+  /** The address that gave the permission of this account. */
+  parentOf(account: string): Promise<string | null>;
+  /** Deletes all conversations with their photos, and empties the note. What was used today still counts. */
+  clear(account: string): Promise<void>;
   permissionWith(token: string): Promise<Permission | null>;
   /** With all conversations and photos of the account. */
   stop(permission: Permission): Promise<void>;
@@ -91,6 +98,28 @@ export const permissionMail = (
   });
 };
 
+export const clearMail = (
+  { name, email }: { name: string | null; email: string },
+  { id, code }: { id: string; code: string },
+): Mail => {
+  const who = name ?? "your student";
+  return write({
+    key: `code-${id}`,
+    to: email,
+    // Whoever only reads this line should know what the code does.
+    subject: `${code} deletes all of ${name ? `${name}'s` : "your student's"} tutor chats`,
+    code,
+    paragraphs: [
+      `Someone using ${who}'s NumBlitz account asked to delete everything the math tutor has: all chats, all ` +
+      `photos, and what the tutor learned about ${who} from them. This can't be undone.`,
+      `If you want that, enter the code in NumBlitz within ${MINUTES_TO_ENTER} minutes. To look at the chats ` +
+      "first, open Tutor on NumBlitz in that account.",
+      "If you don't want it, do nothing and don't share the code. Without it, nothing is deleted.",
+    ],
+    links: [PRIVACY],
+  });
+};
+
 export const confirmPermissionMail = ({ name, parent_email, token }: Permission): Mail => {
   const who = name ?? "your student";
   return write({
@@ -125,14 +154,15 @@ export const createPermission = (
   mailer: Mailer | null,
   refuse: (status: number, message: string) => Error,
   now: () => number,
-) => ({
-  async sendCode(
+) => {
+  /** A code works only for what its email said. */
+  const secretOf = (what: "agree" | "clear", code: string) => what === "clear" ? `clear ${code}` : code;
+
+  const emailCode = async (
+    what: "agree" | "clear",
     account: string,
-    { parent_email, name }: { parent_email: string | null; name: string | null },
-    given: unknown,
-  ) {
-    const email = parent_email ?? readEmail(given);
-    if (!email) throw refuse(422, "Check the email address");
+    { name, email }: { name: string | null; email: string },
+  ) => {
     if (!mailer) throw refuse(403, "We can’t send emails yet");
     const sent = await store.codesSent(account, email);
     if (sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS)
@@ -145,11 +175,11 @@ export const createPermission = (
       id,
       account_id: account,
       email,
-      hash: await hashOf(id, code),
+      hash: await hashOf(id, secretOf(what, code)),
       sent_at: new Date(now()).toISOString(),
     });
     try {
-      await mailer.send(permissionMail({ name, email }, { id, code }));
+      await mailer.send((what === "clear" ? clearMail : permissionMail)({ name, email }, { id, code }));
     } catch (error) {
       // Or else asking again would have to wait for a code that never comes.
       await store.forgetCode(id).catch(console.error);
@@ -157,48 +187,80 @@ export const createPermission = (
       throw error;
     }
     return { id };
-  },
+  };
 
-  async enter(account: string, id: string, code: unknown) {
+  /** Gives the address that the code went to. */
+  const checkCode = async (what: "agree" | "clear", account: string, id: string, code: unknown) => {
     const found = await store.tryCode(account, id);
     if (!found) throw refuse(410, "This code no longer works. Ask for a new one");
-    if (typeof code !== "string" || (await hashOf(id, code)) !== found.hash)
+    if (typeof code !== "string" || (await hashOf(id, secretOf(what, code))) !== found.hash)
       throw refuse(422, "That’s not the right code. Check our latest email");
-    await store.addPermission({
-      account_id: account,
-      parent_email: found.email,
-      token: crypto.randomUUID(),
-      terms: TERMS,
-      agreed_at: new Date(now()).toISOString(),
-    });
-    return { agreed: true };
-  },
+    return found.email;
+  };
 
-  async show(token: string) {
-    const permission = await store.permissionWith(token);
-    if (!permission) throw refuse(404, "This link no longer works");
-    return { name: permission.name };
-  },
+  return {
+    async sendCode(
+      account: string,
+      { parent_email, name }: { parent_email: string | null; name: string | null },
+      given: unknown,
+    ) {
+      const email = parent_email ?? readEmail(given);
+      if (!email) throw refuse(422, "Check the email address");
+      return await emailCode("agree", account, { name, email });
+    },
 
-  async stop(token: string) {
-    const permission = await store.permissionWith(token);
-    if (!permission) throw refuse(404, "This link no longer works");
-    await store.stop(permission);
-    return { stopped: true };
-  },
+    async enter(account: string, id: string, code: unknown) {
+      const parent_email = await checkCode("agree", account, id, code);
+      await store.addPermission({
+        account_id: account,
+        parent_email,
+        token: crypto.randomUUID(),
+        terms: TERMS,
+        agreed_at: new Date(now()).toISOString(),
+      });
+      return { agreed: true };
+    },
 
-  async sendConfirms() {
-    if (!mailer) return;
-    for (const permission of await store.unconfirmed(CONFIRMS_AT_ONCE)) {
-      try {
-        const { id, today } = await mailer.send(confirmPermissionMail(permission));
-        await store.confirmed(permission.account_id, id);
-        if (today >= BUSY_MAIL_DAY) return;
-      } catch (error) {
-        // One address that doesn't work must not hold up the others.
-        console.error(error);
-        if (error instanceof OutOfMail) return;
+    async sendClearCode(account: string, name: string | null) {
+      const email = await store.parentOf(account);
+      if (!email) throw refuse(403, "First a parent has to give permission");
+      return { ...await emailCode("clear", account, { name, email }), email };
+    },
+
+    async clear(account: string, id: string, code: unknown) {
+      await checkCode("clear", account, id, code);
+      await store.clear(account);
+      // It works once. If this fails, it still ends after some minutes.
+      await store.forgetCode(id).catch(console.error);
+      return { cleared: true };
+    },
+
+    async show(token: string) {
+      const permission = await store.permissionWith(token);
+      if (!permission) throw refuse(404, "This link no longer works");
+      return { name: permission.name };
+    },
+
+    async stop(token: string) {
+      const permission = await store.permissionWith(token);
+      if (!permission) throw refuse(404, "This link no longer works");
+      await store.stop(permission);
+      return { stopped: true };
+    },
+
+    async sendConfirms() {
+      if (!mailer) return;
+      for (const permission of await store.unconfirmed(CONFIRMS_AT_ONCE)) {
+        try {
+          const { id, today } = await mailer.send(confirmPermissionMail(permission));
+          await store.confirmed(permission.account_id, id);
+          if (today >= BUSY_MAIL_DAY) return;
+        } catch (error) {
+          // One address that doesn't work must not hold up the others.
+          console.error(error);
+          if (error instanceof OutOfMail) return;
+        }
       }
-    }
-  },
-});
+    },
+  };
+};

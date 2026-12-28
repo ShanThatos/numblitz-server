@@ -5,8 +5,6 @@
 //                                        conversation, or the latest, and whether the model can be reached
 //   GET  /tutor/chats                    the names of all conversations, the newest first
 //   GET  /tutor/photo?id=…               a photo in a conversation
-//   GET  /tutor/note                     the tutor's own note about the student, or null for an account without one
-//   POST /tutor/note/clear               empties it
 //   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a
 //                                        conversation, whose id the app may choose as `id`
 //
@@ -16,9 +14,8 @@
 // One model has the whole conversation: see talk.ts. A conversation is about one request. What else a student
 // brings isn't answered there, and the answer has `new_chat` with what to ask in a new conversation.
 //
-// A student can't delete a conversation (the owner's wish, December 2026). Deleting the account does it,
-// and so does a parent who takes the permission back. To remove one when a parent asks, delete its row in
-// tutor_chats.
+// With a code from an email to the parent, all of it can be cleared at once, never one conversation (the owner's wish, December 2026). Deleting
+// the account does the same, and so does a parent who takes the permission back.
 //
 // Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
@@ -276,8 +273,6 @@ export const createHandler = (
       photo,
       note === null ? undefined : { text: note, isKnown: past.note === note },
     );
-    if (user && said.note)
-      await store.saveNote(user, said.note).catch((error) => console.error("the note wasn't saved", error));
 
     const messages = [...chat.messages, asked];
     if (said.text || said.elsewhere) {
@@ -299,6 +294,7 @@ export const createHandler = (
       title: shorten(said.title || chat.title || text || "Photo"),
       messages,
       talk: keep(talk, messages.length, photos, said.note ?? note ?? undefined),
+      note: said.note,
     };
   };
 
@@ -326,7 +322,7 @@ export const createHandler = (
     const saveWith = (asked: Message) => ({ id: chat.id, title: chat.title, messages: [...chat.messages, asked] });
     let saved: Message | null = null;
     try {
-      const next = await goOn(user, setup, chat, body, kept, async (asked) => {
+      const { note, ...next } = await goOn(user, setup, chat, body, kept, async (asked) => {
         const waiting = saveWith({ ...asked, sent: new Date(now()).toISOString() });
         await (found ? store.save(user, waiting) : store.begin(user, waiting));
         saved = { ...asked };
@@ -337,6 +333,9 @@ export const createHandler = (
           });
       });
       await store.save(user, { id: chat.id, ...next });
+      // Not if all was cleared while the tutor was thinking.
+      if (note && await store.chat(user, chat.id))
+        await store.saveNote(user, note).catch((error) => console.error("the note wasn't saved", error));
       return show({ id: chat.id, ...next }, await store.pages());
     } catch (error) {
       if (saved)
@@ -412,10 +411,11 @@ export const createHandler = (
         return reply({ access, is_ready: !!createModel, chat: chat && show(chat, pages) });
       }
       if (request.method === "GET" && path === "/chats") return reply(await store.chats(user));
-      if (route === "GET /note") return reply({ note: await store.note(user) });
-      if (route === "POST /note/clear") {
-        await store.saveNote(user, "");
-        return reply({ note: await store.note(user) });
+      if (route === "POST /clear/code") return reply(await permission.sendClearCode(user, parent.name));
+      if (route === "POST /clear/enter") {
+        const { id, code } = await readBody(request);
+        if (!isId(id)) throw new Refusal(422, "An id is missing");
+        return reply(await permission.clear(user, id, code));
       }
       if (request.method === "GET" && path === "/photo") {
         const id = url.searchParams.get("id");

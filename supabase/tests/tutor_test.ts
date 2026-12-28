@@ -61,6 +61,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       return Promise.resolve(code?.account_id === account && code.tries++ < 5 ? code : null);
     },
     addPermission: (given) => Promise.resolve(void permissions.set(given.account_id, { ...given, name: "Maya" })),
+    parentOf: (account) => Promise.resolve(permissions.get(account)?.parent_email ?? null),
     permissionWith: (token) => Promise.resolve([...permissions.values()].find((x) => x.token === token) ?? null),
     stop: ({ account_id }) => {
       for (const [id, { user }] of chats) if (user === account_id) chats.delete(id);
@@ -104,6 +105,10 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     savePhoto: (chat, id, photo) => Promise.resolve(void photos.set(id, { chat, photo })),
     note: (user) => Promise.resolve(notes.get(user) ?? null),
     saveNote: (user, note) => Promise.resolve(void (notes.has(user) && notes.set(user, note))),
+    clear: (user) => {
+      for (const [id, chat] of chats) if (chat.user === user) chats.delete(id);
+      return Promise.resolve(void (notes.has(user) && notes.set(user, "")));
+    },
     pages: () => Promise.resolve([PAGE]),
     lesson: (name) => Promise.resolve(name === "squares" ? "Know them by heart" : null),
     setupFor: (pass) => Promise.resolve(pass === PASS ? SETUP : null),
@@ -237,13 +242,13 @@ Deno.test("keeps a note about a student from one chat to the next, only where th
   // Someone without a note: nothing is asked for, told or saved.
   await send("/say", { text: "12 x 12" });
   ok(!JSON.stringify(orders[0]).includes("NOTE ABOUT") && !JSON.stringify(orders[0].output_config).includes('"note"'));
-  same([notes.size, (await send("/note")).body.note], [0, null]);
+  same(notes.size, 0);
 
   notes.set(OWNER, "");
   const { body: { id, messages } } = await send("/say", { text: "12 x 12" });
   ok(heard(orders[1]).includes("(empty)"));
   same(messages.length, 2);
-  same((await send("/note")).body.note, learned);
+  same(notes.get(OWNER), learned);
   // It wrote that itself in this chat, so it isn't told again.
   await send("/say", { chat: id, text: "120" });
   ok(!heard(orders[2]).includes("NOTE ABOUT"));
@@ -252,8 +257,8 @@ Deno.test("keeps a note about a student from one chat to the next, only where th
   same(orders[2].system, orders[0].system);
   await send("/say", { text: "15 x 15" });
   ok(heard(orders[3]).includes(learned));
-  // Once it is cleared, a chat from before hears that too.
-  same((await send("/note/clear", {})).body.note, "");
+  // It may have changed in another chat meanwhile.
+  notes.set(OWNER, "");
   await send("/say", { chat: id, text: "ok" });
   ok(heard(orders[4]).includes("(empty)"));
   // A number in the note isn't something that the student said here.
@@ -261,6 +266,45 @@ Deno.test("keeps a note about a student from one chat to the next, only where th
   await send("/say", { text: "12 x 12" });
   ok(heard(orders[6]).includes("[NOT SENT]"));
   ok(!JSON.stringify([...chats.values()].map((x) => x.messages)).includes("by heart"));
+});
+
+Deno.test("clears everything at once, also while an answer is on its way", async () => {
+  let done = () => {};
+  const until = new Promise<void>((resolve) => done = resolve);
+  const { send, chats, notes, mails, permissions } = start([{ ...SAID, note: "Knows squares." }], { until, access: { [OWNER]: { name: "Maya" } } });
+  const sayYes = { account_id: OWNER, parent_email: "parent@x.test", token: "t", name: "Maya" };
+  notes.set(OWNER, "Knows cubes.");
+  chats.set(CHILD, { id: CHILD, title: "Someone else's", messages: [], user: "other" });
+  same((await send("/clear/code", {}, null)).status, 401);
+  same((await send("/clear/code", {})).status, 403);
+  permissions.set(OWNER, sayYes);
+  // It goes to the parent, whatever the student asks for.
+  const { id, email } = (await send("/clear/code", { email: "child@x.test" })).body;
+  same([email, mails[0].to], ["parent@x.test", "parent@x.test"]);
+  for (const words of ["Maya", "all chats", "photos", "can't be undone", "nothing is deleted"]) ok(mails[0].text.includes(words), words);
+  const code = mails[0].subject.slice(0, 6);
+  const answer = send("/say", { text: "12 x 12", photo: PHOTO });
+  while (chats.size < 2) await new Promise((next) => setTimeout(next));
+  same((await send("/clear/enter", { id, code: "x" })).status, 422);
+  same(chats.size, 2);
+  same((await send("/clear/enter", { id, code })).body, { cleared: true });
+  // It works only once.
+  same((await send("/clear/enter", { id, code })).status, 410);
+  done();
+  await answer;
+  same([...chats.keys()], [CHILD]);
+  same(notes.get(OWNER), "");
+  same((await send("/chats")).body, []);
+});
+
+Deno.test("a code to give permission doesn't clear anything", async () => {
+  const { send, chats, mails } = start([SAID], { access: { [CHILD]: { access: "permission", parent_email: "parent@x.test" } } });
+  const { id } = (await send("/permission/code", {}, CHILD)).body;
+  const code = mails[0].subject.slice(-6);
+  await send("/permission/enter", { id, code }, CHILD);
+  await send("/say", { text: "12 x 12" }, CHILD);
+  same((await send("/clear/enter", { id, code }, CHILD)).status, 422);
+  same(chats.size, 1);
 });
 
 Deno.test("cuts a note that got too long after a whole sentence", () => {
