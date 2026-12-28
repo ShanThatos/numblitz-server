@@ -447,9 +447,11 @@ export const wholePowers = (text: string) => text.replace(/\^(-?\d{2,}|-\d)/g, "
 /** A formula in a label keeps its commands: the language would read \\t in \\theta as a tab. */
 const withCommands = (line: string) =>
   line.replace(/"(?:[^"\\]|\\.)*"/g, (text) => {
-    const label = wholePowers(text.replace(/\\?\\(?=[a-zA-Z])/g, "\\\\"));
-    // "20^20" is a formula, also without its dollar signs.
-    return /^"[\w ^{}+=.,()-]*\w\^\{?\w[\w ^{}+=.,()-]*"$/.test(label) ? `"$${label.slice(1, -1)}$"` : label;
+    const label = wholePowers(text.replace(/\\+(?=[a-zA-Z])/g, "\\\\"));
+    // "20^20" and "5t + 7 > 0" are formulas, also without their dollar signs.
+    return /^"[\w ^{}+=.,()<>-]*(?:\w\^\{?\w|[<>])[\w ^{}+=.,()<>-]*"$/.test(label)
+      ? `"$${label.slice(1, -1)}$"`
+      : label.includes("$") ? label : label.replace(/\s*</g, " is less than").replace(/\s*>/g, " is more than");
   });
 
 /** A bar whose parts are only shaded shows no whole, so its cells get their lines. */

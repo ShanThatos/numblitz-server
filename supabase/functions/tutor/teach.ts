@@ -4,7 +4,7 @@
 import { arithmeticIn, givesAway, isSameAnswer, says, withBlanks, withoutChoices } from "./answer.ts";
 import { check, hasClaim, review, tells, type Verdict, VERDICTS } from "./check.ts";
 import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
-import type { Model, Photo } from "./model.ts";
+import { type Model, ModelError, type Photo } from "./model.ts";
 import { correctPicture, makeDrawable } from "./picture.ts";
 import type { Notes } from "./solve.ts";
 
@@ -265,13 +265,19 @@ export const teach = async (
   };
 
   const attempt = async (more = ""): Promise<Reply> => {
-    const answer = await model({
+    const order = {
       instructions: `${instructions}\n\n${HOW_TO_DRAW}\n\nPAGES ON NUMBLITZ\n${list}`,
       text: text + more,
       photo,
       schema: SCHEMA,
       effort: "medium",
-      timeoutMs: Math.min(60_000, timeLeft()),
+      timeoutMs: Math.min(25_000, timeLeft()),
+    } as const;
+    // One in some hundred calls hangs. The next one usually takes 5 seconds.
+    const answer = await model(order).catch((error) => {
+      if (!(error instanceof ModelError) || error.reason === "refused" || timeLeft() < 10_000) throw error;
+      console.warn("asking again", error);
+      return model({ ...order, timeoutMs: Math.min(30_000, timeLeft()) });
     }) as Record<string, unknown> | null;
     const words = typeof answer?.say === "string" ? answer.say.trim() : "";
     const equations = Array.isArray(answer?.equations)

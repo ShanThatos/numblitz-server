@@ -430,6 +430,8 @@ Deno.test("mends drawings that would mislead", () => {
   const labels = ['line (0, 0), (4, 0)', 'name (0, 0), "$\\theta/2$"', 'name (4, 0), "$\\\\theta$"'];
   same(draw({ about: "", lines: labels }).items.flatMap((x) => "text" in x ? [x.text] : []), ["$\\theta/2$", "$\\theta$"]);
   same(draw({ about: "", lines: ['dot (0, 0)', 'name (0, 0), "20^20"'] }).items.flatMap((x) => "text" in x ? [x.text] : []), ["$20^{20}$"]);
+  const written = (text: string) => draw({ about: "", lines: ["dot (0, 0)", `name (0, 0), "${text}"`] }).items.flatMap((x) => "text" in x ? [x.text] : []);
+  same(["5t+7 > 0", "$a < b$", "$\\\\\\\\frac{\\\\\\\\sqrt{3}}{2}$"].flatMap(written), ["$5t+7 > 0$", "$a < b$", "$\\frac{\\sqrt{3}}{2}$"]);
   throws(() => draw({ about: "", lines: ['text (0, 0), "only words"'] }));
   const cell = draw({ about: "", lines: ["outline box(0, 0, 1, 1), box(1, 0, 1, 1)", 'text (1.5, 0.5), "1050"'] }).items.find((x) => x.type === "text");
   same(cell?.at, [1.5, 0.5]);
