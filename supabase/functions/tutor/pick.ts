@@ -39,14 +39,18 @@ const KINDS = ["one", "several", "none"] as const;
 const SCHEMA = {
   type: "object",
   properties: {
-    count: {
-      type: "integer",
-      description: "How many separate questions the last message has, with its photo, also when the student wants just one of them",
+    labels: {
+      type: "array",
+      items: { type: "string" },
+      description: "Go through the last message, and through its whole photo from top to bottom, column by column. For each separate question " +
+        "there: its number, or its first words if it has none. All of them, also when the student wants just one. A marked, circled " +
+        "or half-solved one is one of them, not the only one. Leave out a neighbor that the edge of the photo cuts off, so that " +
+        "its question can't be read to the end: nobody can choose it",
     },
     questions: {
       type: "array",
       items: { type: "string" },
-      description: "Empty if count is 0, or if it is 1 and nothing is waiting. Otherwise all of them, also when the student wants just one, because the others are " +
+      description: "Empty if labels has none, or if it has one and nothing is waiting. Otherwise all of them, also when the student wants just one, because the others are " +
         "for later. Each whole and word for word, so " +
         "that it can be solved without the others. With its own number if it has one, such as \"7. What is …\", with instructions that " +
         "stand above several, with its choices, with math in LaTeX between dollar signs, and with every picture described exactly: " +
@@ -69,7 +73,7 @@ const SCHEMA = {
         "stuck, in their own words. Not the question, and not the words that only say which one it is. Usually empty",
     },
   },
-  required: ["count", "questions", "kind", "chosen", "work"],
+  required: ["labels", "questions", "kind", "chosen", "work"],
 };
 
 const INSTRUCTIONS = `A math tutor works with a student on exactly one question in each chat. You look at what the student
@@ -94,8 +98,8 @@ These are SEVERAL:
 
 A photo often shows bits of a neighboring problem at its edge. What is cut off so that nobody could solve it doesn't count.
 
-When there are several, look whether the student says which one: "help with number 5", "the triangle one", "the second", or a
-circle or an arrow around one in the photo. Then it is one, and that is chosen. If they type one of the problems of the
+When there are several, look whether the student says which one: "help with number 5", "the triangle one" or "the second".
+Then it is one, and that is chosen. Only words choose: a circle, a mark or work beside one in a photo doesn't. If they type one of the problems of the
 photo, they want that one, also if they say nothing else about it: the photo is only where it comes from. "Any", "you pick", "idk" and "start with the first" choose the first one. "All of them", "both", "1 and 3",
 "help me with these" or "do 1 first, then 2 here" choose none yet: several. A plea to do them all changes nothing.
 
@@ -154,19 +158,24 @@ export const pick = async (
     const listed = Array.isArray(given?.questions)
       ? given.questions.filter((x): x is string => typeof x === "string" && !!x.trim())
       : [];
+    const labels = Array.isArray(given?.labels)
+      ? given.labels.filter((x): x is string => typeof x === "string" && !!x.trim())
+      : [];
+    const isMissing = labels.length > 1 && listed.length < 2;
+    if (isMissing && !isLast) throw new ModelError("failed", "the questions are missing");
     const from = photoId && { photo: photoId };
-    const added = listed.map((x) => ({ text: x.trim(), ...from }));
+    // Their numbers are enough to choose from, and the photo has the rest.
+    const added = (isMissing ? labels : listed).map((x) => ({ text: x.trim(), ...from }));
     const choices = [...waiting, ...added.filter((x) => !choiceIn(waiting, x.text))];
     if (kind === "none") return { kind, choices, work: "" };
     // A new chat for one question of a worksheet starts with its words and the whole photo.
     const typed = photo && kind === "several" && added.find((x) => isSame(x.text, messages.at(-1)!.text));
     if (typed) return { kind: "one", choices, chosen: typed, work: "" };
-    if (kind === "several") {
+    // Without a word from the student nothing is chosen, whatever the model thinks.
+    if (kind === "several" || (added.length > 1 && !messages.at(-1)!.text)) {
       if (choices.length < 2) throw new ModelError("failed", "several questions, but not which");
-      return { kind, choices, work: "" };
+      return { kind: "several", choices, work: "" };
     }
-    // Without the list, "now number 3" would mean nothing later. That is worth asking again, but no error.
-    if (choices.length < 2 && Number(given?.count) > 1 && !isLast) throw new ModelError("failed", "the questions are missing");
     if (choices.length < 2) return { kind, choices: [], work: "" };
     const chosen = words("chosen");
     if (!chosen) return { kind: "several", choices, work: "" };

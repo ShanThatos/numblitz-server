@@ -149,12 +149,25 @@ export const sort = async (
   return { here: whole, elsewhere: null, isInsisting: false };
 };
 
+/** One line of the list of past chats on a small phone. */
+const MOST_TITLE = 32;
+
+/** Only for a name that the model made too long, or words of the student that stand in for one. */
+export const shorten = (title: string) => {
+  const line = title.replace(/\s+/g, " ").trim();
+  if (line.length <= MOST_TITLE) return line;
+  const start = line.slice(0, MOST_TITLE);
+  const end = start.lastIndexOf(" ");
+  // One long word is cut anywhere.
+  return `${start.slice(0, end > MOST_TITLE / 2 ? end : MOST_TITLE - 1).replace(/[\s,;:.(–-]+$/, "")}…`;
+};
+
 const TITLE_SCHEMA = {
   type: "object",
   properties: {
     title: {
       type: "string",
-      description: "The name, in 2 to 9 words. Empty if the student hasn't asked for anything in math yet",
+      description: "The name, in 1 to 5 words and at most 28 characters. Empty if the student hasn't asked for anything in math yet",
     },
   },
   required: ["title"],
@@ -174,9 +187,11 @@ export const nameChat = async (
       instructions: `You name a student's chats with a math tutor, for a list of many. The name says exactly what the student
 asked for, so that they find it again and can tell it from similar ones.
 - A problem: what it asks, with the numbers, letters or names that tell it from others: "Arrange the letters of
-  OCTOPUS", "15% of 80", "Integers t for a triangle t² + 1, 5t + 7, 4t + 4".
+  OCTOPUS", "15% of 80", "Triangle t²+1, 5t+7, 4t+4".
 - A concept or a question: that itself: "What a factorial is", "Why dividing by a fraction flips it".
-- What tells it apart comes first, because long names are cut off after about 35 letters.
+- At most 28 characters, spaces counted: it has to fit on one line of a phone. Leave out what isn't needed to
+  recognize it, such as "problem", "worksheet" or "find the", and keep the numbers that matter: "15% of 80", not
+  "Finding 15 percent of the number 80", and "Area: 3:1 rectangle, P = 48".
 - Only the math. What they say around it, such as a test on Friday or homework, stays out.
 - Plain text with signs such as ², √, ×, π and ½. No LaTeX, no quotation marks, no period at the end.
 - Never the answer, nor how to find it, such as "by rounding". Not a step on the way: only the request.
