@@ -1604,10 +1604,30 @@ const firstStep = (question: Question): Question => {
 const kindsIn = (part: Part): Set<string> =>
   part instanceof Num ? new Set() : new Set([part.kind, ...part.parts.flatMap((x) => [...kindsIn(x)])]);
 
+/** Other ways to ask the same, in the words that the readers know. */
+const REWORDED: [RegExp, string][] = [
+  // "A cube has an edge of 5 cm. What is its volume?"
+  [new RegExp(`^an? (${Object.keys(SHAPES).join("|")}) (?:has|is|with) ([^(]*?)\\. (?:what is |find )?its (${MEASURED_NAMES})\\b(.*)$`), "$3 of a $1 with $2$4"],
+  [/^bases of a trapezoid are (.*?)\. (?:what is |find )?its area$/, "area of a trapezoid with bases of $1"],
+  [/^diagonals of a rhombus are (.*?)\. (?:what is |find )?its area$/, "area of a rhombus with diagonals of $1"],
+  [/^a triangle has angles of (\d+) ?° and (\d+) ?°\./, "two angles of a triangle are $1° and $2°."],
+  [/^it takes (\d+) (\w+) (\d+) (days|hours) to ([^.]+)\./, "$1 $2 $5 in $3 $4."],
+  [/^a show sells (\d+) tickets for (\d+) dollars in all\. (adult tickets cost \d+ dollars,? and child tickets cost \d+ dollars)\./, "$3. $1 tickets cost $2 dollars."],
+  [/^sum of two numbers is (\d+),? and their difference is (\d+)\./, "two numbers add up to $1. one is $2 more than the other."],
+  [/^one class has (\d+) students and a mean score of (\d+)\. another class has (\d+) students and a mean score of (\d+)\./, "on a test, $1 students have a mean score of $2, and $3 others have a mean score of $4."],
+  [/^how many (?:different )?groups of (\d+) can (?:you |i |we )?(?:pick|choose|make|form) from (\d+) (\w+)$/, "choose $1 of $2 $3"],
+  [/^(\d+) people meet,? and every two of them shake hands\b/, "$1 people all shake hands"],
+  [/^(?:in )?how many (?:different )?orders can (\d+) people\b/, "how many ways can $1 people"],
+];
+const reword = (text: string) => {
+  const found = REWORDED.find(([pattern]) => pattern.test(text));
+  return found ? text.replace(...found) : text;
+};
+
 /** What a typed problem asks, or `null` when the text is not a problem. */
 export const readQuestion = (typed: string): Reading | null => {
   if (typed.length > MAX_LENGTH) return null;
-  const text = findRepeating(tidy(typed));
+  const text = findRepeating(reword(tidy(typed)));
   if (!text) return null;
   // "1,000" is one number, but "gcd(100,200)" and "3,013,023" in a sequence are not.
   const joined = /\([\s-]*\d+\s*,|\bterm\b|common|gcd|gcf|hcf|lcm|mean|average|median|range|quartile/.test(text)

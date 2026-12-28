@@ -281,6 +281,21 @@ Deno.test("finds the step to do first when the operations differ", () => {
   }
 });
 
+Deno.test("reads the same question in other words", () => {
+  for (const [one, other] of [
+    ["A cube has an edge of 9 cm. What is its volume?", "What is the volume of a cube with an edge of 9 cm?"],
+    ["The bases of a trapezoid are 8 ft and 14 ft, and its height is 6 ft. What is its area?", "What is the area of a trapezoid with bases of 8 ft and 14 ft and a height of 6 ft?"],
+    ["The diagonals of a rhombus are 6 ft and 18 ft. What is its area?", "What is the area of a rhombus with diagonals of 6 ft and 18 ft?"],
+    ["A triangle has angles of 41° and 63°. How big is its third angle?", "Two angles of a triangle are 41° and 63°. What is the third angle?"],
+    ["The sum of two numbers is 31, and their difference is 7. What is the larger number?", "Two numbers add up to 31. One is 7 more than the other. What is the larger number?"],
+    ["How many different groups of 3 can you pick from 11 people?", "How many ways can you choose 3 of 11 people?"],
+    ["In how many different orders can 6 people stand in a line?", "How many ways can 6 people stand in a line?"],
+  ]) {
+    ok(readQuestion(one)?.question, one);
+    same(readQuestion(one)?.question, readQuestion(other)?.question, one);
+  }
+});
+
 Deno.test("knows what is not a problem", () => {
   for (const typed of [
     "", "12", "squares", "mix", "multiplying by 11", "prime numbers", "x", "5 +", "((((", "1/0",

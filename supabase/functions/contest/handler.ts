@@ -1216,7 +1216,7 @@ export const createHandler = (
     if (topics.some(({ name }) => tricks.get(name)?.hidden !== false))
       throw new Refusal(422, "One of these topics is gone. Please pick again");
     const shuffled = body.shuffled === true;
-    const questions = makeWorksheet(tricks, topics, shuffled);
+    const questions = makeWorksheet(tricks, topics, shuffled, canDraw(body.figures));
     return { account_id: user, subject: "worksheet", level: null, topics, shuffled, questions };
   };
 
