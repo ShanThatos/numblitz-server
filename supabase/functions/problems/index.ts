@@ -1,14 +1,17 @@
 // The public problem API. It returns finished problems only, never a trick's code.
 //
 //   GET /problems                                      is it up?
-//   GET /problems/generate/model/<trick>?amount=20     a quiz
+//   GET /problems/generate/model/<trick>?amount=20     a quiz. The website gets some only for members (402)
 //   GET /problems/search?text=32x25                    the tricks that work on a problem
 //   POST /problems/steps { trick, problems }           how to work out problems, step by step. Only
 //                                                      for someone who has their answers already
 
 import { makeEstimateQuiz } from "../contest/estimate.ts";
+import type { Membership } from "../contest/handler.ts";
 import { solveQuizEstimate } from "../contest/plain.ts";
+import { createRest } from "../contest/rest.ts";
 import { generateQuiz, partsOf, type Trick } from "./generator.ts";
+import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
 import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
@@ -71,6 +74,30 @@ const loadTitles = cachedRows(
   "tricks_view?select=name,title",
   (rows: { name: string; title: string }[]) => new Map(rows.map((x) => [x.name, x.title])),
 );
+
+/** The topics whose practice and quizzes are for members. None while the lock is off. */
+const loadLocked = cachedRows(
+  "tricks_view?select=name&for_members=is.true",
+  (rows: { name: string }[]) => new Set(rows.map(({ name }) => name)),
+);
+/** Without the list everything is open, because quizzes matter more than the lock. */
+const lockedTopics = () =>
+  loadLocked().catch((error) => {
+    console.error("can't read which topics are for members", error);
+    return new Set<string>();
+  });
+
+const isMember = async (request: Request) => {
+  const { userId, send } = createRest(
+    Deno.env.get("SUPABASE_URL") ?? "",
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+  );
+  const account = await userId(request);
+  if (!account) return false;
+  const response = await retry(() => send("rpc/membership_of", { method: "POST", body: { account } }));
+  const [membership] = (await response.json()) as Membership[];
+  return !!(membership?.free_until || membership?.paid_until);
+};
 
 const loadWays = cachedRows(
   "trick_steps?select=code,trick:mathgen_models!inner(name)&trick.hidden=is.false",
@@ -152,6 +179,8 @@ Deno.serve(async (request) => {
     // Hidden tricks are unfinished, or parts of a group.
     const trick = tricks.get(name);
     if (trick?.hidden !== false) return reply({ detail: "Model not found" }, 404);
+    if (await isLockedFor(request, name, lockedTopics, isMember))
+      return reply({ detail: "Practice and quizzes on this topic are for members" }, 402);
     if (isEstimate(trick))
       return reply({ problems: makeEstimateQuiz(name, amount, secureRandomInt) });
     const problems = generateQuiz(partsOf(tricks, name), amount, undefined, (error) =>
