@@ -25,12 +25,13 @@
 
 import { HEADERS, readBody, Refusal, reply } from "../contest/http.ts";
 import type { Mailer } from "../contest/mail.ts";
+import type { Engine, Page } from "./library.ts";
 import { createPermission, type PermissionStore } from "./permission.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
 import { drawProblem } from "./picture.ts";
-import { type Engine, type Notes, solve } from "./solve.ts";
+import { type Notes, solve } from "./solve.ts";
 import { nameChat, sort } from "./sort.ts";
-import { type Message, type Page, teach, transcript } from "./teach.ts";
+import { type Message, teach, transcript } from "./teach.ts";
 
 const MOST_LETTERS = 4000;
 const MOST_MESSAGES = 200;
@@ -97,6 +98,8 @@ export interface Store extends PermissionStore {
   photo(user: string, id: string): Promise<Photo | null>;
   savePhoto(chat: string, id: string, photo: Photo): Promise<void>;
   pages(): Promise<Page[]>;
+  /** What a page teaches, as plain text. */
+  lesson(name: string): Promise<string | null>;
   /** What a try with this pass runs with, or null if the pass isn't good. */
   setupFor(pass: string): Promise<Setup | null>;
 }
@@ -210,7 +213,7 @@ export const createHandler = (
       const solveIt = async () => {
         const newest = transcript(messages.slice(-6));
         const [solved, picture] = await Promise.all([
-          solve(model, engine, newest, photo, timeLeft),
+          solve(model, { pages, engine, lesson: store.lesson }, newest, photo, timeLeft),
           drawProblem(model, newest, photo, timeLeft).catch((error) => {
             // It only helps, so the tutor goes on without it.
             console.error("the problem wasn't drawn", error);

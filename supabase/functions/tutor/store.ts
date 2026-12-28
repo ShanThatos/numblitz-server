@@ -3,9 +3,8 @@
 import { createRest } from "../contest/rest.ts";
 import { retry } from "../problems/retry.ts";
 import type { Access, Chat, Setup, Store } from "./handler.ts";
+import { type Engine, type Lesson, lessonText, type Page } from "./library.ts";
 import type { Photo } from "./model.ts";
-import type { Engine } from "./solve.ts";
-import type { Page } from "./teach.ts";
 
 const CHATS = "tutor_chats?select=id,title,notes,messages";
 const PAGES_MS = 10 * 60_000;
@@ -99,16 +98,23 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     async pages() {
       if (!pages || Date.now() - pages.at > PAGES_MS)
         pages = {
-          rows: await read<Page>("tricks_view?select=name,title,category_name&order=name"),
+          rows: await read<Page>("tricks_view?select=name,title,category_name,inside&order=name"),
           at: Date.now(),
         };
       return pages.rows;
+    },
+    async lesson(name) {
+      // Hidden pages aren't in this view.
+      const found = await readOne<{ lesson: Lesson | null }>(
+        `tricks_view?select=lesson&name=eq.${encodeURIComponent(name)}`,
+      );
+      return found?.lesson ? lessonText(found.lesson) : null;
     },
   };
 };
 
 interface FoundSteps {
-  solutions: ({ steps: { do?: string; math: string[] }[] }[] | null)[];
+  solutions: ({ name?: string; steps: { do?: string; math: string[] }[] }[] | null)[];
 }
 
 /** The function `problems`, as the app uses it. */
@@ -137,10 +143,11 @@ export const createEngine = (supabaseUrl: string): Engine => {
         trick,
         problems: [{ question, units: "", answer: value }],
       }) as FoundSteps;
-      const steps = solutions[0]?.[0]?.steps;
-      return steps?.length
-        ? steps.map((step) => [step.do ?? "", ...step.math].join(" ").trim()).join("\n")
-        : null;
+      // The trick comes first. A second way is there where it is as easy.
+      return solutions[0]?.map(({ name, steps }, i) =>
+        [i && `Or: ${name ?? "another way"}`, ...steps.map((step) => [step.do ?? "", ...step.math].join(" ").trim())]
+          .filter(Boolean).join("\n")
+      ).join("\n") || null;
     },
   };
 };
