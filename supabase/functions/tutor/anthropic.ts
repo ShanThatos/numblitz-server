@@ -31,6 +31,9 @@ export const costOf = (
   return (read * input + usage.output_tokens * output) / 1_000_000;
 };
 
+/** One request, as Anthropic wants it. */
+export type Claude = (body: Anthropic.MessageCreateParamsNonStreaming, timeoutMs: number) => Promise<Anthropic.Message>;
+
 /** Anthropic takes only objects that say that they have nothing else. */
 const closed = (schema: unknown): unknown =>
   Array.isArray(schema)
