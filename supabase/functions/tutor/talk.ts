@@ -295,6 +295,7 @@ export const converse = async (
     });
 
   let isWarned = false;
+  let isAskedToDraw = false;
   for (let i = 0; i < MOST_STEPS; i++) {
     const answer = await ask();
     talk.push({ role: "assistant", content: answer.content });
@@ -308,6 +309,17 @@ export const converse = async (
     }
     const given = jsonIn(answer);
     const word = (x: string) => typeof given[x] === "string" ? (given[x] as string).trim() : "";
+    // Its words would point at a picture that isn't there, as in 3 of 87 replies of a test.
+    if (given.show_drawing === true && !isNew && !isAskedToDraw) {
+      isAskedToDraw = true;
+      console.log("the draft has no drawing");
+      talk.push({
+        role: "user",
+        content: `${UNSENT} You set show_drawing, but you have drawn nothing since your last message, so the student would see no picture. Draw it ` +
+          "with draw and send your reply again. If it needs none, send it without show_drawing and without words about a picture.",
+      });
+      continue;
+    }
     const equations = (Array.isArray(given.equations) ? given.equations as unknown[] : [])
       .filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, MOST_EQUATIONS);
     const shows = given.show_drawing === true && isNew ? picture as Picture | null : null;

@@ -192,6 +192,7 @@ Deno.test("sees each drawing before the student does, and adds to it later", asy
     { tools: [["draw", { adds_to_last: true, about: "With a dot", lines: ["dot (0, 0)"] }]] },
     { ...SAID, show_drawing: true },
     { ...SAID, show_drawing: true },
+    { ...SAID, show_drawing: true },
     { tools: [["draw", { adds_to_last: false, about: "", lines: ["nonsense"] }]] },
     SAID,
   ]);
@@ -201,8 +202,9 @@ Deno.test("sees each drawing before the student does, and adds to it later", asy
   const next = async () => (await send("/say", { chat: id, text: "ok" })).body.messages.at(-1).figure;
   same((await next()).about, "With a dot");
   same(chats.get(id)!.messages[3].figure, draw({ about: "With a dot", lines: [...CIRCLE.lines, "dot (0, 0)"] }));
-  // Without a new one there is nothing to send.
+  // Without a new one there is nothing to send, and it is asked once to draw it.
   same(await next(), undefined);
+  ok(heard(orders[5]).includes("drawn nothing"));
   same(await next(), undefined);
   ok(heard(orders.at(-1)!).includes("can't be drawn"));
 });
@@ -435,6 +437,7 @@ Deno.test("with a pass, a model can be asked one thing", async () => {
   const order = { instructions: "i", text: "t", schema: {}, effort: "low", timeoutMs: 1000 };
   same((await send("/ask", order, null, PASS)).body.answer.say, "hi");
   same(orders[0].messages, [{ role: "user", content: [{ type: "text", text: "t" }] }]);
+  ok(JSON.stringify(orders[0].system).includes('"text":"i"'));
 });
 
 Deno.test("keeps names of chats to one line", () => {

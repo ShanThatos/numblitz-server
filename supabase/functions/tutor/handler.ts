@@ -353,7 +353,7 @@ export const createHandler = (
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
     const { chat, model, teacher = model ?? setup.teacher, instructions = setup.instructions, ...body } = await request.json();
     if (!(await store.mayTest())) throw new Refusal(429, "Today’s limit for tests is reached");
-    if (route === "POST /ask") return { answer: await askOnce(createModel(teacher, spendFor(null)), body as Order) };
+    if (route === "POST /ask") return { answer: await askOnce(createModel(teacher, spendFor(null)), { ...body, instructions } as Order) };
     return goOn(null, { ...setup, teacher, instructions }, chat ?? { messages: [] }, body);
   };
 
