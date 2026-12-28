@@ -42,6 +42,7 @@ const WORDS: [RegExp, string][] = [
   [/\\leq?(?![a-z])|<=/g, "≤"],
   [/\\geq?(?![a-z])|>=/g, "≥"],
   [/\^\s*\{\s*-\s*1\s*\}|⁻¹/g, "^-1"],
+  [/\\[dt]?binom\s*\{(\d+)\}\s*\{(\d+)\}/g, " $1 choose $2 "],
   [/\\overline\s*\{(\d+)\}/g, "~$1"],
   [/\\pmod\s*\{?(\d+)\}?/g, " mod $1"],
   [/\\text\s*\{([^}]*)\}/g, "$1"],
@@ -1628,7 +1629,8 @@ export const readQuestion = (typed: string): Reading | null => {
   if (!result || result.part instanceof Num) return null;
   const { part, first, shown } = result;
   // .4 and 2/5 are the same number, but not the same work.
-  const isDecimal = /\.\d/.test(joined) && ["times", "divide"].includes(part.kind);
+  const isDecimal = /\.\d/.test(joined) &&
+    ["times", "divide", ...(joined.includes("/") ? [] : ["plus", "minus"])].includes(part.kind);
   const also = first
     ? ask("first", first)
     : isDecimal && ask(`decimal_${part.kind}`, ...part.parts);
