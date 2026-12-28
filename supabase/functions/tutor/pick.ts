@@ -9,7 +9,7 @@ import { type Message, transcript } from "./teach.ts";
 export interface Choice {
   /** The whole question, with what a picture shows, because the model sees a photo only once. */
   text: string;
-  /** The id of the small copy of the photo that it is in. */
+  /** The id of the photo that it is in. */
   photo?: string;
 }
 

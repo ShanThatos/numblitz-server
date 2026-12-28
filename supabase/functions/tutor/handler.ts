@@ -4,10 +4,9 @@
 //   GET  /tutor?chat=…                   what this account may do (`access`). With access also a
 //                                        conversation, or the latest, and whether the model can be reached
 //   GET  /tutor/chats                    the names of all conversations, the newest first
-//   GET  /tutor/photo?id=…               the small copy of a photo in a conversation
-//   POST /tutor/say { chat, text, photo, small, again }  the next message. Without `chat` it starts a
-//                                        conversation, whose id the app may choose as `id`. `again` is the
-//                                        large photo of an earlier message
+//   GET  /tutor/photo?id=…               a photo in a conversation
+//   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a
+//                                        conversation, whose id the app may choose as `id`
 //
 // A message is saved before the tutor thinks, so whoever leaves finds it again. Until the answer is there,
 // the last message has `waiting`, and `failed` if none came. Sending it again then takes its place.
@@ -44,8 +43,6 @@ const MOST_LETTERS = 4000;
 const MOST_MESSAGES = 200;
 /** In base64. The app makes photos smaller first. */
 const MOST_PHOTO = 4_000_000;
-/** Of the copy that is kept, in base64: about 1000 pixels wide. */
-const MOST_SMALL = 400_000;
 /** The tutor's first replies can still make the request clearer. After that its name stays. */
 const NAMED_FOR = 3;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -156,15 +153,15 @@ const withoutData = (jpeg: string) => {
 };
 
 /**
- * The copy of a photo that is kept. The app draws it anew, so nothing says where or with what it was
- * taken. One that still has such data isn't kept.
+ * What is kept of a photo: all of it, because small print can't be read in a smaller copy. The app draws
+ * it anew, so nothing says where or with what it was taken. One that still has such data isn't kept.
  */
-const readSmall = (value: unknown): Photo | null => {
+const toKeep = (value: unknown): Photo | null => {
   try {
-    const small = readPhoto(value);
-    if (small?.type !== "image/jpeg" || small.data.length > MOST_SMALL) return null;
-    const data = withoutData(atob(small.data));
-    return /Exif\0|ns\.adobe\.com|Photoshop/.test(data) ? null : { ...small, data: btoa(data) };
+    const photo = readPhoto(value);
+    if (photo?.type !== "image/jpeg") return null;
+    const data = withoutData(atob(photo.data));
+    return /Exif\0|ns\.adobe\.com|Photoshop/.test(data) ? null : { ...photo, data: btoa(data) };
   } catch {
     return null;
   }
@@ -193,14 +190,12 @@ export const createHandler = (
   const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
     title,
-    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices, sent, failed, page, ...message }) => {
+    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices: _____, sent, failed, page, ...message }) => {
       const found = pages.find(({ name }) => name === page);
       const state = stateOf({ ...message, sent, failed });
       return {
         ...message,
         ...(found && { page: found }),
-        // Then the app sends the large photo once more, as `again`, because only a small copy is kept.
-        ...(message.who === "tutor" && choices && { asks_which: true }),
         ...(state && { [state]: true }),
       };
     }),
@@ -231,8 +226,6 @@ export const createHandler = (
     if (!createModel) throw new Refusal(409, "The tutor has no key for its AI model yet");
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const photo = readPhoto(body.photo);
-    /** The photo of an earlier message in its full size. */
-    const again = readPhoto(body.again);
     if (!text && !photo) throw new Refusal(422, "Type something first");
     if (text.length > MOST_LETTERS) throw new Refusal(422, "This message is too long");
     if (chat.messages.length >= MOST_MESSAGES)
@@ -358,10 +351,10 @@ export const createHandler = (
       asked.here = [chosen.text, picked.work].filter(Boolean).join("\n\n");
       asked.choices = picked.choices;
     }
-    // The photo came with an earlier message. Without its copy, the words say what it shows.
+    // The photo came with an earlier message. Without it, the words say what it shows.
     const earlier = photo || !chosen
       ? null
-      : again ?? (user && chosen.photo ? await store.photo(user, chosen.photo).catch(() => null) : null);
+      : user && chosen.photo ? await store.photo(user, chosen.photo).catch(() => null) : null;
     const isAnswered = answering && !chosen;
     const { notes, message, title: name } = await (isAnswered ? answering : answer(asked.here ?? text, photo ?? earlier ?? undefined, true, chosen?.photo ?? photoId));
     return {
@@ -389,8 +382,8 @@ export const createHandler = (
       const isAgain = last.text === text && !!last.has_photo === !!body.photo;
       chat.messages = [...chat.messages.slice(0, -1), ...(isAgain ? [] : [unanswered])];
     }
-    const small = body.photo ? readSmall(body.small) : null;
-    const photoId = small ? crypto.randomUUID() : undefined;
+    const kept = toKeep(body.photo);
+    const photoId = kept ? crypto.randomUUID() : undefined;
     const saveWith = (asked: Message) => ({ ...chat, messages: [...chat.messages, asked] });
     let saved: Message | null = null;
     try {
@@ -398,8 +391,8 @@ export const createHandler = (
         const waiting = saveWith({ ...asked, sent: new Date(now()).toISOString() });
         await (found ? store.save(user, waiting) : store.begin(user, waiting));
         saved = { ...asked };
-        if (small && photoId)
-          await store.savePhoto(chat.id, photoId, small).catch((error) => {
+        if (kept && photoId)
+          await store.savePhoto(chat.id, photoId, kept).catch((error) => {
             // The conversation goes on without it.
             console.error("the photo wasn't kept", error);
           });
