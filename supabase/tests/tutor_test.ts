@@ -4,9 +4,10 @@ import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import { arithmeticIn, givesAway, isSameAnswer, withBlanks, withoutChoices } from "../functions/tutor/answer.ts";
 import { hasClaim } from "../functions/tutor/check.ts";
 import { draw, labelsIn, wordsIn } from "../functions/tutor/drawing.ts";
-import { costOf, createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
-import { createGemini } from "../functions/tutor/gemini.ts";
-import { type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
+import { costOf, createClaude } from "../functions/tutor/anthropic.ts";
+import type { Mail } from "../functions/contest/mail.ts";
+import { type Access, type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
+import type { Permission } from "../functions/tutor/permission.ts";
 import { ModelError, type Order, type Photo, readJson } from "../functions/tutor/model.ts";
 import type { Engine } from "../functions/tutor/solve.ts";
 import { isComparison, namesTopic, SAFE_WORDS } from "../functions/tutor/teach.ts";
@@ -29,7 +30,7 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, sorted = [] as object[], names = [] as string[] } = {}) => {
+const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, sorted = [] as object[], names = [] as string[], access = {} as Record<string, Partial<Access>> } = {}) => {
   const orders: Order[] = [];
   /** What the stronger model was asked. */
   const written: Order[] = [];
@@ -37,9 +38,33 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   const photos = new Map<string, { chat: string; photo: Photo }>();
   const spent: [string | null, number][] = [];
   let asked = 0;
+  const mails: Mail[] = [];
+  const codes = new Map<string, { id: string; account_id: string; email: string; hash: string; sent_at: string; tries: number }>();
+  const permissions = new Map<string, Permission & { confirm_mail?: string }>();
+  const SETUP = { model: "m", teacher: "strong", instructions: "Teach." };
   const store: Store = {
+    addCode: (code) => Promise.resolve(void codes.set(code.id, { ...code, tries: 0 })),
+    forgetCode: (id) => Promise.resolve(void codes.delete(id)),
+    codesSent: (account, email) =>
+      Promise.resolve([...codes.values()].filter((x) => x.account_id === account || x.email === email).map((x) => x.sent_at).reverse()),
+    tryCode: (account, id) => {
+      const code = codes.get(id);
+      return Promise.resolve(code?.account_id === account && code.tries++ < 5 ? code : null);
+    },
+    addPermission: (given) => Promise.resolve(void permissions.set(given.account_id, { ...given, name: "Maya" })),
+    permissionWith: (token) => Promise.resolve([...permissions.values()].find((x) => x.token === token) ?? null),
+    stop: ({ account_id }) => {
+      for (const [id, { user }] of chats) if (user === account_id) chats.delete(id);
+      return Promise.resolve(void permissions.delete(account_id));
+    },
+    unconfirmed: () => Promise.resolve([...permissions.values()].filter((x) => !x.confirm_mail)),
+    confirmed: (account, id) => Promise.resolve(void (permissions.get(account)!.confirm_mail = id)),
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
-    setup: (user) => Promise.resolve(user === OWNER ? { model: "m", teacher: "strong", instructions: "Teach." } : null),
+    access: (user) => {
+      const known = { access: "closed" as const, parent_email: null, name: null, setup: null, ...access[user ?? ""] };
+      const isOpen = user === OWNER || (known.access === "permission" && permissions.has(user!));
+      return Promise.resolve(isOpen ? { ...known, access: "open" as const, setup: SETUP } : known);
+    },
     count: () => Promise.resolve({ reached: asked++ < most ? null : reached, most }),
     mayTest: () => Promise.resolve(mayTest),
     spend: (user, dollars) => Promise.resolve(void spent.push([user, dollars])),
@@ -83,7 +108,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
       }
       : null,
-    () => Promise.resolve({ left: 20, spent: 0 }),
+    { send: (mail) => Promise.resolve({ id: "sent", today: mails.push(mail) }) },
   );
   const send = async (path: string, body?: unknown, user: string | null = OWNER, pass?: string) => {
     const response = await handler(
@@ -95,7 +120,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     );
     return { status: response.status, body: await response.json() };
   };
-  return { send, orders, written, chats, spent };
+  return { send, orders, written, chats, spent, mails, permissions };
 };
 
 Deno.test("for everyone else there is no tutor", async () => {
@@ -122,7 +147,7 @@ Deno.test("solves the problem twice in private, then asks a question", async () 
   ok(orders[2].text.includes("Answer: 144") && orders[2].text.includes("This answer was checked"));
   ok(orders[2].instructions.startsWith("Teach.") && orders[2].instructions.includes("squares: Squares"));
   same([...chats.values()][0].notes?.isSure, true);
-  same((await send("")).body, { is_ready: true, chat: body });
+  same((await send("")).body, { access: "open", is_ready: true, chat: body });
 });
 
 Deno.test("goes on with the same problem without solving it again", async () => {
@@ -190,10 +215,9 @@ Deno.test("tests count apart from what people use", async () => {
 });
 
 Deno.test("knows what an answer cost", () => {
-  const usage = { prompt_tokens: 10_000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 9_000 } };
-  same(costOf("anthropic/claude-haiku-5.5", usage).toFixed(6), "0.000240");
+  const usage = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 9_000, cache_creation_input_tokens: 0 };
+  same(costOf("claude-haiku-5-5", usage).toFixed(6), "0.000240");
   same(costOf("someone/new", usage).toFixed(6), "0.004800");
-  same(costOf("someone/new", { ...usage, cost: 0.5 }), 0.5);
 });
 
 Deno.test("sends only the start and the end of a long conversation", async () => {
@@ -290,7 +314,7 @@ Deno.test("stops at the daily limit, and says what is wrong with the model", asy
   same(status, 424);
   ok(!body.detail.includes("secret"));
   const noKey = start([], { hasKey: false });
-  same((await noKey.send("")).body, { is_ready: false, chat: null });
+  same((await noKey.send("")).body, { access: "open", is_ready: false, chat: null });
   same((await noKey.send("/say", { text: "12 x 12" })).status, 409);
 });
 
@@ -581,43 +605,12 @@ Deno.test("draws a number line, whose numbers give nothing away", () => {
   same(labelsIn({ about: "Only a line", lines: ["numberline 0, 10"] }), "Only a line");
 });
 
-Deno.test("asks a model through the gateway, and lets nobody keep it", async () => {
-  const { sent, send } = fakeFetch(200, {
-    choices: [{ finish_reason: "stop", message: { content: '{"say":"Hi"}' } }],
-  });
-  same(await createGateway("key", "a/b", undefined, send)(ORDER), { say: "Hi" });
-  const [{ headers, body }] = sent;
-  same(headers.Authorization, "Bearer key");
-  same(body.model, "a/b");
-  same(body.providerOptions, { gateway: { zeroDataRetention: true } });
-  ok(JSON.stringify(body.messages).includes("data:image/png;base64,QUJD"));
-  const cut = fakeFetch(200, { choices: [{ finish_reason: "length", message: { content: "{" } }] });
-  same(await reasonOf(createGateway("key", "a/b", undefined, cut.send)(ORDER)), "failed");
-  same(await reasonOf(createGateway("key", "a/b", undefined, fakeFetch(402, {}).send)(ORDER)), "refused");
-  same(await reasonOf(createGateway("key", "a/b", undefined, fakeFetch(429, {}).send)(ORDER)), "busy");
-});
-
-Deno.test("asks Gemini directly, without saving the conversation there", async () => {
-  const { sent, send } = fakeFetch(200, {
-    status: "completed",
-    steps: [
-      { type: "thought" },
-      { type: "model_output", content: [{ type: "text", text: '{"say":"Hi"}' }] },
-    ],
-  });
-  same(await createGemini("key", "gemini", send)(ORDER), { say: "Hi" });
-  same(sent[0].headers["x-goog-api-key"], "key");
-  same(sent[0].body.store, false);
-  ok(!sent[0].url.includes("key"));
-});
-
 Deno.test("puts back backslashes that a model forgot", () => {
   same(readJson('{"say":"$\\frac{1}{2} \\times 3$\\nNext"}'), { say: "$\\frac{1}{2} \\times 3$\nNext" });
 });
 
-Deno.test("with a pass, the credit can be read and the tutor tried without saving", async () => {
+Deno.test("with a pass, the tutor can be tried without saving", async () => {
   const { send, chats } = start([SOLVED, SOLVED, SAID, SAID]);
-  same((await send("/credit", undefined, null, PASS)).body, { left: 20, spent: 0 });
   const { body } = await send("/try", { text: "12 x 12" }, null, PASS);
   same(body.notes.answer, "144");
   same(body.messages[1].insight, "both digits / stuck");
@@ -635,17 +628,11 @@ Deno.test("with a pass, a model can be asked one thing", async () => {
 Deno.test("without a good pass there is nothing to look after", async () => {
   const { send, orders } = start([SOLVED, SOLVED, SAID]);
   for (const [user, pass] of [[OWNER, undefined], [null, undefined], [OWNER, "x"], [null, crypto.randomUUID()]] as const) {
-    same((await send("/credit", undefined, user, pass)).status, 404);
     same((await send("/try", { text: "12 x 12" }, user, pass)).status, 404);
   }
   // A pass is for nothing else.
   same((await send("", undefined, OWNER, PASS)).status, 404);
   same(orders.length, 0);
-});
-
-Deno.test("reads the credit as numbers", async () => {
-  const send = () => Promise.resolve(Response.json({ balance: "19.50", token_pass: null, total_used: "0.50" }));
-  same(await readGatewayCredit("key", send as typeof fetch), { left: 19.5, spent: 0.5 });
 });
 
 Deno.test("notices the answer at once, and links a page only then", async () => {
@@ -678,4 +665,87 @@ Deno.test("doesn't say what it won't do", async () => {
   const asks = { ...SAID, say: "Yes, 144. I can’t tell yet how you got it." };
   const other = start([SOLVED, SOLVED, asks]);
   same((await other.send("/say", { text: "12 x 12? 144" })).body.messages.at(-1).text, asks.say);
+});
+
+const CHILD = "00000000-0000-4000-8000-000000000001";
+const NOBODY = { access: { "": { access: "member" as const }, guest: { access: "member" as const } } };
+
+Deno.test("everyone but members only hears that the tutor is for members", async () => {
+  const { send, orders } = start([], NOBODY);
+  same((await send("", undefined, null)).body, { access: "member" });
+  same((await send("", undefined, "guest")).body, { access: "member" });
+  same((await send("/say", { text: "12 x 12" }, null)).status, 401);
+  same((await send("/say", { text: "12 x 12" }, "guest")).status, 402);
+  same((await send("/permission/code", { email: "a@b.c" }, "guest")).status, 402);
+  same(orders.length, 0);
+});
+
+Deno.test("a member gets in with a parent's yes, and out when it is taken back", async () => {
+  const parent = { access: "permission" as const, parent_email: "parent@x.test", name: "Maya" };
+  const { send, mails, permissions, chats } = start([SOLVED, SOLVED, SAID], { access: { [CHILD]: parent } });
+  same((await send("", undefined, CHILD)).body, parent);
+  same((await send("/say", { text: "12 x 12" }, CHILD)).status, 403);
+  // The parent's address is known, so the student can't name another.
+  const { id } = (await send("/permission/code", { email: "child@x.test" }, CHILD)).body;
+  same([mails.length, mails[0].to], [1, "parent@x.test"]);
+  for (const words of ["Maya", "Anthropic", "30 days", "parent or guardian", "take back", "numblitz.app/privacy"])
+    ok(mails[0].text.includes(words), words);
+  same((await send("/permission/code", {}, CHILD)).status, 429);
+  const code = mails[0].subject.slice(-6);
+  same((await send("/permission/enter", { id, code: "x" }, CHILD)).status, 422);
+  same((await send("/say", { text: "12 x 12" }, CHILD)).status, 403);
+  same((await send("/permission/enter", { id, code }, CHILD)).body, { agreed: true });
+  // When the first answer got lost.
+  same((await send("/permission/enter", { id, code }, CHILD)).body, { agreed: true });
+  same((await send("/say", { text: "12 x 12" }, CHILD)).status, 200);
+
+  await send("/chores", {}, null);
+  await send("/chores", {}, null);
+  same([mails.length, mails[1].to], [2, "parent@x.test"]);
+  const { token } = permissions.get(CHILD)!;
+  ok(mails[1].text.includes(`/tutor/permission?token=${token}`));
+  same((await send(`/permission?token=${token}`, undefined, null)).body, { name: "Maya" });
+  same((await send("/permission/stop", { token }, null)).body, { stopped: true });
+  same(chats.size, 0);
+  same((await send("", undefined, CHILD)).body.access, "permission");
+  same((await send("/permission/stop", { token }, null)).status, 404);
+});
+
+Deno.test("a code can be tried five times, and only by its account", async () => {
+  const access = { access: "permission" as const };
+  const other = "00000000-0000-4000-8000-000000000002";
+  const { send, mails } = start([], { access: { [CHILD]: access, [other]: access } });
+  same((await send("/permission/code", { email: "no address" }, CHILD)).status, 422);
+  const { id } = (await send("/permission/code", { email: " Parent@x.test " }, CHILD)).body;
+  same(mails[0].to, "parent@x.test");
+  const code = mails[0].subject.slice(-6);
+  same((await send("/permission/enter", { id, code }, other)).status, 410);
+  for (let i = 0; i < 5; i++) same((await send("/permission/enter", { id, code: "000" }, CHILD)).status, 422);
+  same((await send("/permission/enter", { id, code }, CHILD)).status, 410);
+});
+
+Deno.test("asks Claude directly", async () => {
+  const usage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 0 };
+  const answer = (stop_reason: string, text = '{"say":"Hi"}') => ({
+    id: "msg", type: "message", role: "assistant", model: "claude-sonnet-5-6", stop_reason, usage,
+    content: [{ type: "thinking", thinking: "", signature: "" }, { type: "text", text }],
+  });
+  const claude = (status: number, body: object, spend?: (dollars: number) => Promise<void>) => {
+    const { sent, send } = fakeFetch(status, body);
+    return { sent, model: createClaude("key", "anthropic/claude-sonnet-5.6", spend, send) };
+  };
+  const spent: number[] = [];
+  const { sent, model } = claude(200, answer("end_turn"), (dollars) => Promise.resolve(void spent.push(dollars)));
+  same(await model(ORDER), { say: "Hi" });
+  const [{ body, url }] = sent;
+  ok(url.startsWith("https://api.anthropic.com/v1/messages"));
+  same(body.model, "claude-sonnet-5-6");
+  same(body.system, [{ type: "text", text: "Teach.", cache_control: { type: "ephemeral" } }]);
+  ok(JSON.stringify(body.messages).includes('{"type":"base64","media_type":"image/png","data":"QUJD"}'));
+  same(body.output_config, { effort: "low", format: { type: "json_schema", schema: { type: "object" } } });
+  same(spent, [costOf("claude-sonnet-5-6", usage)]);
+  same(spent[0].toFixed(4), "0.0060");
+  same(await reasonOf(claude(200, answer("refusal")).model(ORDER)), "failed");
+  same(await reasonOf(claude(400, { error: { message: "credit balance is too low" } }).model(ORDER)), "refused");
+  same(await reasonOf(claude(429, {}).model(ORDER)), "busy");
 });

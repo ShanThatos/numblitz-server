@@ -2,7 +2,7 @@
 
 import { createRest } from "../contest/rest.ts";
 import { retry } from "../problems/retry.ts";
-import type { Chat, Setup, Store } from "./handler.ts";
+import type { Access, Chat, Setup, Store } from "./handler.ts";
 import type { Photo } from "./model.ts";
 import type { Engine } from "./solve.ts";
 import type { Page } from "./teach.ts";
@@ -11,16 +11,49 @@ const CHATS = "tutor_chats?select=id,title,notes,messages";
 const PAGES_MS = 10 * 60_000;
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const { send, read, readOne, change, userId } = createRest(supabaseUrl, serviceKey);
+  const { send, read, readOne, change, remove, userId } = createRest(supabaseUrl, serviceKey);
   let pages: { rows: Page[]; at: number } | null = null;
   return {
     userId,
-    setup: async (account) => {
+    access: async (account) => {
       const response = await retry(() =>
-        send("rpc/tutor_setup_of", { method: "POST", body: { account } })
+        send("rpc/tutor_access_of", { method: "POST", body: { account } })
       );
-      return ((await response.json()) as Setup[]).at(0) ?? null;
+      const [{ access, parent_email, name, ...setup }] = (await response.json()) as (Omit<Access, "setup"> & Setup)[];
+      return { access, parent_email, name, setup: access === "open" ? setup : null };
     },
+    addCode: async (body) => void (await send("tutor_codes", { method: "POST", body })),
+    forgetCode: (id) => remove(`tutor_codes?id=eq.${id}`),
+    codesSent: async (account, email) => {
+      const since = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+      const either = `(account_id.eq.${account},email.eq."${encodeURIComponent(email)}")`;
+      const sent = await read<{ sent_at: string }>(
+        `tutor_codes?select=sent_at&or=${either}&sent_at=gt.${since}&order=sent_at.desc`,
+      );
+      return sent.map(({ sent_at }) => sent_at);
+    },
+    tryCode: async (account, code) =>
+      (await (await send("rpc/try_tutor_code", { method: "POST", body: { account, code } })).json())[0] ?? null,
+    addPermission: async (body) =>
+      void (await retry(() =>
+        send("tutor_permissions?on_conflict=account_id", {
+          method: "POST",
+          body: { ...body, confirm_mail: null },
+          prefer: "resolution=merge-duplicates",
+        })
+      )),
+    permissionWith: async (token) =>
+      (await (await retry(() => send("rpc/tutor_permission_with", { method: "POST", body: { token } }))).json())[0] ??
+        null,
+    async stop({ account_id }) {
+      // The permission last, so that the link still works if something goes wrong before.
+      await remove(`tutor_chats?account_id=eq.${account_id}`);
+      await remove(`tutor_permissions?account_id=eq.${account_id}`);
+    },
+    unconfirmed: async (most) =>
+      (await send("rpc/unconfirmed_tutor_permissions", { method: "POST", body: { most } })).json(),
+    confirmed: (account, confirm_mail) =>
+      change(`tutor_permissions?account_id=eq.${account}`, { confirm_mail }),
     count: async (account) =>
       (await (await send("rpc/count_tutor_message", { method: "POST", body: { account } })).json())[0],
     mayTest: async () => await (await send("rpc/may_test_tutor", { method: "POST", body: {} })).json(),

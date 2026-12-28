@@ -1,8 +1,10 @@
-// A tutor for competition math, which guides a student with questions. It is being tried out, so only
-// the accounts in private.tutor_setup have it. For everyone else it doesn't exist: every request gets
-// the same 404.
+// A tutor for competition math, which guides a student with questions. It is for members, once a parent
+// has said yes: see permission.ts. The database function `tutor_access_of` decides who gets in. While
+// private.tutor_setup says that the tutor isn't open, it doesn't exist for anyone but the accounts named
+// there: every request gets the same 404.
 //
-//   GET  /tutor?chat=…                   a conversation, or the latest, and whether the model can be reached
+//   GET  /tutor?chat=…                   what this account may do (`access`). With access also a
+//                                        conversation, or the latest, and whether the model can be reached
 //   GET  /tutor/chats                    the names of all conversations, the newest first
 //   GET  /tutor/photo?id=…               the small copy of a photo in a conversation
 //   POST /tutor/say { chat, text, photo, small }  the next message. Without `chat` it starts a conversation
@@ -11,18 +13,20 @@
 // sort.ts finds out, before the tutor's words are used, and the answer has `new_chat` with what to ask in
 // a new conversation.
 //
-// Nothing here deletes a conversation (the owner's wish, December 2026). Deleting the account does, with
-// its photos. To remove one when a parent asks, delete its row in tutor_chats.
+// A student can't delete a conversation (the owner's wish, December 2026). Deleting the account does it,
+// and so does a parent who takes the permission back. To remove one when a parent asks, delete its row in
+// tutor_chats.
 //
 // Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
 //
-//   GET  /tutor/credit                   what is left to spend on the model
 //   POST /tutor/try { chat, text, photo, teacher }  like `say`, but saves nothing and shows its notes
 //   POST /tutor/ask { model, … }         one `Order` to a model, to try new words before a deploy
 //
-// No student may use it yet: the makers of the models have rules about children, and so does the law.
+// The makers and sellers of the models have rules about children, and so does the law: see anthropic.ts.
 
+import type { Mailer } from "../contest/mail.ts";
+import { createPermission, type PermissionStore } from "./permission.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
 import { drawProblem } from "./picture.ts";
 import { type Engine, type Notes, solve } from "./solve.ts";
@@ -50,6 +54,20 @@ export interface Setup {
   instructions: string;
 }
 
+/**
+ * `closed` is for a tutor that isn't open yet, `member` for someone without the membership, and
+ * `permission` for a member whose parent hasn't said yes.
+ */
+export interface Access {
+  access: "closed" | "member" | "permission" | "open";
+  /** The parent's address, if one signed up a student. */
+  parent_email: string | null;
+  /** The student's first name, if we know it. */
+  name: string | null;
+  /** Only with access. */
+  setup: Setup | null;
+}
+
 export interface Chat {
   id: string;
   title: string;
@@ -57,10 +75,10 @@ export interface Chat {
   messages: Message[];
 }
 
-export interface Store {
+export interface Store extends PermissionStore {
   userId(request: Request): Promise<string | null>;
-  /** Null for accounts that don't have the tutor. */
-  setup(user: string): Promise<Setup | null>;
+  /** Null for someone who isn't signed in. */
+  access(user: string | null): Promise<Access>;
   /** Counts one message of an account. `reached` says which limit of today doesn't allow it. */
   count(user: string): Promise<{ reached: "messages" | "dollars" | null; most: number }>;
   /** Tests, which use a pass, have a limit of their own. */
@@ -137,9 +155,11 @@ export const createHandler = (
   engine: Engine,
   /** Null without a key. */
   createModel: ((name: string, spend: (dollars: number) => Promise<void>) => Model) | null,
-  readCredit: (() => Promise<unknown>) | null = null,
+  mailer: Mailer | null = null,
   now = Date.now,
 ) => {
+  const permission = createPermission(store, mailer, (status, message) => new Refusal(status, message), now);
+
   /** What the app may see: neither the answer nor what the tutor thinks of the student. */
   const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
@@ -282,9 +302,8 @@ export const createHandler = (
 
   const lookAfter = async (route: string, pass: string, request: Request) => {
     const user = isId(pass) ? await store.holder(pass) : null;
-    const setup = user && await store.setup(user);
+    const setup = user && (await store.access(user)).setup;
     if (!user || !setup) return null;
-    if (route === "GET /credit" && readCredit) return readCredit();
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
     const { chat, model = setup.model, teacher = setup.teacher, ...body } = await request.json();
     if (!(await store.mayTest())) throw new Refusal(429, "Today’s limit for tests is reached");
@@ -305,14 +324,44 @@ export const createHandler = (
         const answer = await lookAfter(`${request.method} ${path}`, pass, request);
         return answer ? reply(answer) : nothing();
       }
+      const readBody = async () => {
+        const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+        if (typeof body !== "object" || body === null) throw new Refusal(422, "The message can’t be read");
+        return body;
+      };
+      const route = `${request.method} ${path}`;
+      if (route === "POST /chores") {
+        await permission.sendConfirms();
+        return reply({ done: true });
+      }
+      if (route === "GET /permission" || route === "POST /permission/stop") {
+        const token = request.method === "GET" ? url.searchParams.get("token") : (await readBody()).token;
+        if (!isId(token)) throw new Refusal(404, "This link no longer works");
+        return reply(await (request.method === "GET" ? permission.show(token) : permission.stop(token)));
+      }
       const user = await store.userId(request);
-      const setup = user && await store.setup(user);
-      if (!user || !setup) return nothing();
+      const { access, setup, ...parent } = await store.access(user);
+      if (access === "closed") return nothing();
+      if (!user || !setup) {
+        if (route === "GET ") return reply({ access, ...(access === "permission" && parent) });
+        if (!user) throw new Refusal(401, "Sign in first");
+        if (access !== "permission") throw new Refusal(402, "The tutor is for members");
+        if (route === "POST /permission/code")
+          return reply(await permission.sendCode(user, parent, (await readBody()).email));
+        if (route === "POST /permission/enter") {
+          const { id, code } = await readBody();
+          if (!isId(id)) throw new Refusal(422, "An id is missing");
+          return reply(await permission.enter(user, id, code));
+        }
+        throw new Refusal(403, "First a parent has to give permission");
+      }
 
+      // The first answer got lost, and the app sent the code again.
+      if (route === "POST /permission/enter") return reply({ agreed: true });
       if (request.method === "GET" && !path) {
         const id = url.searchParams.get("chat");
         const [chat, pages] = await Promise.all([id ? read(user, id) : store.latest(user), store.pages()]);
-        return reply({ is_ready: !!createModel, chat: chat && show(chat, pages) });
+        return reply({ access, is_ready: !!createModel, chat: chat && show(chat, pages) });
       }
       if (request.method === "GET" && path === "/chats") return reply(await store.chats(user));
       if (request.method === "GET" && path === "/photo") {
@@ -321,9 +370,7 @@ export const createHandler = (
         return photo ? reply(photo) : nothing();
       }
       if (request.method !== "POST" || path !== "/say") return nothing();
-      const body = await request.json().catch(() => null) as Record<string, unknown> | null;
-      if (typeof body !== "object" || body === null) throw new Refusal(422, "The message can’t be read");
-      return reply(await say(user, setup, body));
+      return reply(await say(user, setup, await readBody()));
     } catch (error) {
       if (error instanceof Refusal) return reply({ detail: error.message }, error.status);
       console.error(path, error);

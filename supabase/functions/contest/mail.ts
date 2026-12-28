@@ -35,7 +35,7 @@ const escape = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
 /** Plain on purpose: Gmail filed an email with a button under Promotions. */
-const write = (
+export const write = (
   { code, paragraphs, links, ...mail }: Pick<Mail, "key" | "to" | "subject" | "headers"> & {
     code?: string;
     paragraphs: string[];
