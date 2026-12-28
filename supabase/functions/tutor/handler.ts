@@ -5,7 +5,8 @@
 //                                        conversation, or the latest, and whether the model can be reached
 //   GET  /tutor/chats                    the names of all conversations, the newest first
 //   GET  /tutor/photo?id=…               the small copy of a photo in a conversation
-//   POST /tutor/say { chat, text, photo, small }  the next message. Without `chat` it starts a conversation
+//   POST /tutor/say { chat, text, photo, small, again }  the next message. Without `chat` it starts a
+//                                        conversation. `again` is the large photo of an earlier message
 //
 // A conversation is about one request. A message that brings something new isn't answered there:
 // sort.ts finds out, before the tutor's words are used, and the answer has `new_chat` with what to ask in
@@ -30,6 +31,7 @@ import { createPermission, type PermissionStore } from "./permission.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
 import { pick, PICK_TITLE, PICK_WORDS } from "./pick.ts";
 import { drawProblem } from "./picture.ts";
+import type { See } from "./see.ts";
 import { type Notes, solve } from "./solve.ts";
 import { nameChat, shorten, sort } from "./sort.ts";
 import { type Message, teach, transcript } from "./teach.ts";
@@ -169,6 +171,8 @@ export const createHandler = (
   createModel: ((name: string, spend: (dollars: number) => Promise<void>) => Model) | null,
   mailer: Mailer | null = null,
   now = Date.now,
+  /** Without it, nobody looks at the drawings. */
+  see: See | null = null,
 ) => {
   const permission = createPermission(store, mailer, (status, message) => new Refusal(status, message), now);
 
@@ -176,9 +180,14 @@ export const createHandler = (
   const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
     title,
-    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices: _____, page, ...message }) => {
+    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices, page, ...message }) => {
       const found = pages.find(({ name }) => name === page);
-      return { ...message, ...(found && { page: found }) };
+      return {
+        ...message,
+        ...(found && { page: found }),
+        // Then the app sends the large photo once more, as `again`, because only a small copy is kept.
+        ...(message.who === "tutor" && choices && { asks_which: true }),
+      };
     }),
   });
 
@@ -205,6 +214,8 @@ export const createHandler = (
     if (!createModel) throw new Refusal(409, "The tutor has no key for its AI model yet");
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const photo = readPhoto(body.photo);
+    /** The photo of an earlier message in its full size. */
+    const again = readPhoto(body.again);
     if (!text && !photo) throw new Refusal(422, "Type something first");
     if (text.length > MOST_LETTERS) throw new Refusal(422, "This message is too long");
     if (chat.messages.length >= MOST_MESSAGES)
@@ -235,27 +246,34 @@ export const createHandler = (
     picking?.catch(() => {});
 
     /** The tutor's words, which know nothing of what was sent elsewhere. */
-    const answer = async (here: string, photo?: Photo, isCounted = true) => {
+    const answer = async (here: string, photo?: Photo, isCounted = true, from = photoId) => {
       const messages = [...known, { ...asked, text: here }];
+      // Solving from a photo costs more, so that waits until it is clear that there is one question.
+      if (!isCounted && photo && (await picking)?.choices.length) return { notes: null, message: null, title: null };
       const solveIt = async () => {
         const newest = transcript(messages.slice(-6));
         const [solved, picture] = await Promise.all([
-          solve(model, { pages, engine, lesson: store.lesson }, newest, photo, timeLeft),
-          drawProblem(model, newest, photo, timeLeft).catch((error) => {
+          // The cheap model often misreads a figure, and then needs longer because its tries disagree.
+          solve(photo ? teacher : model, { pages, engine, lesson: store.lesson }, newest, photo, timeLeft),
+          drawProblem(teacher, newest, photo, timeLeft, see).catch((error) => {
             // It only helps, so the tutor goes on without it.
             console.error("the problem wasn't drawn", error);
             return null;
           }),
         ]);
-        return solved && { ...solved, ...(picture && { picture }) };
+        return solved && { ...solved, ...(picture && { picture }), ...(photo && from && { photo: from }) };
       };
       const naming = told < NAMED_FOR
         ? nameChat(model, title, chat.notes?.problem, messages, photo, timeLeft)
         : null;
       const notes = chat.notes ?? await solveIt();
+      // Its figure is needed again, such as when the student says that a drawing is wrong.
+      const earlier = user && !photo && notes?.picture && notes.photo
+        ? await store.photo(user, notes.photo).catch(() => null)
+        : null;
       // For several questions at once these words would be thrown away.
       if (!isCounted && (await picking)?.choices.length) return { notes, message: null, title: null };
-      const { message } = await teach(model, teacher, setup.instructions, notes, messages, pages, photo, timeLeft);
+      const { message } = await teach(model, teacher, setup.instructions, notes, messages, pages, photo ?? earlier ?? undefined, timeLeft, see);
       return { notes, message, title: await naming };
     };
 
@@ -323,11 +341,11 @@ export const createHandler = (
       asked.choices = picked.choices;
     }
     // The photo came with an earlier message. Without its copy, the words say what it shows.
-    const earlier = user && !photo && chosen?.photo
-      ? await store.photo(user, chosen.photo).catch(() => null)
-      : null;
+    const earlier = photo || !chosen
+      ? null
+      : again ?? (user && chosen.photo ? await store.photo(user, chosen.photo).catch(() => null) : null);
     const isAnswered = answering && !chosen;
-    const { notes, message, title: name } = await (isAnswered ? answering : answer(asked.here ?? text, photo ?? earlier ?? undefined));
+    const { notes, message, title: name } = await (isAnswered ? answering : answer(asked.here ?? text, photo ?? earlier ?? undefined, true, chosen?.photo ?? photoId));
     return {
       title: shorten(name ?? (told && title || asked.here || text || title || "Photo")),
       notes,

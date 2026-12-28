@@ -3,7 +3,7 @@
 // Many who sell the same models don't: read their rules before changing this.
 
 import Anthropic, { type ClientOptions } from "npm:@anthropic-ai/sdk@1.25.0";
-import { type Model, ModelError, readJson } from "./model.ts";
+import { type Model, ModelError, type Photo, readJson } from "./model.ts";
 
 /** So that one answer can't cost much. It counts what the model thinks too. */
 const MOST_TOKENS = 16_000;
@@ -42,6 +42,11 @@ const closed = (schema: unknown): unknown =>
     }
     : schema;
 
+const imageOf = ({ type, data }: Photo) => ({
+  type: "image" as const,
+  source: { type: "base64" as const, media_type: type as Anthropic.Base64ImageSource["media_type"], data },
+});
+
 export const createClaude = (
   key: string,
   name: string,
@@ -52,7 +57,7 @@ export const createClaude = (
   const client = new Anthropic({ apiKey: key, maxRetries: 0, ...(send && { fetch: send }) });
   // private.tutor_setup has the names that Vercel used, such as "anthropic/claude-sonnet-5.6".
   const model = name.replace(/^anthropic\//, "").replaceAll(".", "-");
-  return async ({ instructions, text, photo, schema, effort, timeoutMs }) => {
+  return async ({ instructions, text, photo, drawing, schema, effort, timeoutMs }) => {
     let answer: Anthropic.Message;
     try {
       answer = await client.messages.create({
@@ -64,16 +69,8 @@ export const createClaude = (
           role: "user",
           content: [
             { type: "text", text },
-            ...(photo
-              ? [{
-                type: "image" as const,
-                source: {
-                  type: "base64" as const,
-                  media_type: photo.type as Anthropic.Base64ImageSource["media_type"],
-                  data: photo.data,
-                },
-              }]
-              : []),
+            ...(photo ? [...(drawing ? [{ type: "text" as const, text: "THE STUDENT'S PHOTO" }] : []), imageOf(photo)] : []),
+            ...(drawing ? [{ type: "text" as const, text: "THE DRAWING" }, imageOf(drawing)] : []),
           ],
         }],
         output_config: {

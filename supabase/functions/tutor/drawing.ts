@@ -561,6 +561,49 @@ export const labelsIn = ({ about, lines }: Sketch) => {
   }
 };
 
+/**
+ * How the circles in a drawing overlap, for the model that looks at it: three that almost share a middle look to it
+ * as if they did. Null if no two of them cross.
+ */
+export const overlapsIn = ({ items }: Figure): string | null => {
+  const circles = items.flatMap((x) => x.type === "circle" ? [x] : []).slice(0, 6);
+  type Circle = (typeof circles)[number];
+  const isIn = ([x, y]: Point, { center, radius }: Circle) => Math.hypot(x - center[0], y - center[1]) < radius;
+  const nameOf = (x: Circle) => `the circle around (${x.center.map((n) => Math.round(n * 100) / 100).join(", ")})`;
+  /** The width of what two share, as a part of the smaller one's width. Null if they don't cross. */
+  const shareOf = (a: Circle, b: Circle) => {
+    const far = Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]);
+    return far < a.radius + b.radius && far > Math.abs(a.radius - b.radius)
+      ? (a.radius + b.radius - far) / (2 * Math.min(a.radius, b.radius))
+      : null;
+  };
+  const pairs = circles.flatMap((a, i) => circles.slice(i + 1).map((b) => ({ a, b, share: shareOf(a, b) })));
+  if (!pairs.some((x) => x.share !== null)) return null;
+  const areCrossing = (a: Circle, b: Circle) => pairs.some((x) => x.a === a && x.b === b && x.share !== null);
+  const threes = circles.flatMap((a, i) =>
+    circles.slice(i + 1).flatMap((b, j) => circles.slice(i + j + 2).map((c) => [a, b, c]))
+  ).filter(([a, b, c]) => areCrossing(a, b) && areCrossing(a, c) && areCrossing(b, c));
+  /** Of 60 by 60 places over the first one, those that all three have. */
+  const middleOf = ([a, ...others]: Circle[]) =>
+    Array.from({ length: 3600 }, (_, i): Point => [
+      a.center[0] + a.radius * ((i % 60) / 29.5 - 1),
+      a.center[1] + a.radius * (Math.floor(i / 60) / 29.5 - 1),
+    ]).filter((p) => [a, ...others].every((x) => isIn(p, x))).length / 3600 * 4 / Math.PI;
+  return [
+    ...pairs.map(({ a, b, share }) =>
+      `${nameOf(a)} and ${nameOf(b)} ${
+        share === null ? "don't cross" : `share an area ${Math.round(share * 100)}% as wide as a circle${share < 0.15 ? ", too thin to see or write in" : ""}`
+      }`
+    ),
+    ...threes.map((x) => {
+      const middle = middleOf(x);
+      return middle < 0.02
+        ? "NO area is inside all three circles. There is no middle"
+        : `the middle, inside all three, is ${Math.round(middle * 100)}% of a circle`;
+    }),
+  ].join("; ");
+};
+
 /** For the model. */
 export const HOW_TO_DRAW = `HOW TO WRITE A DRAWING
 Each line gives something a name, or draws one thing. Names, + - * / **, lists, x[0] and "for" work as in
@@ -591,7 +634,9 @@ shaded a, b, c, ...      its inside. shaded [a, b, c], [d, e, f] leaves the seco
                     shaded ("circle", p, r) is a disk, shaded ("pie", p, r, from, to) a piece of it.
                     They can be holes too: the gap between three touching circles with the centers a, b, c is
                     shaded [a, b, c], ("pie", a, 1, 0, 60), ("pie", b, 1, 120, 180), ("pie", c, 1, 240, 300)
-circle p, r         arc p, r, from, to   counterclockwise
+circle p, r         Two sets: circles of radius 2 around (-1.2, 0) and (1.2, 0). Three sets, with an area that all share:
+                    around (0, 1.4), (-1.2, -0.7) and (1.2, -0.7)
+arc p, r, from, to   counterclockwise
 dot p, ...          ring p, ...   an empty dot
 crossed p, ...      a cross over each point, for what is taken away
 corner a, b, c      the mark of a right angle at b, the point in the middle
