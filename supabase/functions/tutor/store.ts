@@ -42,6 +42,9 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           prefer: "resolution=merge-duplicates",
         })
       )),
+    parentOf: async (account) =>
+      (await readOne<{ parent_email: string }>(`tutor_permissions?select=parent_email&account_id=eq.${account}`))
+        ?.parent_email ?? null,
     permissionWith: async (token) =>
       (await (await retry(() => send("rpc/tutor_permission_with", { method: "POST", body: { token } }))).json())[0] ??
         null,
@@ -101,6 +104,11 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       )),
     note: async (user) => (await readOne<{ note: string }>(`tutor_notes?select=note&account_id=eq.${user}`))?.note ?? null,
     saveNote: (user, note) => change(`tutor_notes?account_id=eq.${user}`, { note, updated_at: new Date().toISOString() }),
+    async clear(user) {
+      // The note last, because an answer on its way saves one only while its conversation is there.
+      await remove(`tutor_chats?account_id=eq.${user}`);
+      await change(`tutor_notes?account_id=eq.${user}`, { note: "", updated_at: new Date().toISOString() });
+    },
     setupFor: async (pass) =>
       (await (await send("rpc/tutor_setup_for", { method: "POST", body: { pass } })).json())[0] ?? null,
     async pages() {
