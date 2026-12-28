@@ -22,6 +22,7 @@ export const TERMS = 1;
 export const PHOTO_DAYS = 30;
 
 const SITE = "https://numblitz.app";
+const SUPPORT = "support@numblitz.app";
 const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
 const MOST_CODES_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
@@ -80,6 +81,8 @@ export const permissionMail = (
       `you are the parent or guardian and that ${who} may use the tutor.`,
       ...kept(who),
       "You can take back your permission and have the chats and photos deleted at any time.",
+      `If you don't want ${who} to use the tutor at all, email ${SUPPORT} and we will turn it off, so that ` +
+      "a new code can't open it.",
       "If this wasn't you, or you don't agree, do nothing. Without the code, the tutor stays closed, we " +
       "collect nothing more for it, and we delete this request within 2 days. Our email service deletes its " +
       "copy of this email after 30 days.",

@@ -698,7 +698,7 @@ Deno.test("a member gets in with a parent's yes, and out when it is taken back",
   // The parent's address is known, so the student can't name another.
   const { id } = (await send("/permission/code", { email: "child@x.test" }, CHILD)).body;
   same([mails.length, mails[0].to], [1, "parent@x.test"]);
-  for (const words of ["Maya", "Anthropic", "30 days", "parent or guardian", "take back", "numblitz.app/privacy"])
+  for (const words of ["Maya", "Anthropic", "30 days", "parent or guardian", "take back", "support@numblitz.app", "numblitz.app/privacy"])
     ok(mails[0].text.includes(words), words);
   same((await send("/permission/code", {}, CHILD)).status, 429);
   const code = mails[0].subject.slice(-6);
@@ -719,6 +719,26 @@ Deno.test("a member gets in with a parent's yes, and out when it is taken back",
   same(chats.size, 0);
   same((await send("", undefined, CHILD)).body.access, "permission");
   same((await send("/permission/stop", { token }, null)).status, 404);
+});
+
+Deno.test("no code opens a tutor that a parent had turned off", async () => {
+  const { send, mails, orders } = start([], { access: { [CHILD]: { access: "off", parent_email: "parent@x.test" } } });
+  same((await send("", undefined, CHILD)).body, {
+    access: "permission", parent_email: null, name: null, is_off: true,
+  });
+  const id = crypto.randomUUID();
+  const asks: [string, object?][] = [
+    ["/permission/code", { email: "child@x.test" }],
+    ["/permission/enter", { id, code: "000000" }],
+    ["/say", { text: "12 x 12" }],
+    ["/chats"],
+  ];
+  for (const [path, body] of asks) {
+    const { status, body: { detail } } = await send(path, body, CHILD);
+    same(status, 403);
+    ok(detail.includes("support@numblitz.app"), detail);
+  }
+  same([mails.length, orders.length], [0, 0]);
 });
 
 Deno.test("a code can be tried five times, and only by its account", async () => {
