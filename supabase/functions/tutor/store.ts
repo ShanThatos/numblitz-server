@@ -45,6 +45,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     parentOf: async (account) =>
       (await readOne<{ parent_email: string }>(`tutor_permissions?select=parent_email&account_id=eq.${account}`))
         ?.parent_email ?? null,
+    changeParent: async (account, email) =>
+      void (await retry(() => send("rpc/change_parent_email", { method: "POST", body: { account, email } }))),
     permissionWith: async (token) =>
       (await (await retry(() => send("rpc/tutor_permission_with", { method: "POST", body: { token } }))).json())[0] ??
         null,
