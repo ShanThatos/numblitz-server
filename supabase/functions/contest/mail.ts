@@ -73,28 +73,35 @@ interface SentCode {
   code: string;
 }
 
-interface SignUp {
+interface Registration {
   name: string;
   grade: number;
   email: string;
+  /** Whether the student's account was there before. Only older iPhone apps ask without one. */
+  hasAccount: boolean;
 }
 
 /** Everything the law wants a parent to know before the yes, so check it before making it shorter. */
-export const codeMail = ({ name, grade, email }: SignUp, { id, code }: SentCode): Mail =>
+export const codeMail = ({ name, grade, email, hasAccount }: Registration, { id, code }: SentCode): Mail =>
   write({
     key: `code-${id}`,
     to: email,
-    subject: `Your NumBlitz code is ${code}`,
+    // Many parents got a code for the account a minute before, so this one says what it is for.
+    subject: `Parent's OK to compete: your code is ${code}`,
     code,
     paragraphs: [
-      `We need your permission to sign up ${name}, grade ${grade}, for ${COMPETITIONS}. ` +
+      `We need your permission to register ${name}, grade ${grade}, for ${COMPETITIONS}. ` +
       `To give it, enter the code on our website within ${MINUTES_TO_ENTER} minutes. By entering it, ` +
       `you confirm that you are the parent or guardian and that ${name} may compete.`,
       `${kept(name)} You can take back your permission and delete everything at any time.`,
       NEWS,
-      "If this wasn't you, or you don't agree, do nothing. Without the code, nobody is signed up, we " +
-      "collect nothing more, and we delete the name and your email within 2 days. Our email service " +
-      "deletes its copy of this email after 30 days.",
+      "If this wasn't you, or you don't agree, do nothing. Without the code, nobody is registered, " +
+      (hasAccount
+        ? "we collect nothing more for competitions, and we delete this request, with your email, within " +
+          "2 days. The student's account itself stays. To have it deleted too, email " +
+          "support@numblitz.app. "
+        : "we collect nothing more, and we delete the name and your email within 2 days. ") +
+      "Our email service deletes its copy of this email after 30 days.",
     ],
     links: [["Privacy policy", PRIVACY]],
   });

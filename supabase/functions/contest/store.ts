@@ -111,8 +111,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     addCode: async (code) => void (await send("tournament_codes", { method: "POST", body: code })),
     code: (id) => readOne<Code>(`tournament_codes?id=eq.${id}`),
     codesFor: (email) =>
-      read<Pick<Code, "sent_at">>(
-        `tournament_codes?select=sent_at&email=eq.${encodeURIComponent(email)}&order=sent_at.desc`,
+      read<Pick<Code, "sent_at" | "name">>(
+        `tournament_codes?select=sent_at,name&email=eq.${encodeURIComponent(email)}&order=sent_at.desc`,
       ),
     async countTry({ id, tries }) {
       const response = await send(`tournament_codes?id=eq.${id}&tries=eq.${tries}`, {

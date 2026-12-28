@@ -194,7 +194,7 @@ export interface Code {
   sent_at: string;
   /** Who asked for it, if they were signed in. */
   account_id: string | null;
-  /** The student to sign up. Null when the code only signs in. */
+  /** The student to register. Null when the code only signs in. */
   name: string | null;
   grade: number | null;
 }
@@ -305,7 +305,7 @@ export interface Store {
   addCode(code: Omit<Code, "tries">): Promise<void>;
   code(id: string): Promise<Code | null>;
   /** Newest first. */
-  codesFor(email: string): Promise<Pick<Code, "sent_at">[]>;
+  codesFor(email: string): Promise<Pick<Code, "sent_at" | "name">[]>;
   /** Counts one more try. False if another try came in between. */
   countTry(code: Code): Promise<boolean>;
   /** For a code that couldn't be sent. */
@@ -562,7 +562,7 @@ const hashOf = async (id: string, code: string) => {
   return encodeBase64(await crypto.subtle.digest("SHA-256", bytes));
 };
 
-/** Without a way to send mail, nobody can sign up. */
+/** Without a way to send mail, nobody can register or sign in with a code. */
 export const createHandler = (
   store: Store,
   mailer: Mailer | null,
@@ -787,17 +787,18 @@ export const createHandler = (
     const student = body.name === undefined ? null : readStudent(body);
     const email = readEmail(body.email);
     if (!email) throw new Refusal(422, "Check the email address");
-    if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
+    if (!mailer) throw new Refusal(403, "We can't send emails right now");
     const id = crypto.randomUUID();
     if (student) {
       const account = user ?? (await store.accountWith(email));
-      if (!isAnyOpen(await visibleContests(account))) throw new Refusal(403, "Sign-ups aren't open yet");
+      if (!isAnyOpen(await visibleContests(account))) throw new Refusal(403, "Registration isn't open yet");
       if (user && (await store.studentOf(user)))
         throw new Refusal(409, "This account already has a student. Each student needs a separate account");
     }
 
     const sent = await store.codesFor(email);
-    const latest = sent.at(0);
+    // Someone new gets a code for the account, and seconds later one for the parent's permission.
+    const latest = sent.find(({ name }) => (name === null) === !student);
     if (latest && now() < Date.parse(latest.sent_at) + SEND_AGAIN_MS)
       throw new Refusal(429, "Wait a minute before asking for another code");
     const today = sent.filter(({ sent_at }) => now() < Date.parse(sent_at) + DAY_MS);
@@ -817,7 +818,7 @@ export const createHandler = (
     try {
       await sendMail(
         mailer,
-        student ? codeMail({ ...student, email }, { id, code }) : signInMail(email, { id, code }),
+        student ? codeMail({ ...student, email, hasAccount: !!user }, { id, code }) : signInMail(email, { id, code }),
       );
     } catch (error) {
       // Or else asking again would have to wait for a code that never comes.
@@ -849,7 +850,7 @@ export const createHandler = (
       : await store.signIn(code.name === null ? await emailToSignIn(code.email) : code.email);
     let student = await store.studentOf(account);
     if (!student && code.name !== null && code.grade !== null) {
-      if (!mailer) throw new Refusal(403, "Sign-ups aren't open yet");
+      if (!mailer) throw new Refusal(403, "Registration isn't open yet");
       const added = await store.addStudent({
         account_id: account,
         name: code.name,
@@ -899,7 +900,7 @@ export const createHandler = (
     const body = await readBody(request);
     const contest = await contestFor(readId(body.contest), user);
     const student = await store.studentOf(user);
-    if (!student) throw new Refusal(403, "Sign up first");
+    if (!student) throw new Refusal(403, "Register for the competition first");
     if (!canTake(student, contest)) throw new Refusal(403, "This test is for other grades");
 
     let entry = await store.entryOf(contest.id, student.id);
