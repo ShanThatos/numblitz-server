@@ -72,61 +72,6 @@ export const tells = async (model: Model, problem: string, answer: string, talk:
   }
 };
 
-const quote = (description: string) => ({ type: "string", description: `${description} Quote it. Empty if there is nothing like that` });
-const REVIEW_SCHEMA = {
-  type: "object",
-  properties: {
-    idea: quote(
-      "What the draft tells, writes as an equation or draws of the idea that makes the problem hard, though the student has " +
-        "neither said it nor been asked for it before. A question that names what to do, such as \"which should you place " +
-        "first?\" where placing first is the idea, tells it too. A name for what the student already said doesn't.",
-    ),
-    routine: quote(
-      "The question, if this student surely answers it without a thought: arithmetic, a formula they know, something that the " +
-        "problem or the tutor already said, the obvious next line of algebra, or something to read or count off the figure, " +
-        "such as which point is above another. Such a thing is told, and the question is what follows from it.",
-    ),
-    wrong: quote(
-      "What isn't true, as mathematics or about this problem, such as a yes to something that is only half right.",
-    ),
-    unclear: quote(
-      "What this student can't make sense of: a blank that asks for something else than the question does, two questions at " +
-        "once, a letter or word that nobody explained and that the student doesn't use.",
-    ),
-    better: {
-      type: "string",
-      description: "If you quoted anything: what the tutor could ask instead, in 15 words or fewer, without telling the idea",
-    },
-  },
-  required: ["idea", "routine", "wrong", "unclear", "better"],
-};
-
-/** Reads a draft with fresh eyes, beside the notes. Null when there is nothing to change. */
-export const review = async (model: Model, problem: string, talk: string, draft: string, timeoutMs: number) => {
-  try {
-    const found = await model({
-      instructions: "You coach math tutors. You read a tutor's next message before the student gets it. The tutor should let the " +
-        "student find each idea, and do the routine work itself. Most drafts are fine, so quote only what is clearly wrong. A " +
-        "student who has said twice in a row that they are lost may be shown a step.",
-      text: `${problem}\n\nTHE CONVERSATION\n${talk}\n\nTHE TUTOR'S NEXT MESSAGE\n${draft}`,
-      schema: REVIEW_SCHEMA,
-      effort: "low",
-      timeoutMs,
-    }) as Record<string, unknown>;
-    const said = (key: string) => typeof found[key] === "string" ? found[key].trim() : "";
-    const faults = [
-      said("idea") && `It gives away what the student should find: ${said("idea")}`,
-      said("routine") && `It asks for something too easy: ${said("routine")}`,
-      said("wrong") && `It isn't true: ${said("wrong")}`,
-      said("unclear") && `The student won't understand: ${said("unclear")}`,
-    ].filter(Boolean);
-    return faults.length ? `${faults.join("\n")}${said("better") && `\nPerhaps instead: ${said("better")}`}` : null;
-  } catch (error) {
-    console.error("the draft wasn't reviewed", error);
-    return null;
-  }
-};
-
 /** Worth a check: something with a number, a sign or a letter for one in it, or a whole sentence. */
 export const hasClaim = (text: string) =>
   text.trim().split(/\s+/).length > 5 ||

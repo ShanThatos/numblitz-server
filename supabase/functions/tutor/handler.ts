@@ -43,9 +43,10 @@ const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MOST_MS = 140_000;
 
 export interface Setup {
+  /** Solves, sorts, checks, draws the problem and names the chat. */
   model: string;
-  /** A stronger model for the tutor's words alone. Null if `model` writes them too. */
-  teacher?: string | null;
+  /** Writes the tutor's words. */
+  teacher: string;
   instructions: string;
 }
 
@@ -187,7 +188,7 @@ export const createHandler = (
         throw new Refusal(429, "The tutor has reached its limit for today, for everyone. It’s back after midnight, Central Time");
     }
     const model = createModel(setup.model, spendFor(user));
-    const teacher = setup.teacher ? createModel(setup.teacher, spendFor(user)) : null;
+    const teacher = createModel(setup.teacher, spendFor(user));
 
     const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) };
     const pages = await store.pages();
@@ -213,7 +214,7 @@ export const createHandler = (
         ? nameChat(model, chat.title ?? "", chat.notes?.problem, messages, photo, timeLeft)
         : null;
       const notes = chat.notes ?? await solveIt();
-      const { message } = await teach(model, setup.instructions, notes, messages, pages, photo, timeLeft, teacher);
+      const { message } = await teach(model, teacher, setup.instructions, notes, messages, pages, photo, timeLeft);
       return { notes, message, title: await naming };
     };
 

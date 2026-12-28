@@ -63,63 +63,6 @@ export const drawProblem = async (
   return null;
 };
 
-const LOOK_SCHEMA = {
-  type: "object",
-  properties: {
-    sees: {
-      type: "string",
-      description: "What the lines draw, in 30 words or fewer: how many things, how long, where, with which labels",
-    },
-    is_right: { type: "boolean", description: "Whether it can stay as it is, although it could be nicer" },
-    faults: {
-      type: "string",
-      description: "What has to change, in 30 words or fewer. Empty if the drawing is right",
-    },
-    is_worth_it: { type: "boolean", description: "Whether a corrected drawing would help with this message. False if words say it all" },
-    ...SKETCH_SCHEMA.properties,
-  },
-  required: ["sees", "is_right", "faults"],
-};
-
-/** Compares a drawing with the words beside it. Gives the corrected one, or null if none belongs there. */
-export const correctPicture = async (
-  model: Model,
-  sketch: Sketch,
-  problem: string,
-  words: string,
-  timeLeft: () => number,
-): Promise<{ sketch: Sketch; figure: Figure } | null> => {
-  const asItIs = { sketch, figure: draw(sketch) };
-  try {
-    const answer = await model({
-      instructions: `You check the drawing beside a math tutor's message, before the student sees it. Work out from its lines
-what one sees. Most drawings are fine. These are faults:
-
-- It doesn't fit the problem or the message: a wrong number of things, things that were taken away and are still there, a
-  point that isn't on the line where it belongs, equal lengths for different numbers, a part that isn't marked as one.
-- It answers the message's own question, by a label, by shading or by showing which is larger, before the student has.
-  What the student already said may be shown. Take only the answer out: often a "?" or an empty bar is enough.
-- Something that the message or \`about\` speaks of isn't drawn, or a label stands beside the wrong thing.
-- It has labels that contradict each other, or lines left over from an earlier step that confuse.
-
-If there is a fault, write all lines of the corrected drawing, and what they draw in \`about\`. Keep what was right.
-
-${HOW_TO_DRAW}`,
-      text: `${problem}\n\nTHE TUTOR'S MESSAGE\n${words}\n\nITS DRAWING\nabout: ${sketch.about}\n${sketch.lines.join("\n")}`,
-      schema: LOOK_SCHEMA,
-      effort: "low",
-      // Nobody waits longer for this: the drawing then stays as it is.
-      timeoutMs: Math.min(9_000, timeLeft()),
-    }) as { is_right?: unknown; is_worth_it?: unknown } | null;
-    if (answer?.is_right !== false) return asItIs;
-    const better = answer.is_worth_it === false ? null : readSketch(answer);
-    return better && await makeDrawable(model, better, timeLeft);
-  } catch (error) {
-    console.error("the drawing wasn't checked", error);
-    return asItIs;
-  }
-};
-
 /** The same drawing without its mistakes, or null. */
 export const makeDrawable = async (
   model: Model,

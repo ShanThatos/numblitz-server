@@ -2,10 +2,10 @@
 // private.tutor_setup, never in this repo.
 
 import { arithmeticIn, givesAway, isSameAnswer, says, withBlanks, withoutChoices } from "./answer.ts";
-import { check, hasClaim, review, tells, type Verdict, VERDICTS } from "./check.ts";
+import { check, hasClaim, tells, type Verdict, VERDICTS } from "./check.ts";
 import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
-import { correctPicture, makeDrawable } from "./picture.ts";
+import { makeDrawable } from "./picture.ts";
 import type { Notes } from "./solve.ts";
 
 export interface Message {
@@ -145,16 +145,6 @@ export const SAFE_WORDS = {
   wrong: ["Not quite. Can you check your last step?", "Something doesn’t fit yet. How did you get that?"],
   neither: ["What do you know so far, and what is the question asking for?", "Which part would you like to see again?"],
 };
-/** So many messages of the tutor are read by a second pair of eyes. */
-const REVIEWED = 2;
-const LEVELS = [
-  "in grades 3 to 5",
-  "in grades 6 to 8",
-  "in grades 6 to 8, trains for competitions such as AMC 8",
-  "trains for AMC 10",
-  "trains for AMC 12 and AIME",
-];
-const isSame = (a: Sketch, b: Sketch | null | undefined) => JSON.stringify(a.lines) === JSON.stringify(b?.lines);
 const COLORS = ["red", "blue", "green", "gold", "gray"] as const;
 /** From here on, students train for competitions, and arithmetic is no question for them. */
 const STRONG = 3;
@@ -223,17 +213,14 @@ export const transcript = (messages: Message[]): string => {
 
 export const teach = async (
   model: Model,
+  /** Writes the words. A stronger model than the one that solves and checks. */
+  teacher: Model,
   instructions: string,
   notes: Notes | null,
   messages: Message[],
   pages: Page[],
   photo: Photo | undefined,
   timeLeft: () => number,
-  /**
-   * A stronger model for the words alone. It gives less away and draws better, so its drafts skip two
-   * checks that cost more time than they help (93% of the evaluation's checks, against 69%).
-   */
-  teacher: Model | null = null,
 ): Promise<Reply> => {
   const list = pages.map(({ name, title }) => `${name}: ${title}`).join("\n");
   const said = messages.filter(({ who }) => who === "student").map((x) => withoutChoices(x.text));
@@ -282,21 +269,20 @@ export const teach = async (
     return picture ? { sketch: picture, figure: draw(picture) } : {};
   };
 
-  const write = teacher ?? model;
   const attempt = async (more = ""): Promise<Reply> => {
     const order = {
       instructions: `${instructions}\n\n${HOW_TO_DRAW}\n\nPAGES ON NUMBLITZ\n${list}`,
       text: text + more,
       photo,
       schema: SCHEMA,
-      effort: teacher ? "low" : "medium",
+      effort: "low",
       timeoutMs: Math.min(25_000, timeLeft()),
     } as const;
     // One in some hundred calls hangs. The next one usually takes 5 seconds.
-    const answer = await write(order).catch((error) => {
+    const answer = await teacher(order).catch((error) => {
       if (!(error instanceof ModelError) || error.reason === "refused" || timeLeft() < 10_000) throw error;
       console.warn("asking again", error);
-      return write({ ...order, timeoutMs: Math.min(30_000, timeLeft()) });
+      return teacher({ ...order, timeoutMs: Math.min(30_000, timeLeft()) });
     }) as Record<string, unknown> | null;
     const words = typeof answer?.say === "string" ? answer.say.trim() : "";
     const equations = Array.isArray(answer?.equations)
@@ -352,36 +338,6 @@ export const teach = async (
     return null;
   };
 
-  const flawInReview = async (message: Message) => {
-    // The idea is given away at the start, if at all, and each check costs some seconds.
-    if (teacher || !notes || isAnswered || told.length >= REVIEWED) return null;
-    const about = [
-      aboutProblem(notes),
-      notes.challenge && `The idea that makes it hard: ${notes.challenge}`,
-      notes.level && `The student: ${LEVELS[notes.level - 1]}`,
-    ].filter(Boolean).join("\n");
-    const draft = [message.text, message.figure && `(With a drawing: ${message.figure.about})`].filter(Boolean).join("\n");
-    const faults = await review(model, about, transcript(messages) || "(It starts here.)", draft, Math.min(10_000, timeLeft()));
-    return faults && `A coach read your last draft, "${message.text}"\n${faults}\nWrite it again without that.`;
-  };
-
-  /** With a drawing that fits its words. The problem's own picture was made with care, so it needs no second look. */
-  const withRightPicture = async ({ message, ...reply }: Reply): Promise<Reply> => {
-    if (teacher || !message?.sketch || !notes || isSame(message.sketch, picture)) return { ...reply, message };
-    const { sketch, figure: _, ...rest } = message;
-    const about = `${aboutProblem(notes)}\n\nTHE CONVERSATION\n${transcript(messages)}`;
-    const made = await correctPicture(model, sketch, about, message.text, timeLeft);
-    // Correcting it may have brought the answer in.
-    const isSafe = !made || isSame(made.sketch, sketch) || !givesAway(labelsIn(made.sketch), notes.answer, known);
-    return { ...reply, message: { ...rest, ...(isSafe && made) } };
-  };
-  const checked = async (reply: Reply, pictured = withRightPicture(reply)): Promise<Reply> => {
-    const [{ message }, linked] = await Promise.all([pictured, withRightLink(reply)]);
-    if (!message || !linked.message) return linked;
-    const { page: _, ...rest } = message;
-    return { ...linked, message: { ...rest, ...(linked.message.page && { page: linked.message.page }) } };
-  };
-
   const withRightLink = async (reply: Reply): Promise<Reply> => {
     const page = pages.find(({ name }) => name === reply.message?.page);
     if (!reply.message || !page || notes?.tricks.includes(page.name)) return reply;
@@ -414,12 +370,9 @@ export const teach = async (
       ? `The student asked to see it, and your last draft had no drawing: "${first.message.text}" Draw what you talk about.`
       : null) ??
     flawOf(first);
-  // Both take some seconds, so the drawing is looked at meanwhile.
-  const pictured = flaw ? undefined : withRightPicture(first);
-  const problem = flaw ?? await flawInReview(first.message);
-  if (!problem) return checked(first, pictured);
-  const second = await attempt(`\n\nWRITE IT AGAIN. ${problem}`);
-  if (!await problemWith(second)) return checked(second);
+  if (!flaw) return withRightLink(first);
+  const second = await attempt(`\n\nWRITE IT AGAIN. ${flaw}`);
+  if (!await problemWith(second)) return withRightLink(second);
   // The words are often fine, and only an equation or the drawing says too much.
   for (const { message } of [second, first]) {
     const text = message?.text && notes && withBlanks(message.text, notes.answer);
