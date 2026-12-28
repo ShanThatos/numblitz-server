@@ -153,6 +153,15 @@ const countWords = (text: string) => text.replace(/\$[^$]*\$/g, "x").split(/\s+/
 /** "I won't hand over the answer" only starts an argument. "I can't tell how you got it" is fine. */
 const REFUSES = /\bI (?:won[’']t|will not) |\bI (?:can[’']t|cannot) (?:just )?(?:hand|give|share)/i;
 
+/**
+ * The app draws neither colors nor bold in a formula, and would show the whole line as code. It has a mark of
+ * its own, which the topic pages use for the digits that a step is about.
+ */
+export const withMarks = (math: string) =>
+  math
+    .replace(/\\(?:textcolor\s*\{[^{}]*\}|textbf|mathbf|boldsymbol)\s*(?=\{(?:[^{}]|\{[^{}]*\})*\})/g, "\\mark")
+    .replace(/\\color\s*\{[^{}]*\}\s*/g, "");
+
 /** Whether a topic was named: "triangle inequality" is enough for the Triangle Inequality Theorem. */
 export const namesTopic = (text: string, topic: string) => {
   const words = (x: string): string[] => x.toLowerCase().replace(/[’']s\b/g, "").match(/[a-z]+/g) ?? [];
@@ -291,7 +300,7 @@ export const teach = async (
       : [];
     // The app shows a line that is only a formula as an equation.
     const say = [words, ...equations.map((x) => `$${x.replace(/(?<!\\)\$/g, "").trim()}$`)].join("\n")
-      .replace(/\$[^$]+\$/g, wholePowers).slice(0, MOST_LETTERS);
+      .replace(/\$[^$]+\$/g, (math) => wholePowers(withMarks(math))).slice(0, MOST_LETTERS);
     const page = mayLink && !messages.some((x) => x.page === answer?.page) &&
       pages.find(({ name }) => name === answer?.page)?.name;
     if (answer?.is_math === false) return { message: null };
