@@ -10,6 +10,8 @@ export interface Order {
   instructions: string;
   text: string;
   photo?: Photo;
+  /** One of our own drawings, as the student will see it. */
+  drawing?: Photo;
   /** The JSON schema of the answer. */
   schema: object;
   effort: "low" | "medium" | "high";
