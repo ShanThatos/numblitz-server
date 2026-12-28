@@ -21,6 +21,7 @@
 // at all is in the database: see the migration `add_memberships` in numblitz-app.
 
 import type { Membership } from "../contest/handler.ts";
+import { HEADERS, readBody, Refusal, reply } from "../contest/http.ts";
 import { secureRandomInt } from "../problems/random.ts";
 import { type Apple, isTransaction, type Purchase, readNotice } from "./apple.ts";
 import { isSigned, type Plan, PLANS, type Setup, type Stripe, type Subscription } from "./stripe.ts";
@@ -129,26 +130,6 @@ export interface Store {
   /** Nobody new can use it, and those who did lose the access. */
   stopCode(code: string, now: string): Promise<void>;
 }
-
-class Refusal extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
-
-const HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-numblitz-app",
-  "Cache-Control": "no-store",
-};
-const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
-
-const readBody = async (request: Request): Promise<Record<string, unknown>> => {
-  const body: unknown = await request.json().catch(() => null);
-  if (typeof body !== "object" || body === null) throw new Refusal(422, "The request can't be read");
-  return body as Record<string, unknown>;
-};
 
 const readEmail = (value: unknown) => {
   const email = typeof value === "string" ? value.trim().toLowerCase() : "";
