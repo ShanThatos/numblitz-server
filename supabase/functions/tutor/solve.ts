@@ -39,6 +39,8 @@ export interface Notes {
   tricks: string[];
   /** What it is built from: those pages, and the engine's steps. Older conversations have none. */
   blocks?: Block[];
+  /** The id of the photo that it came from, so that the tutor can look at it again. */
+  photo?: string;
   /** The problem's own picture, which the tutor's drawings can start from. */
   picture?: Sketch;
 }

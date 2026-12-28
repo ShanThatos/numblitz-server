@@ -1,6 +1,7 @@
 import { createMailer } from "../contest/mail.ts";
 import { createClaude } from "./anthropic.ts";
 import { createHandler } from "./handler.ts";
+import { see } from "./see.ts";
 import { createEngine, createStore } from "./store.ts";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
@@ -12,6 +13,8 @@ const handle = createHandler(
   createEngine(url),
   claudeKey ? (model, spend) => createClaude(claudeKey, model, spend) : null,
   mailKey ? createMailer(mailKey) : null,
+  Date.now,
+  see,
 );
 
 /** Only in Supabase. */
