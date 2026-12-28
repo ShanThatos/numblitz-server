@@ -106,7 +106,9 @@ const SCHEMA = {
       description: "The first question to this student, in 15 words or fewer: about the first idea of the challenge, so that a " +
         "student at this level has to think, but can say something. It names neither the idea nor what to do. Never " +
         "arithmetic, a formula they know, what a word means to someone who knows it, or something that can be read off the " +
-        "problem. From level 3 on it is a question that such a student would find interesting",
+        "problem. From level 3 on it is a question that such a student would find interesting. If a condition of the " +
+        "problem, such as whole numbers, a right angle or all different, decides what the right reply is, the question " +
+        "says it. Otherwise they answer an easier question",
     },
     plan: {
       type: "array",
