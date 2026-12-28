@@ -44,7 +44,8 @@ const SCHEMA = {
       items: { type: "string" },
       description: "Go through the last message, and through its whole photo from top to bottom, column by column. For each separate question " +
         "there: its number, or its first words if it has none. All of them, also when the student wants just one. A marked, circled " +
-        "or half-solved one is one of them, not the only one",
+        "or half-solved one is one of them, not the only one. Leave out a neighbor that the edge of the photo cuts off, so that " +
+        "its question can't be read to the end: nobody can choose it",
     },
     questions: {
       type: "array",
