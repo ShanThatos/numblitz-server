@@ -66,7 +66,7 @@ import {
   type Scope,
   type Value,
 } from "./language.ts";
-import { compileAbout, compileDraw, type Figure, finishFigure } from "./figure.ts";
+import { compileAbout, compileDraw, type Draft as FigureDraft, type Figure, finishFigure } from "./figure.ts";
 import { Num } from "./number.ts";
 import type { Part } from "./question.ts";
 import { type RandomInt, secureRandomInt } from "./random.ts";
@@ -115,7 +115,7 @@ export interface Problem {
 }
 
 interface Draft extends Omit<Problem, "figure"> {
-  figure: Figure;
+  figure: FigureDraft;
   questions: Set<string>;
   numChoices: number;
   order: string[] | null;
@@ -642,23 +642,28 @@ export const partsOf = <T extends Trick>(
   return group ? group.flatMap((x) => partsOf(tricks, x, [...groups, name])) : [trick];
 };
 
+/** A problem of a quiz. With a drawing, its text alone doesn't have the numbers that its solution needs. */
+export type QuizProblem = Problem & { made?: Made };
+
 /** Avoids repeats within a quiz. As a trick runs out of new problems, repeats are allowed further apart. */
 export const generateQuiz = (
   tricks: Trick[],
   amount: number,
   random: RandomInt = secureRandomInt,
   onError?: (error: unknown) => void,
-): Problem[] => {
+): QuizProblem[] => {
   if (!tricks.length) throw new Error("no tricks to generate from");
   const generators = tricks.map((trick) => new Generator(trick, random, onError));
-  const problems: Problem[] = [];
+  const problems: QuizProblem[] = [];
   const keys: (Value[] | null)[] = [];
   let failures = 0;
   let generator = generators[0];
 
   while (problems.length < amount) {
     if (failures === 0 || failures > 10) generator = generators[random(generators.length)];
-    const { problem, key } = generator.generate();
+    const { problem, key: ownKey, made } = generator.generate();
+    const { name, question, figure } = problem;
+    const key = ownKey ?? (figure ? [name, question, figure.about] : null);
     if (failures === 60) throw new Error("could not find enough different problems");
 
     let recent = keys;
@@ -670,7 +675,7 @@ export const generateQuiz = (
       continue;
     }
     failures = 0;
-    problems.push(problem);
+    problems.push(figure && made ? { ...problem, made } : problem);
     keys.push(key);
   }
   return problems;

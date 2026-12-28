@@ -1,7 +1,9 @@
 // The public problem API. It returns finished problems only, never a trick's code.
 //
 //   GET /problems                                      is it up?
-//   GET /problems/generate/model/<trick>?amount=20     a quiz. The website gets some only for members (402)
+//   GET /problems/generate/model/<trick>?amount=20     a quiz. `&figures=1` says that the app can show
+//                                                      drawings: see FIGURES in figure.ts. The website
+//                                                      gets some topics only for members (402)
 //   GET /problems/search?text=32x25                    the tricks that work on a problem
 //   POST /problems/steps { trick, problems }           how to work out problems, step by step. Only
 //                                                      for someone who has their answers already
@@ -10,7 +12,8 @@ import { makeEstimateQuiz } from "../contest/estimate.ts";
 import type { Membership } from "../contest/handler.ts";
 import { solveQuizEstimate } from "../contest/plain.ts";
 import { createRest } from "../contest/rest.ts";
-import { generateQuiz, partsOf, type Trick } from "./generator.ts";
+import { FIGURES } from "./figure.ts";
+import { generateQuiz, hasFigure, type Made, partsOf, type Trick } from "./generator.ts";
 import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
 import { retry } from "./retry.ts";
@@ -105,9 +108,20 @@ const loadWays = cachedRows(
     new Map(rows.map(({ code, trick }) => [trick.name, code])),
 );
 
-/** Only what stands on the screen: nobody can hand us numbers that aren't in the problem. */
-const onlyText = ({ question, units, answer, choices }: Solved): Solved =>
-  ({ question, units, answer, choices });
+const isMade = (x: unknown): x is Made => {
+  const { by, numbers } = (x ?? {}) as Record<string, unknown>;
+  return typeof by === "string" && typeof numbers === "object" && numbers !== null &&
+    JSON.stringify(numbers).length <= MAX_TEXT;
+};
+
+/**
+ * Only what stands on the screen: nobody can hand us numbers that aren't in the problem. Those of a
+ * drawing aren't in its text, so only such a problem comes with its numbers.
+ */
+const onlyShown = ({ question, units, answer, choices, made }: Solved, tricks: Tricks): Solved => {
+  const maker = isMade(made) ? tricks.get(made.by) : undefined;
+  return { question, units, answer, choices, ...(maker && hasFigure(maker) && { made }) };
+};
 
 const isSolved = (x: unknown): x is Solved => {
   if (typeof x !== "object" || x === null) return false;
@@ -140,7 +154,7 @@ const steps = async (request: Request) => {
     const methods = isShown
       ? methodsOf(tricks, ways.get(trick), trick, titles.get(trick))
       : undefined;
-    return reply(sendSolutions(problems.map((problem) => trySolve(methods, onlyText(problem)))));
+    return reply(sendSolutions(problems.map((problem) => trySolve(methods, onlyShown(problem, tricks)))));
   } catch (error) {
     console.error("steps", error);
     return reply({ detail: "Internal Server Error" }, 500);
@@ -183,7 +197,9 @@ Deno.serve(async (request) => {
       return reply({ detail: "Practice and quizzes on this topic are for members" }, 402);
     if (isEstimate(trick))
       return reply({ problems: makeEstimateQuiz(name, amount, secureRandomInt) });
-    const problems = generateQuiz(partsOf(tricks, name), amount, undefined, (error) =>
+    const canDraw = Number(url.searchParams.get("figures")) >= FIGURES;
+    const parts = partsOf(tricks, name).filter((part) => canDraw || !hasFigure(part));
+    const problems = generateQuiz(parts, amount, undefined, (error) =>
       console.warn(`${name}: skipped one attempt`, error));
     return reply({ problems });
   } catch (error) {

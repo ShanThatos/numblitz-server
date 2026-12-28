@@ -9,6 +9,19 @@ const read = (text: string) => {
 
 Deno.test("reads the problems of the concept pages", () => {
   const cases: [string, string][] = [
+    ["Write $\\frac{42}{70}$ in lowest terms.", "lowest_terms(42, 70)"],
+    ["reduce 42/70", "lowest_terms(42, 70)"],
+    ["Write $\\frac{2}{7}$ with the denominator $63$. What is the numerator?", "with_denominator(2, 7, 63)"],
+    ["Write $\\frac{4}{9}$ with the numerator $28$. What is the denominator?", "with_numerator(4, 9, 28)"],
+    ["$18$ is what percent less than $24$?", "percent_less(18, 24)"],
+    ["30 is what percent more than 24?", "percent_more(30, 24)"],
+    ["$A = \\{1, 2\\}$ and $B = \\{2, 5\\}$. How many elements are in $A \\cup B$?", "set_union(0)"],
+    ["What is the sum of the elements in the intersection of A and B?", "set_intersection(0)"],
+    ["$U$ is the whole numbers from $1$ to $9$, and $A = \\{3, 4\\}$. How many elements are in the complement of $A$?", "set_rest(0)"],
+    ["Is $33$ perfect, abundant or deficient?", "number_kind(33)"],
+    ["What is the sum of the proper divisors of $44$?", "proper_divisor_sum(44)"],
+    ["When $2x^3 - x^2 + 4x + 7$ is divided by $x + 3$, the quotient is $ax^2 + bx + c$. What is $c$?", "quotient_cubic(2, -1, 4, 7, -3, 2)"],
+    ["When $x^2 + 9x - 5$ is divided by $x - 2$, the quotient is $ax + b$. What is $b$?", "quotient_square(1, 9, -5, 2, 1)"],
     ["How many minutes is it from 9:45 a.m. to 12:10 p.m.?", "clock_minutes(585, 730)"],
     ["What is the determinant of $\\begin{pmatrix} 3 & 5 \\\\ 2 & 7 \\end{pmatrix}$?", "determinant(3, 5, 2, 7)"],
     ["Two secants meet outside a circle. The two arcs between them are 110° and 40°. How many degrees is the angle where they meet?", "circle_outside(110, 40)"],

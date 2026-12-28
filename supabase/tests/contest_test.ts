@@ -1391,6 +1391,33 @@ Deno.test("keeps the account of someone who signed in before signing up", async 
   same([students[2].account_id, students[2].parent_email], ["cat", "dana@b.co"]);
 });
 
+Deno.test("takes a new family from the account's code to the parent's without a wait", async () => {
+  const { call, mails, students, wait } = setUp();
+  const email = "dana@example.com";
+  const enter = async (user: string | null, id: string) =>
+    (await call(user, "/enter", { id, code: codeIn(mails.at(-1)!) })).body;
+  const account = (await call(null, "/code", { email })).body;
+  same(await enter(null, account.id), { token: "sign in dana", student: null });
+
+  const register = () => call("dana", "/code", { name: "Zoe", grade: 4, email });
+  const { status, body } = await register();
+  same(status, 200);
+  // Each kind of code still has a minute between two.
+  same([(await register()).status, (await call(null, "/code", { email })).status], [429, 429]);
+  same([mails.length, mails[1].subject.startsWith("Parent's OK to compete")], [2, true]);
+  ok(mails[1].text.includes("The student's account itself stays"));
+  same(await enter("dana", body.id), { token: null, student: "Zoe" });
+  same([students[2].account_id, students[2].parent_email], ["dana", email]);
+
+  // Both kinds count for the day.
+  const other = { email: "x@example.com" };
+  for (let i = 0; i < 5; i++) {
+    same((await call("cat", "/code", i % 2 ? other : { ...other, name: "Al", grade: 4 })).status, 200);
+    wait(60_000);
+  }
+  same((await call(null, "/code", other)).status, 429);
+});
+
 Deno.test("signs in with a code, also for the first time", async () => {
   const { accounts, call, mails, students } = setUp();
   const { id } = (await call(null, "/code", { email: "ann@example.com" })).body;
