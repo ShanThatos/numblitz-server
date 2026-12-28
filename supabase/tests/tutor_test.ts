@@ -64,7 +64,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     access: (user, countsPayment) => {
       if (user === PAID) return Promise.resolve({ ...NOBODY_YET, access: countsPayment ? "permission" as const : "member" as const });
-      const known = { access: "closed" as const, parent_email: null, name: null, setup: null, ...access[user ?? ""] };
+      const known = { access: "member" as const, parent_email: null, name: null, setup: null, ...access[user ?? ""] };
       const isOpen = user === OWNER || (known.access === "permission" && permissions.has(user!));
       return Promise.resolve(isOpen ? { ...known, access: "open" as const, setup: SETUP } : known);
     },
@@ -89,7 +89,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     },
     savePhoto: (chat, id, photo) => Promise.resolve(void photos.set(id, { chat, photo })),
     pages: () => Promise.resolve([PAGE]),
-    holder: (pass) => Promise.resolve(pass === PASS ? OWNER : null),
+    setupFor: (pass) => Promise.resolve(pass === PASS ? SETUP : null),
   };
   const handler = createHandler(
     store,
@@ -125,17 +125,6 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   };
   return { send, orders, written, chats, spent, mails, permissions };
 };
-
-Deno.test("for everyone else there is no tutor", async () => {
-  const { send, orders } = start([SOLVED, SOLVED, SAID]);
-  const nothing = { status: 404, body: { detail: "Not Found" } };
-  for (const user of [null, "someone"]) {
-    same(await send("", undefined, user), nothing);
-    same(await send("/say", { text: "12 x 12" }, user), nothing);
-  }
-  same(await send("/other"), nothing);
-  same(orders.length, 0);
-});
 
 Deno.test("solves the problem twice in private, then asks a question", async () => {
   const { send, orders, chats } = start([SOLVED, SOLVED, SAID]);
@@ -455,7 +444,7 @@ Deno.test("names conversations by what was asked, and opens each", async () => {
   chats.get(id)!.user = "someone else";
   same((await send("/chats")).body, []);
   same((await send(`?chat=${id}`)).status, 404);
-  for (const path of ["/chats", `/photo?id=${id}`]) same((await send(path, undefined, "someone else")).status, 404);
+  for (const path of ["/chats", `/photo?id=${id}`]) same((await send(path, undefined, "someone else")).status, 402);
 });
 
 Deno.test("keeps only a small copy of a photo, for its own account, without data of the camera", async () => {
@@ -630,8 +619,8 @@ Deno.test("with a pass, a model can be asked one thing", async () => {
 
 Deno.test("without a good pass there is nothing to look after", async () => {
   const { send, orders } = start([SOLVED, SOLVED, SAID]);
-  for (const [user, pass] of [[OWNER, undefined], [null, undefined], [OWNER, "x"], [null, crypto.randomUUID()]] as const) {
-    same((await send("/try", { text: "12 x 12" }, user, pass)).status, 404);
+  for (const [user, pass, status] of [[OWNER, undefined, 404], [null, undefined, 401], [OWNER, "x", 404], [null, crypto.randomUUID(), 404]] as const) {
+    same((await send("/try", { text: "12 x 12" }, user, pass)).status, status);
   }
   // A pass is for nothing else.
   same((await send("", undefined, OWNER, PASS)).status, 404);
@@ -671,15 +660,15 @@ Deno.test("doesn't say what it won't do", async () => {
 });
 
 const CHILD = "00000000-0000-4000-8000-000000000001";
-const NOBODY = { access: { "": { access: "member" as const }, guest: { access: "member" as const } } };
 
 Deno.test("everyone but members only hears that the tutor is for members", async () => {
-  const { send, orders } = start([], NOBODY);
+  const { send, orders } = start([]);
   same((await send("", undefined, null)).body, { access: "member" });
   same((await send("", undefined, "guest")).body, { access: "member" });
   same((await send("/say", { text: "12 x 12" }, null)).status, 401);
   same((await send("/say", { text: "12 x 12" }, "guest")).status, 402);
   same((await send("/permission/code", { email: "a@b.c" }, "guest")).status, 402);
+  same((await send("/other")).status, 404);
   same(orders.length, 0);
 });
 

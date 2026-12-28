@@ -1,7 +1,5 @@
 // A tutor for competition math, which guides a student with questions. It is for members, once a parent
-// has said yes: see permission.ts. The database function `tutor_access_of` decides who gets in. While
-// private.tutor_setup says that the tutor isn't open, it doesn't exist for anyone but the accounts named
-// there: every request gets the same 404.
+// has said yes: see permission.ts. The database function `tutor_access_of` decides who gets in.
 //
 //   GET  /tutor?chat=…                   what this account may do (`access`). With access also a
 //                                        conversation, or the latest, and whether the model can be reached
@@ -55,11 +53,11 @@ export interface Setup {
 }
 
 /**
- * `closed` is for a tutor that isn't open yet, `member` for someone without the membership, and
- * `permission` for a member whose parent hasn't said yes.
+ * `member` is for someone without the membership, also when nobody is signed in, and `permission` for a
+ * member whose parent hasn't said yes.
  */
 export interface Access {
-  access: "closed" | "member" | "permission" | "open";
+  access: "member" | "permission" | "open";
   /** The parent's address, if one signed up a student. */
   parent_email: string | null;
   /** The student's first name, if we know it. */
@@ -94,8 +92,8 @@ export interface Store extends PermissionStore {
   photo(user: string, id: string): Promise<Photo | null>;
   savePhoto(chat: string, id: string, photo: Photo): Promise<void>;
   pages(): Promise<Page[]>;
-  /** The account that a pass stands for, or null if it isn't good. */
-  holder(pass: string): Promise<string | null>;
+  /** What a try with this pass runs with, or null if the pass isn't good. */
+  setupFor(pass: string): Promise<Setup | null>;
 }
 
 const NEW_WORDS = {
@@ -301,9 +299,8 @@ export const createHandler = (
   };
 
   const lookAfter = async (route: string, pass: string, request: Request) => {
-    const user = isId(pass) ? await store.holder(pass) : null;
-    const setup = user && (await store.access(user, true)).setup;
-    if (!user || !setup) return null;
+    const setup = isId(pass) ? await store.setupFor(pass) : null;
+    if (!setup) return null;
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
     const { chat, model = setup.model, teacher = setup.teacher, ...body } = await request.json();
     if (!(await store.mayTest())) throw new Refusal(429, "Today’s limit for tests is reached");
@@ -343,7 +340,6 @@ export const createHandler = (
       // iPhone apps that sell the membership say "ios-store". In others, what was paid elsewhere may not
       // open anything (App Review Guideline 3.1.3(b)). `isMember` in contest/handler.ts has the same rule.
       const { access, setup, ...parent } = await store.access(user, request.headers.get("x-numblitz-app") !== "ios");
-      if (access === "closed") return nothing();
       if (!user || !setup) {
         if (route === "GET ") return reply({ access, ...(access === "permission" && parent) });
         if (!user) throw new Refusal(401, "Sign in first");
