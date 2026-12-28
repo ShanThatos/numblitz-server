@@ -49,7 +49,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   return {
     userId,
     contest: (id) => readOne<Contest>(`contests?select=${CONTEST}&id=eq.${id}`),
-    contests: () => read<Contest>(`contests?select=${CONTEST}&order=opens_at.desc&limit=50`),
+    contests: () =>
+      read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),
     studentWith: (token) => readOne<Student>(`${STUDENTS}&token=eq.${token}`),
     async addStudent(student) {
@@ -169,8 +170,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     changeStudent: (id, values) => change(`tournament_students?id=eq.${id}`, values),
     unmade: () =>
-      read<Pick<Contest, "id" | "subject" | "level">>(
-        "contests?select=id,subject:event,level&questions=is.null&order=opens_at",
+      readOne<Pick<Contest, "id" | "subject" | "level">>(
+        "contests?select=id,subject:event,level&questions=is.null&order=opens_at,id&limit=1",
       ),
     async versions(kind) {
       const [rows, tricks] = await Promise.all([
