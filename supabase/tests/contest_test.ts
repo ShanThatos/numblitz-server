@@ -3,6 +3,7 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
+  halfOf,
   DRAWN_GAP,
   isNumberSense,
   KIND_GAP,
@@ -35,7 +36,7 @@ import {
   type Entry,
   KEPT_PRACTICES,
   type PracticeScore,
-  MOST_PRINTS_A_MONTH,
+  MOST_PRINTS_A_DAY,
   type News,
   type Print,
   type Store,
@@ -809,6 +810,8 @@ const OPENS = Date.parse("2027-02-20T13:00:00Z");
 
 const STEPS = "@match plus(a, b)\n@answer {a + b}\n@step Add {a} and {b}.\n@math ${a} + {b} = {a + b}$";
 
+const WORKSHEET_CODE = "@var a = rand(11, 999)\n@question {a} - 3\n@read minus(a, 3)\n@answer {a - 3}";
+
 const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   let time = OPENS;
   /** Who pays, when free access ends, and what a code gives. */
@@ -850,6 +853,14 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   /** The emails that are due, and when a parent stopped them. */
   const news: News[] = [];
   const prints: Print[] = [];
+  let madePrints = 0;
+  const tricks = new Map(
+    [
+      ...["times_5", "times_6"].map((name) => ({ name, code: WORKSHEET_CODE, format: "number", hidden: false })),
+      { name: "secret_part", code: WORKSHEET_CODE, format: "number", hidden: true },
+      { name: "estimating_sums", code: "", format: "estimate", hidden: false },
+    ].map((trick) => [trick.name, { units: "", rtl: false, ...trick }]),
+  );
   const printFiles: Record<string, string> = {};
   const stopped = new Map<string, string | null>([[id(90), null]]);
   const entries: Entry[] = [];
@@ -1031,8 +1042,13 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     printsOf: (user) =>
       Promise.resolve(
         prints.filter((x) => x.account_id === user)
-          .map(({ id, subject, level, created_at }) => ({ id, subject, level, created_at })),
+          .map(({ account_id: _, questions, ...print }) => ({ ...print, length: questions.length })),
       ),
+    tricks: () => Promise.resolve(tricks),
+    forgetPrint: (id) => {
+      prints.splice(prints.findIndex((x) => x.id === id), 1);
+      return Promise.resolve();
+    },
     print: (id) => find(prints, id),
     recentPrints: (user, { subject, level }, count) =>
       Promise.resolve(
@@ -1047,7 +1063,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       return Promise.resolve();
     },
     addPrint: (print) => {
-      const row = { ...print, id: id(500 + prints.length), created_at: new Date(time).toISOString() };
+      const row: Print = { ...print, id: id(500 + madePrints++), created_at: new Date(time).toISOString() };
       prints.unshift(row);
       return Promise.resolve(structuredClone(row));
     },
@@ -1981,10 +1997,10 @@ Deno.test("keeps only the latest practice tests, and the scores of the others", 
 });
 
 Deno.test("makes tests to print for anyone who is signed in, and keeps them", async () => {
-  const { call, wait } = setUp();
+  const { call, prints, wait } = setUp();
   const make = (user: string | null, level: string) => call(user, "/prints", { level });
   same([(await make(null, "middle")).status, (await call(null, "/prints")).status], [401, 401]);
-  same((await call("ann", "/prints")).body, { tests: [], left: MOST_PRINTS_A_MONTH, locked: false });
+  same((await call("ann", "/prints")).body, { tests: [], worksheets: [], locked: false, left: 10 });
   same((await make("ann", "high")).status, 422);
 
   const { status, body: test } = await make("ann", "middle");
@@ -1992,9 +2008,10 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   ok(test.questions.every(({ answer }: Question) => answer));
   const { id, subject, level, created_at } = test;
   same((await call("ann", "/prints")).body, {
-    tests: [{ id, subject, level, created_at }],
-    left: MOST_PRINTS_A_MONTH - 1,
+    tests: [{ id, subject, level, created_at, length: TEST_LENGTH }],
+    worksheets: [],
     locked: false,
+    left: 10,
   });
   // It stays the same test, and nobody else's.
   const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${id}`)).body;
@@ -2006,16 +2023,15 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   same((await call("bob", `/prints?id=${id}`)).status, 404);
   same((await call("ann", "/prints?id=1")).status, 422);
 
-  for (let i = 1; i < MOST_PRINTS_A_MONTH; i++) same((await make("ann", "elementary")).status, 200);
+  prints.push(...Array.from({ length: MOST_PRINTS_A_DAY - 1 }, (_, i) => ({ ...prints[0], id: `${i}` })));
   same([(await make("ann", "middle")).status, (await make("cat", "middle")).status], [429, 200]);
-  // It is 7 AM on February 20 in Texas. A new month begins there after 8 days and 17 hours.
-  wait(8 * DAY + 17 * HOUR - 1);
-  same([(await make("ann", "middle")).status, (await call("ann", "/prints")).body.left], [429, 0]);
+  wait(DAY - 1);
+  same((await make("ann", "middle")).status, 429);
   wait(1);
-  same([(await make("ann", "middle")).status, (await call("ann", "/prints")).body.left], [200, 9]);
+  same((await make("ann", "middle")).status, 200);
 });
 
-Deno.test("makes general math tests to print, which count toward the same ten", async () => {
+Deno.test("makes general math tests to print", async () => {
   const { call, kinds } = setUp();
   const make = (body: object) => call("ann", "/prints", body);
   same((await make({ subject: "science" })).status, 422);
@@ -2027,12 +2043,67 @@ Deno.test("makes general math tests to print, which count toward the same ten", 
   same(kinds.slice(-2), ["math", "elementary_math"]);
   same((await make({ subject: "math", level: "high" })).status, 422);
   ok(test.questions.every(({ choices, answer }: Question) => choices?.length === 5 && /^[A-E]$/.test(answer)));
-  const { tests, left } = (await call("ann", "/prints")).body;
-  same([tests.map((x: Print) => x.subject), left], [["math", "math", "number_sense"], MOST_PRINTS_A_MONTH - 3]);
+  const { tests } = (await call("ann", "/prints")).body;
+  same(tests.map((x: Print) => x.subject), ["math", "math", "number_sense"]);
   const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${test.id}`)).body;
   same(again, test);
   same(steps.length, MATH_LENGTH);
   ok(steps.some(Boolean));
+});
+
+Deno.test("makes short tests to print, which still go from easy to hard", async () => {
+  const { call } = setUp();
+  const make = async (body: object) => (await call("ann", "/prints", { level: "middle", short: true, ...body })).body;
+  same((await make({})).questions.length, TEST_LENGTH / 2);
+  same((await make({ subject: "math" })).questions.length, MATH_LENGTH / 2);
+  const whole = Array.from({ length: 80 }, (_, i) => ({ question: `${i}` })) as Question[];
+  halfOf(whole).forEach(({ question }, i) => same(Math.floor(Number(question) / 2), i));
+});
+
+Deno.test("deletes a test to print, but nobody else's", async () => {
+  const { call } = setUp();
+  const { id } = (await call("ann", "/prints", { level: "middle" })).body;
+  same((await call("bob", "/prints/delete", { id })).status, 404);
+  same((await call("ann", "/prints/delete", { id })).status, 200);
+  same((await call("ann", `/prints?id=${id}`)).status, 404);
+  same((await call("ann", "/prints")).body.tests, []);
+});
+
+Deno.test("makes worksheets with problems of the topics that someone picked", async () => {
+  const { access, call } = setUp();
+  const make = (topics: unknown, shuffled = false) => call("ann", "/prints", { topics, shuffled });
+  const topics = [{ name: "times_5", count: 12 }, { name: "estimating_sums", count: 3 }, { name: "times_6", count: 9 }];
+  const { status, body: sheet } = await make(topics);
+  same([status, sheet.subject, sheet.level, sheet.topics, sheet.shuffled], [200, "worksheet", null, topics, false]);
+  const names = sheet.questions.map(({ name }: Question) => name);
+  same(names, topics.flatMap(({ name, count }) => Array(count).fill(name)));
+  // The numbers that made a problem stay on the server.
+  ok(sheet.questions.every((x: Question) => !x.made && x.answer));
+  ok(sheet.questions.slice(12, 15).every((x: Question) => x.exact !== undefined));
+
+  same((await call("ann", `/prints?id=${sheet.id}`)).body, sheet);
+  const { tests, worksheets } = (await call("ann", "/prints")).body;
+  same([tests, worksheets.length, worksheets[0].topics, worksheets[0].length], [[], 1, topics, 24]);
+
+  const mixed = (await make(topics, true)).body.questions.map(({ name }: Question) => name);
+  same(mixed.toSorted(), names.toSorted());
+  ok(mixed.join() !== names.join());
+
+  const wrong = [
+    [],
+    "times_5",
+    [null],
+    [{ name: "times_5", count: 51 }],
+    [{ name: "times_5", count: 30 }, { name: "times_6", count: 21 }],
+    [{ name: "times_5", count: 0 }],
+    [{ name: "times_5", count: 1.5 }],
+    [{ name: "times_5", count: 5 }, { name: "times_5", count: 5 }],
+    [{ name: "secret_part", count: 5 }],
+    [{ name: "nothing", count: 5 }],
+  ];
+  for (const topics of wrong) same((await make(topics)).status, 422);
+  access.locksPrints = true;
+  same((await make(topics)).status, 402);
 });
 
 Deno.test("gives drawings only to apps that can show them", async () => {

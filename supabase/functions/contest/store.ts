@@ -26,8 +26,8 @@ import { createRest, RequestError } from "./rest.ts";
 const STUDENTS = "tournament_students?select=*";
 
 const MOST_SETS = 500;
-/** Enough for the page. It must stay above the number that an account can make in a month. */
-const MOST_PRINTS = 50;
+/** Enough for the page. It must stay above the number that an account can make in a day. */
+const MOST_PRINTS = 200;
 /** How many printed tests a new contest keeps clear of. With more, it would run out of problems. */
 const MOST_PRINTED = 10;
 
@@ -281,9 +281,14 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
     printsOf: (user) =>
       read<PrintSummary>(
-        `printed_tests?select=id,subject,level,created_at&account_id=eq.${user}&order=created_at.desc&limit=${MOST_PRINTS}`,
+        `printed_tests?select=id,subject,level,created_at,topics,shuffled,length&account_id=eq.${user}&order=created_at.desc&limit=${MOST_PRINTS}`,
       ),
-    print: (id) => readOne<Print>(`printed_tests?id=eq.${id}`),
+    tricks: async () =>
+      new Map(
+        (await read<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden"))
+          .map((trick) => [trick.name, trick]),
+      ),
+    print: (id) => readOne<Print>(`printed_tests?select=id,account_id,subject,level,created_at,topics,shuffled,questions&id=eq.${id}`),
     recentPrints: async (user, { subject, level }, count) =>
       (await read<{ questions: Question[] }>(
         `printed_tests?select=questions&account_id=eq.${user}&subject=eq.${subject}&level=eq.${level}` +
@@ -291,7 +296,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       )).map(({ questions }) => questions),
     printedQuestions: async (since) =>
       (await read<{ questions: Question[] }>(
-        `printed_tests?select=questions&created_at=gt.${since}&order=created_at.desc&limit=${MOST_PRINTED}`,
+        `printed_tests?select=questions&subject=neq.worksheet&created_at=gt.${since}&order=created_at.desc&limit=${MOST_PRINTED}`,
       )).flatMap(({ questions }) => questions),
     printFile: async (id, file) =>
       (await readOne<{ pdf: string }>(`printed_files?select=pdf&test_id=eq.${id}&file=eq.${file}`))?.pdf ?? null,
@@ -311,5 +316,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       });
       return ((await response.json()) as Print[])[0];
     },
+    // The database deletes its files with it.
+    forgetPrint: (id) => remove(`printed_tests?id=eq.${id}`),
   };
 };

@@ -24,10 +24,15 @@
 //   GET  /contest/ranking?contest=       everyone's place, once results are out
 //   GET  /contest/progress               for members: the tricks to work on, and past scores
 //   GET  /contest/prints                 the tests that the account made to print
-//   GET  /contest/prints?id=             one of them, with its questions, answers and steps
-//   GET  /contest/prints?id=&file=       its stored PDF, or null: "test", "key" or "all"
+//   GET  /contest/prints?id=             one of them, with its questions and answers, and a test's steps
+//   GET  /contest/prints?id=&file=       its stored PDF, or null: "test", "key", "all" or, for a
+//                                        worksheet, "lessons"
 //   POST /contest/prints/files { id, files }  stores the PDFs, which the browser draws
-//   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too
+//   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too,
+//                                        and one with half of the questions with { short: true }
+//   POST /contest/prints     { topics, shuffled }  makes a worksheet with problems of these topics:
+//                                        [{ name, count }], 50 problems at most
+//   POST /contest/prints/delete { id }   deletes one, with its files
 //
 // A client that can show drawings says so with `figures: 1` in the body or `&figures=1` in the address of
 // `start`, `practice` and `prints`. Others get no question that needs one.
@@ -37,10 +42,11 @@
 // either: it says only whether it made one, and does nothing once all have questions.
 
 import { FIGURES } from "../problems/figure.ts";
-import { hasFigure } from "../problems/generator.ts";
+import { hasFigure, type Trick } from "../problems/generator.ts";
 import { secureRandomInt } from "../problems/random.ts";
 import {
   buildTest,
+  halfOf,
   type Level,
   MATH_LENGTH,
   type Question,
@@ -66,6 +72,7 @@ import { publicName, readName } from "./names.ts";
 import { type Methods, sendSolutions } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
 import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
+import { makeWorksheet, MOST_PROBLEMS, readTopics, type Topic } from "./worksheet.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
 const GRACE_MS = 10_000;
@@ -102,8 +109,8 @@ const GRADES: Record<Level, [number, number]> = { elementary: [3, 5], middle: [6
  * Of the older ones we keep the date and the score, for the progress page.
  */
 export const KEPT_PRACTICES = 10;
-/** Of each account. If this changes, change the page `/teachers` of numblitz-app too. */
-export const MOST_PRINTS_A_MONTH = 10;
+/** Of each account, against abuse. People only hear of it when they reach it. */
+export const MOST_PRINTS_A_DAY = 30;
 /** For this long, printed tests don't repeat a contest that is over, nor a new contest a printed test. */
 const PRINT_REST_MS = 30 * DAY_MS;
 
@@ -235,23 +242,37 @@ export interface PracticeScore {
   score: number;
 }
 
-/** A test on paper. The questions are saved, so that the test and its key can be printed again. */
-export interface Print {
+/** What people print. The questions are saved, so that it and its key can be printed again. */
+interface PrintBase {
   id: string;
   account_id: string;
-  subject: Subject;
-  level: Level;
   questions: Question[];
   created_at: string;
 }
+export interface PrintedTest extends PrintBase {
+  subject: Subject;
+  level: Level;
+}
+/** Problems of the topics that someone picked, for any grade. */
+export interface Worksheet extends PrintBase {
+  subject: "worksheet";
+  level: null;
+  topics: Topic[];
+  shuffled: boolean;
+}
+export type Print = PrintedTest | Worksheet;
+type NewPrint = Omit<PrintedTest, "id" | "created_at"> | Omit<Worksheet, "id" | "created_at">;
 
-/** The PDFs of a printed test: the test, the key with the solutions, and both. */
-export const PRINT_FILES = ["test", "key", "all"] as const;
+/** The PDFs: the test or worksheet, the key with the solutions, a worksheet's explanations, and all together. */
+export const PRINT_FILES = ["test", "key", "lessons", "all"] as const;
 export type PrintFile = (typeof PRINT_FILES)[number];
 /** As zipped base64. Real ones have about 100,000 characters or fewer. */
 const MOST_FILE_LENGTH = 400_000;
 
-export type PrintSummary = Pick<Print, "id" | "subject" | "level" | "created_at">;
+/** `length` is the number of questions. */
+export type PrintSummary = (Omit<PrintedTest, "account_id" | "questions"> | Omit<Worksheet, "account_id" | "questions">) & {
+  length: number;
+};
 
 export interface RankedEntry {
   score: number;
@@ -352,17 +373,21 @@ export interface Store {
   methods(): Promise<Map<string, Methods>>;
   /** The names of the tricks that have a page. */
   trickNames(): Promise<string[]>;
-  /** The tests that the account made to print, newest first. */
+  /** All tricks, also the hidden ones. */
+  tricks(): Promise<Map<string, Trick & { hidden: boolean }>>;
+  /** What the account made to print, newest first. */
   printsOf(user: string): Promise<PrintSummary[]>;
   print(id: string): Promise<Print | null>;
   /** The questions of an account's latest tests of this kind, newest first. */
-  recentPrints(user: string, test: Pick<Print, "subject" | "level">, count: number): Promise<Question[][]>;
-  /** What the latest tests made after this time ask, whoever made them. */
+  recentPrints(user: string, test: Pick<PrintedTest, "subject" | "level">, count: number): Promise<Question[][]>;
+  /** What the latest tests made after this time ask, whoever made them. Worksheets don't count. */
   printedQuestions(since: string): Promise<Question[]>;
   printFile(id: string, file: PrintFile): Promise<string | null>;
   /** Keeps the ones that are stored already. */
   addPrintFiles(id: string, files: Partial<Record<PrintFile, string>>): Promise<void>;
-  addPrint(print: Pick<Print, "account_id" | "subject" | "level" | "questions">): Promise<Print>;
+  addPrint(print: NewPrint): Promise<Print>;
+  /** With its files. */
+  forgetPrint(id: string): Promise<void>;
 }
 
 class Refusal extends Error {
@@ -524,14 +549,6 @@ const kindOf = (subject: Subject, level: Level): TestKind =>
 
 const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
   !hidden || (user !== null && testers.includes(user));
-
-/** Such as "12/2026", in Texas. */
-const monthOf = (time: number) =>
-  new Date(time).toLocaleDateString("en-US", {
-    timeZone: "America/Chicago",
-    month: "numeric",
-    year: "numeric",
-  });
 
 const readEmail = (value: unknown) =>
   typeof value === "string" && value.length <= 200 && /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(value.trim())
@@ -1142,11 +1159,11 @@ export const createHandler = (
   const isPrintLocked = (membership: Membership) =>
     membership.prints_locked && !isMember(membership, null);
 
-  /** How many more tests the account can make to print this month. */
-  const printsLeft = (tests: PrintSummary[]) => {
-    const month = monthOf(now());
-    const made = tests.filter((test) => monthOf(Date.parse(test.created_at)) === month).length;
-    return Math.max(0, MOST_PRINTS_A_MONTH - made);
+  const refuseTooMany = async (user: string) => {
+    const dayAgo = now() - DAY_MS;
+    const made = (await store.printsOf(user)).filter((x) => Date.parse(x.created_at) > dayAgo);
+    if (made.length >= MOST_PRINTS_A_DAY)
+      throw new Refusal(429, `You made ${MOST_PRINTS_A_DAY} prints since yesterday. Please try again tomorrow`);
   };
 
   const methods = () =>
@@ -1156,8 +1173,8 @@ export const createHandler = (
       return new Map<string, Methods>();
     });
 
-  const showPrint = ({ id, subject, level, created_at, questions }: Print) =>
-    ({ id, subject, level, created_at, questions: questions.map(withoutNumbers) });
+  const showPrint = ({ account_id: _, questions, ...print }: Print) =>
+    ({ ...print, questions: questions.map(withoutNumbers) });
 
   const printOf = async (id: unknown, user: string) => {
     const print = await store.print(readId(id));
@@ -1190,13 +1207,21 @@ export const createHandler = (
   const prints = async (url: URL, user: string) => {
     const id = url.searchParams.get("id");
     if (id === null) {
-      const [tests, membership] = await Promise.all([store.printsOf(user), store.membership(user)]);
-      return { tests, left: printsLeft(tests), locked: isPrintLocked(membership) };
+      const [prints, membership] = await Promise.all([store.printsOf(user), store.membership(user)]);
+      return {
+        tests: prints.filter(({ subject }) => subject !== "worksheet"),
+        worksheets: prints.filter(({ subject }) => subject === "worksheet"),
+        locked: isPrintLocked(membership),
+        /** Only for the website from before December 28, 2026, which had a limit for each month. */
+        left: 10,
+      };
     }
     const print = await printOf(id, user);
     const file = url.searchParams.get("file");
     if (file !== null) return { pdf: await store.printFile(print.id, readPrintFile(file)) };
     refuseUndrawn(print.questions, url.searchParams.get("figures"), null);
+    // A worksheet comes with the explanations of its topics instead (the owner's wish).
+    if (print.subject === "worksheet") return showPrint(print);
     // Without the steps this must fail, because the website stores the solutions that it draws.
     const known = await store.methods();
     return {
@@ -1206,22 +1231,26 @@ export const createHandler = (
     };
   };
 
-  const makePrint = async (request: Request, user: string) => {
-    const { subject = "number_sense", ...body } = await readBody(request);
+  const worksheetFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
+    const topics = readTopics(body.topics);
+    if (!topics) throw new Refusal(422, `Pick at least one topic, and at most ${MOST_PROBLEMS} problems`);
+    const tricks = await store.tricks();
+    // Hidden tricks are unfinished, or parts of a group.
+    if (topics.some(({ name }) => tricks.get(name)?.hidden !== false))
+      throw new Refusal(422, "One of these topics is gone. Please pick again");
+    const shuffled = body.shuffled === true;
+    const questions = makeWorksheet(tricks, topics, shuffled);
+    return { account_id: user, subject: "worksheet", level: null, topics, shuffled, questions };
+  };
+
+  const testFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
+    const { subject = "number_sense" } = body;
     if (subject !== "number_sense" && subject !== "math")
       throw new Refusal(422, "There are no such tests to print");
     const isMath = subject === "math";
     // The website from before 2027-01 names no level for general math, which was only for middle school.
     const { level = isMath ? "middle" : undefined } = body;
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
-    if (isPrintLocked(await store.membership(user)))
-      throw new Refusal(402, "Tests to print are for members");
-    if (!printsLeft(await store.printsOf(user))) {
-      throw new Refusal(
-        429,
-        `You already made ${MOST_PRINTS_A_MONTH} tests this month. You can make more next month`,
-      );
-    }
     const kind = kindOf(subject, level);
     const [versions, steps, recent, secret, old] = await Promise.all([
       store.versions(kind),
@@ -1232,7 +1261,21 @@ export const createHandler = (
     ]);
     const drawn = canDraw(body.figures) ? versions : withoutFigures(versions);
     const questions = buildClear(drawn, kind, recent, secret, old, steps);
-    return showPrint(await store.addPrint({ account_id: user, subject, level, questions }));
+    return { account_id: user, subject, level, questions: body.short === true ? halfOf(questions) : questions };
+  };
+
+  const makePrint = async (request: Request, user: string) => {
+    const body = await readBody(request);
+    if (isPrintLocked(await store.membership(user)))
+      throw new Refusal(402, "Tests to print are for members");
+    await refuseTooMany(user);
+    return showPrint(await store.addPrint(await (body.topics ? worksheetFrom : testFrom)(body, user)));
+  };
+
+  const deletePrint = async (request: Request, user: string) => {
+    const { id } = await readBody(request);
+    await store.forgetPrint((await printOf(id, user)).id);
+    return { done: true };
   };
 
   const progress = async (user: string, app: string | null) => {
@@ -1272,6 +1315,7 @@ export const createHandler = (
       if (route === "GET /ranking") return reply(await ranking(url, user));
       if (route === "GET /progress") return reply(await progress(user, app));
       if (route === "GET /prints") return reply(await prints(url, user));
+      if (route === "POST /prints/delete") return reply(await deletePrint(request, user));
       if (route === "POST /prints/files") return reply(await savePrintFiles(request, user));
       if (route === "POST /prints") return reply(await makePrint(request, user));
       throw new Refusal(404, "Not Found");
