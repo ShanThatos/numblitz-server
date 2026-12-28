@@ -1,7 +1,7 @@
-// Works out the questions of a test that belong to no trick: the warm-ups and the estimates.
+// Works out the questions that no trick's code solves: a test's warm-ups, and all estimates.
 // The steps look like those of a trick, which `steps.ts` of the function `problems` makes.
 
-import { type Methods, type Solution, type Step, type Test, trySolve } from "../problems/steps.ts";
+import { type Methods, type Solution, type Solved, type Step, type Test, trySolve } from "../problems/steps.ts";
 import type { Question } from "./build.ts";
 import { AMOUNTS, isGoodEstimate, PARTS_OF_100 } from "./estimate.ts";
 import { commonDivisor, frac } from "./fractions.ts";
@@ -808,13 +808,30 @@ const estimateRoot = (n: number): [Step[], number] => {
 };
 
 const estimateSum = (first: number, rest: ["+" | "-", number][]): [Step[], number] => {
-  const near = rest.map(([sign, n]) => [sign, roundTo(n, 100)] as const);
-  const start = roundTo(first, 100);
-  const total = near.reduce((sum, [sign, n]) => sign === "+" ? sum + n : sum - n, start);
-  const text = [start, ...near.map(([sign, n]) => `${sign} ${n}`)].join(" ");
-  const small = rest.map(([, n]) => n).filter((n) => !roundTo(n, 100));
-  const note = small.length ? ` ${list(small)} is so small that it rounds to 0.` : "";
-  return [[step(`Round each number to the nearest hundred.${note}`, `${text} = ${total}`)], total];
+  const rounded = (unit: number) => {
+    const near = rest.map(([sign, n]) => [sign, roundTo(n, unit)] as const);
+    const start = roundTo(first, unit);
+    return {
+      unit,
+      text: [start, ...near.map(([sign, n]) => `${sign} ${n}`)].join(" "),
+      total: near.reduce((sum, [sign, n]) => sign === "+" ? sum + n : sum - n, start),
+    };
+  };
+  const exact = rounded(1).total;
+  const hundreds = rounded(100);
+  // Small numbers need tens.
+  const { unit, text, total } = isClose(hundreds.total, exact) ? hundreds : rounded(10);
+  const small = [first, ...rest.map(([, n]) => n)].filter((n) => !roundTo(n, unit));
+  const note = !small.length
+    ? ""
+    : ` ${list(small)} ${small.length > 1 ? "are so small that they round" : "is so small that it rounds"} to 0.`;
+  return [
+    [
+      step(`Round each number to the nearest ${unit === 100 ? "hundred" : "ten"}.${note}`, `${rounded(1).text} ≈ ${text}`),
+      step(rest.some(([sign]) => sign === "-") ? "Add and subtract." : "Add.", `${text} = ${total}`),
+    ],
+    total,
+  ];
 };
 
 /** √435 × √560: the average is only a little more. */
@@ -1427,6 +1444,25 @@ const hasShortcut = (formula: string) => {
     sign === "+" && roundAbove(x) !== null;
 };
 
+/** The steps for an estimate, or `null` if they don't lead close to the exact answer. */
+const solveEstimate = (question: string, exact: number): Step[] | null => {
+  const [steps, near] = estimate(question) ?? [];
+  return steps && isGoodEstimate(near!, exact) ? steps : null;
+};
+
+/**
+ * The same for a problem of a quiz. Its page teaches rounding, so sums have steps too. `title` is the
+ * page's.
+ */
+export const solveQuizEstimate = (
+  { question, answer }: Pick<Solved, "question" | "answer">,
+  title?: string,
+): Solution[] | null => {
+  const [, rounded] = /^\$(\d+)\$$/.exec(answer) ?? [];
+  const steps = rounded ? solveEstimate(question, Number(rounded)) : null;
+  return steps && [{ ...(title && { name: title }), steps }];
+};
+
 /**
  * The steps for a warm-up or an estimate. `null` for another question, and for plain schoolwork,
  * such as 57 + 62, 3/4 × 8/9 or a sum to round. On paper every warm-up is plain.
@@ -1440,10 +1476,9 @@ export const solvePlain = (
     const isShown = test === "choices" || test === "number sense" && hasShortcut(formula);
     return isShown ? solveWarmup(formula) : null;
   }
-  if (name !== "estimate" || exact === undefined) return null;
+  if (exact === undefined) return null;
   if (test === "number sense" && /^\d+( [+-] \d+)+$/.test(formula)) return null;
-  const [steps, near] = estimate(question) ?? [];
-  return steps && isGoodEstimate(near!, exact) ? steps : null;
+  return solveEstimate(question, exact);
 };
 
 /** How to work out any question of a test, or `null` where only the answer helps. */
@@ -1463,5 +1498,9 @@ export const solutionsFor = (
     return trySolve({ ...own, title: methods.get(asked.name)?.title }, asked, where);
   }
   const steps = solvePlain(asked, where);
-  return steps ? [{ steps }] : trySolve(methods.get(asked.name), asked, where);
+  // The page of an estimate. A warm-up has none.
+  const title = methods.get(asked.name)?.title;
+  return steps
+    ? [{ ...(title && { name: title }), steps }]
+    : trySolve(methods.get(asked.name), asked, where);
 };

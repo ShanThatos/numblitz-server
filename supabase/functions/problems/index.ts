@@ -6,7 +6,10 @@
 //   POST /problems/steps { trick, problems }           how to work out problems, step by step. Only
 //                                                      for someone who has their answers already
 
+import { makeEstimateQuiz } from "../contest/estimate.ts";
+import { solveQuizEstimate } from "../contest/plain.ts";
 import { generateQuiz, partsOf, type Trick } from "./generator.ts";
+import { secureRandomInt } from "./random.ts";
 import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
 import { methodsOf, sendSolutions, type Solved, trySolve } from "./steps.ts";
@@ -55,6 +58,9 @@ const loadTricks = cachedRows(
   (rows: (Trick & { hidden: boolean })[]): Tricks => new Map(rows.map((x) => [x.name, x])),
 );
 
+/** The pages about estimating ask what the tests ask, and have no code. */
+const isEstimate = ({ format }: Trick) => format === "estimate";
+
 const loadSearchRules = cachedRows(
   "trick_search?select=rules,trick:mathgen_models!inner(name)&trick.hidden=is.false&order=model_id",
   (rows: { rules: SearchRule[]; trick: { name: string } }[]): SearchableTrick[] =>
@@ -98,7 +104,12 @@ const steps = async (request: Request) => {
       loadTitles(),
     ]);
     // Hidden tricks are unfinished, or parts of a group.
-    const isShown = tricks.get(trick)?.hidden === false;
+    const shown = tricks.get(trick);
+    const isShown = shown?.hidden === false;
+    if (isShown && isEstimate(shown)) {
+      const title = titles.get(trick);
+      return reply(sendSolutions(problems.map((problem) => solveQuizEstimate(problem, title))));
+    }
     const methods = isShown
       ? methodsOf(tricks, ways.get(trick), trick, titles.get(trick))
       : undefined;
@@ -139,7 +150,10 @@ Deno.serve(async (request) => {
   try {
     const tricks = await loadTricks();
     // Hidden tricks are unfinished, or parts of a group.
-    if (tricks.get(name)?.hidden !== false) return reply({ detail: "Model not found" }, 404);
+    const trick = tricks.get(name);
+    if (trick?.hidden !== false) return reply({ detail: "Model not found" }, 404);
+    if (isEstimate(trick))
+      return reply({ problems: makeEstimateQuiz(name, amount, secureRandomInt) });
     const problems = generateQuiz(partsOf(tricks, name), amount, undefined, (error) =>
       console.warn(`${name}: skipped one attempt`, error));
     return reply({ problems });
