@@ -136,7 +136,7 @@ export const makeDrawable = async (
         text: `It should show: ${sketch.about}${again(sketch, failure)}`,
         schema: SKETCH_SCHEMA,
         effort: "low",
-        timeoutMs: Math.min(30_000, timeLeft()),
+        timeoutMs: Math.min(12_000, timeLeft()),
       }),
     );
     if (!next) break;

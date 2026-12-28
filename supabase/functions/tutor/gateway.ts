@@ -12,6 +12,11 @@ const MOST_TOKENS = 16_000;
 
 interface Completion {
   choices?: { finish_reason?: string; message?: { content?: string | null } }[];
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  };
 }
 
 export const createGateway = (key: string, model: string, send = fetch): Model =>
@@ -27,7 +32,9 @@ export const createGateway = (key: string, model: string, send = fetch): Model =
           stream: false,
           max_tokens: MOST_TOKENS,
           messages: [
-            { role: "system", content: instructions },
+            // The same for each message, and long. Within 5 minutes the model's maker charges a
+            // small part of the price for reading it again. It is kept only in memory for that time.
+            { role: "system", content: instructions, cache_control: { type: "ephemeral" } },
             {
               role: "user",
               content: [
@@ -50,7 +57,13 @@ export const createGateway = (key: string, model: string, send = fetch): Model =
       throw new ModelError("failed", `no answer from the model: ${error}`);
     }
     if (!response.ok) throw ModelError.of(response.status, body);
-    const [choice] = (readJson(body) as Completion).choices ?? [];
+    const { choices, usage } = readJson(body) as Completion;
+    // Only counts, never words.
+    console.log(
+      `${model}: ${usage?.prompt_tokens} tokens in, ${usage?.prompt_tokens_details?.cached_tokens ?? 0} of ` +
+        `them read before, ${usage?.completion_tokens} out`,
+    );
+    const [choice] = choices ?? [];
     if (choice?.finish_reason !== "stop" || !choice.message?.content)
       throw new ModelError("failed", `the model stopped early: ${choice?.finish_reason}`);
     return readJson(choice.message.content);
