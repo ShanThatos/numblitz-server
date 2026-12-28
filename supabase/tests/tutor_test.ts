@@ -262,7 +262,8 @@ Deno.test("with a pass, the tutor can be tried without saving", async () => {
   const { send, chats, orders } = start([SAID, SAID]);
   const { body } = await send("/try", { text: "12 x 12", photo: PHOTO }, null, PASS);
   same(body.talk.knows, 2);
-  same((await send("/try", { chat: body, text: "120?" }, null, PASS)).body.messages.length, 4);
+  same((await send("/try", { chat: body, text: "120?", instructions: "A draft" }, null, PASS)).body.messages.length, 4);
+  ok(JSON.stringify(orders[1].system).includes("A draft") && !JSON.stringify(orders[0].system).includes("A draft"));
   same(orders[1].messages[0], orders[0].messages[0]);
   same(chats.size, 0);
 });
