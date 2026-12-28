@@ -21,13 +21,17 @@ export interface Message {
   page?: string;
   /** What the student has understood and what is missing, in the tutor's eyes. Never sent to the app. */
   insight?: string;
+  /** Part of asking for something new, which this conversation doesn't answer. The tutor never sees it. */
+  elsewhere?: boolean;
+  /** Where only a part was new: the rest, which is all that the tutor sees. */
+  here?: string;
+  /** For a new conversation: what to ask there. The app makes a button of it. */
+  new_chat?: { text: string; has_photo?: boolean; photo?: string };
 }
 
 export interface Reply {
   /** Null when the tutor stays silent, as it does for everything but math. */
   message: Message | null;
-  /** The student went on to another problem, which has to be solved first. */
-  isNewProblem: boolean;
   judged?: Verdict;
 }
 
@@ -66,10 +70,6 @@ const SCHEMA = {
         "Whether the student's last message is about a math problem or a math idea, or goes on with one. " +
         "If not, nothing is sent and the rest can stay empty",
     },
-    new_problem: {
-      type: "boolean",
-      description: "Whether the student's last message brings another problem than the one in your notes",
-    },
     say: {
       type: "string",
       description: `What you say to the student, in ${GOOD_WORDS} words or fewer. It stands above the equations and the ` +
@@ -105,7 +105,7 @@ const SCHEMA = {
       description: "Left out, unless a NumBlitz page from the list practices exactly the idea you are teaching. Then its name",
     },
   },
-  required: ["understood", "missing", "judged", "is_math", "new_problem", "say"],
+  required: ["understood", "missing", "judged", "is_math", "say"],
 };
 
 const FITS_SCHEMA = {
@@ -194,8 +194,22 @@ const aboutProblem = (notes: Notes | null) =>
     ].filter(Boolean).join("\n")
     : "The student hasn't brought a problem that you can read yet.";
 
-export const transcript = (messages: Message[]) =>
-  messages
+/** So many messages, of which one in five or so has a drawing, are what the next words can hang on. */
+const MOST_SHOWN = 16;
+
+/** Of a long conversation only the start and the end, so that its cost doesn't grow with it. */
+export const transcript = (messages: Message[]): string => {
+  if (messages.length > MOST_SHOWN + 4) {
+    const latest = messages.slice(-MOST_SHOWN);
+    const between = messages.slice(1, -MOST_SHOWN);
+    const reached = between.findLast((x) => x.insight)?.insight;
+    return [
+      transcript(messages.slice(0, 1)),
+      `(${between.length} messages are left out.${reached ? ` By then the student understood, and still missed: ${reached}` : ""})`,
+      transcript(latest),
+    ].join("\n\n");
+  }
+  return messages
     .map(({ who, text, has_photo, figure, page }) =>
       [
         `${who === "student" ? "STUDENT" : "YOU"}: ${text}`,
@@ -205,6 +219,7 @@ export const transcript = (messages: Message[]) =>
       ].filter(Boolean).join(" ")
     )
     .join("\n\n");
+};
 
 export const teach = async (
   model: Model,
@@ -214,8 +229,6 @@ export const teach = async (
   pages: Page[],
   photo: Photo | undefined,
   timeLeft: () => number,
-  /** Whether to stop at a new problem, whose answer isn't known yet. */
-  stopsAtNew: boolean,
   /**
    * A stronger model for the words alone. It gives less away and draws better, so its drafts skip two
    * checks that cost more time than they help (93% of the evaluation's checks, against 69%).
@@ -294,16 +307,14 @@ export const teach = async (
       .replace(/\$[^$]+\$/g, wholePowers).slice(0, MOST_LETTERS);
     const page = mayLink && !messages.some((x) => x.page === answer?.page) &&
       pages.find(({ name }) => name === answer?.page)?.name;
-    if (answer?.is_math === false) return { isNewProblem: false, message: null };
+    if (answer?.is_math === false) return { message: null };
     const insight = [answer?.understood, answer?.missing].filter((x) => typeof x === "string" && x).join(" / ");
-    const isNewProblem = stopsAtNew && answer?.new_problem === true;
     return {
-      isNewProblem,
       judged: VERDICTS.find((x) => x === answer?.judged),
       message: {
         who: "tutor",
         text: words ? say : "",
-        ...(!isNewProblem && await drawingOf(answer?.drawing)),
+        ...await drawingOf(answer?.drawing),
         ...(page && { page }),
         ...(insight && { insight }),
       },
@@ -386,7 +397,7 @@ export const teach = async (
     attempt(),
     isChecked ? check(model, aboutProblem(notes), transcript(messages), said.at(-1)!, Math.min(20_000, timeLeft())) : null,
   ]);
-  if (first.isNewProblem || !first.message) return first;
+  if (!first.message) return first;
   const misjudged = other && other.verdict !== "neither" && first.judged !== other.verdict;
   const flaw = await problemWith(first) ??
     (misjudged
@@ -412,8 +423,8 @@ export const teach = async (
   // The words are often fine, and only an equation or the drawing says too much.
   for (const { message } of [second, first]) {
     const text = message?.text && notes && withBlanks(message.text, notes.answer);
-    if (text) return { isNewProblem: false, message: { who: "tutor", text, ...(message?.insight && { insight: message.insight }) } };
+    if (text) return { message: { who: "tutor", text, ...(message?.insight && { insight: message.insight }) } };
   }
   const safe = SAFE_WORDS[other?.verdict ?? first.judged ?? "neither"];
-  return { isNewProblem: false, message: { who: "tutor", text: safe.find((x) => told.at(-1)?.text !== x)! } };
+  return { message: { who: "tutor", text: safe.find((x) => told.at(-1)?.text !== x)! } };
 };
