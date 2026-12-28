@@ -119,9 +119,11 @@ const REPLY = {
       type: "string",
       description: "Private, never shown: the final answer of this chat's problem as you worked it out, only the value. Empty if there is none",
     },
+    show_drawing: { type: "boolean", description: "Whether your last drawing goes along. Decide it before you write: without it the student sees no new picture" },
     say: {
       type: "string",
-      description: "What you say to the student, in whole sentences. It stands above the equations and the drawing. Math in LaTeX " +
+      description: "What you say to the student, in whole sentences. It stands above the equations and the drawing. Speak of a picture, or of a color in it, only " +
+        "if it goes along now or went along before. Math in LaTeX " +
         "between dollar signs, a price as \\$5, **bold** if needed. Empty to say nothing at all",
     },
     equations: {
@@ -130,7 +132,6 @@ const REPLY = {
       description: "Math to look at, large and under each other, one line each: LaTeX without dollar signs, \\mark{…} around the digits " +
         "that matter, \\underline{\\quad} for a blank that `say` asks for. Empty if there is none",
     },
-    show_drawing: { type: "boolean", description: "Whether your last drawing goes along" },
     page: { type: "string", description: "The name of a NumBlitz page to link, or empty" },
     new_chat: {
       type: "string",
@@ -145,7 +146,7 @@ const REPLY = {
         "answer. The same each time, unless the request got clearer. \"Several questions\" until they chose one. Empty if it isn't about math yet",
     },
   },
-  required: ["answer", "say", "equations", "show_drawing", "page", "new_chat", "new_chat_has_photo", "title"],
+  required: ["answer", "show_drawing", "say", "equations", "page", "new_chat", "new_chat_has_photo", "title"],
   additionalProperties: false,
 };
 
