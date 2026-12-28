@@ -234,6 +234,31 @@ export const CONCEPTS: Strategy[] = [
   said("(?:gives away|loses|spends|eats|uses) ANY of .*then ANY of the rest\\. .*?NUM are left", "left_twice", (f, g, rest) => `the whole when ${rest} are left after {${f}} and {${g}} of the rest`),
   said("(?:gives away|loses|spends|eats|uses) ANY of .*then NUM are left", "left_whole", (f, rest) => `the whole when ${rest} are left after {${f}}`),
   said("sells NUM ?% of .*then NUM are left", "left_percent", (p, rest) => `the whole when ${rest} are left after ${p}%`),
+  // Fractions in other forms
+  [/^(?:write |simplify |reduce )?(\d+)\/(\d+) (?:in|to) (?:lowest terms|(?:its )?simplest form)$|^(?:simplify|reduce) (\d+)\/(\d+)$/, (_, m) => {
+    const [top, bottom] = [m[1] ?? m[3], m[2] ?? m[4]];
+    return +top && +bottom ? ["lowest_terms", [top, bottom], `{${top}/${bottom}} in lowest terms`] : null;
+  }],
+  [/^write (\d+)\/(\d+) with the (denominator|numerator) (\d+)/, (_, m) =>
+    [m[3] === "denominator" ? "with_denominator" : "with_numerator", [m[1], m[2], m[4]], `{${m[1]}/${m[2]}} with the ${m[3]} ${m[4]}`]],
+  [make("^NUM (?:is|=) (?:what|how many) ?% less than NUM$"), (_, m) =>
+    +m[1] < +m[2] ? ["percent_less", [m[1], m[2]], `${m[1]} is what percent less than ${m[2]}?`] : null],
+  [make("^NUM (?:is|=) (?:what|how many) ?% (?:more|greater) than NUM$"), (_, m) =>
+    +m[1] > +m[2] && +m[2] ? ["percent_more", [m[1], m[2]], `${m[1]} is what percent more than ${m[2]}?`] : null],
+  // Sets
+  [/\ba ?(?:cup|∪|union) ?b\b|\bunion of a and b\b/, () => ["set_union", ["0"], "the union of two sets"]],
+  [/\ba ?(?:cap|∩|intersect(?:ion)?) ?b\b|\bintersection of a and b\b/, () => ["set_intersection", ["0"], "the intersection of two sets"]],
+  [/\b(?:[ab] ?=|set).*\b(?:a - b|b - a|complement of a)\b/, () => ["set_rest", ["0"], "what is left of a set"]],
+  // Perfect, abundant and deficient numbers
+  said("^NUM(?: a)? (?:perfect|abundant|deficient)(?:,? (?:or )?(?:perfect|abundant|deficient))*(?: number)?$", "number_kind", (n) => `is ${n} perfect, abundant or deficient?`),
+  said("^(?:sum of )?(?:the |all )*proper (?:divisors|factors) of NUM$", "proper_divisor_sum", (n) => `the sum of the proper divisors of ${n}`),
+  // Polynomials
+  [/^when (\d*)x\^3 ([-+]) (\d*)x\^2 ([-+]) (\d*)x ([-+]) (\d+) is ÷ (?:by )?x ([-+]) (\d+), the quotient is ax\^2 \+ bx \+ c\. what is ([abc])$/, (_, m) =>
+    ["quotient_cubic", [m[1] || "1", signed(m[2], m[3] || "1"), signed(m[4], m[5] || "1"), signed(m[6], m[7]), signed(m[8] === "-" ? "+" : "-", m[9]), String("abc".indexOf(m[10]))],
+      `(${m[1]}x^3 ${m[2]} ${m[3]}x^2 ${m[4]} ${m[5]}x ${m[6]} ${m[7]}) ÷ (x ${m[8]} ${m[9]})`.replaceAll("-", "−")]],
+  [/^when (\d*)x\^2 ([-+]) (\d*)x ([-+]) (\d+) is ÷ (?:by )?x ([-+]) (\d+), the quotient is ax \+ b\. what is ([ab])$/, (_, m) =>
+    ["quotient_square", [m[1] || "1", signed(m[2], m[3] || "1"), signed(m[4], m[5]), signed(m[6] === "-" ? "+" : "-", m[7]), String("ab".indexOf(m[8]))],
+      `(${m[1]}x^2 ${m[2]} ${m[3]}x ${m[4]} ${m[5]}) ÷ (x ${m[6]} ${m[7]})`.replaceAll("-", "−")]],
   // Financial math
   [/^do you call (.*)$/, (_, m) => MONEY_WORDS.test(m[1]) ? ["financial_term", ["0"], "a financial term"] : null],
   [/kind of expense is that$|called in a list of net worth$|^balance of .* bank account goes from \d+ to \d+ dollars\. what did|dollars (?:that you save )?called$|store call the \d+ dollars that it adds$/, () =>
