@@ -49,6 +49,7 @@ const WORDS: [RegExp, string][] = [
   [/\\div/g, "÷"],
   [/\\[lc]?dots/g, "…"],
   [/\\%/g, "%"],
+  [/\\d?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, " ($1)/($2) "],
   // 3^{x+2}
   [/\^\s*\{\s*([a-z])\s*([-+])\s*(\d+)\s*\}/g, "^($1$2$3)"],
   [/[$\\{}]/g, ""],
@@ -119,6 +120,11 @@ const readNumber = (text: string): Written | null => {
     value,
     shown: repeating ? `${front}{.${digits}~${repeating}}` : digits ? `${front}.${digits}` : front,
   };
+};
+
+const readSigned = (text: string) => {
+  const value = readNumber(text.replace("-", ""))?.value;
+  return !value ? null : text.startsWith("-") ? whole(0).sub(value) : value;
 };
 
 /** `.333…` and `0.1666...` are how people type repeating decimals. */
@@ -1350,12 +1356,13 @@ const READERS: Reader[] = [
       : null;
   }],
   // Bases
-  [/^(\d+)(?: ?_ ?| \(?base )(\d+)\)? ?([+-]) ?(\d+)(?: ?_ ?| \(?base )(\d+)\)?(?:,? ?=? ?\??,? ?\(?(?:to |in |into )?base (\d+)\)?)?$/, (m) => {
+  [/^(\d+)(?: ?_ ?| \(?base )(\d+)\)? ?([-+*÷]) ?(\d+)(?: ?_ ?| \(?base )(\d+)\)?(?:,? ?=? ?\??,? ?\(?(?:to |in |into )?base (\d+)\)?)?$/, (m) => {
     const [, a, from, sign, b, second, to = from] = m;
     if (!inBase(a, +from) || !inBase(b, +second) || +to < 2 || +to > 10) return null;
+    const [kind, drawn] = { "+": ["base_plus", "+"], "-": ["base_minus", "−"], "*": ["base_times", "×"], "÷": ["base_divide", "÷"] }[sign]!;
     return {
-      question: ask(sign === "+" ? "base_plus" : "base_minus", ...[a, from, b, second, to].map(whole)),
-      shown: `${a}_${from} ${sign === "+" ? "+" : "−"} ${b}_${second} in base ${to}`,
+      question: ask(kind, ...[a, from, b, second, to].map(whole)),
+      shown: `${a}_${from} ${drawn} ${b}_${second} in base ${to}`,
     };
   }],
   [/^(?:convert |change )?(\d+)(?: ?_ ?| ?\(?(?:in |from )?base )(\d+)\)?(?:,? ?=? ?\??,? ?\(?(?:to |in |into |as )?base (\d+)\)?)?$/, (m) => {
@@ -1609,7 +1616,8 @@ export const readQuestion = (typed: string): Reading | null => {
   const strategy = readStrategy(joined);
   if (strategy) {
     const [kind, numbers, shown] = strategy;
-    return { question: ask(kind, ...numbers.map(whole)), shown };
+    const values = numbers.map((x) => readSigned(String(x)));
+    if (values.every((x) => x !== null)) return { question: ask(kind, ...values), shown };
   }
   for (const [pattern, read] of READERS) {
     const m = pattern.exec(joined);
@@ -1617,11 +1625,12 @@ export const readQuestion = (typed: string): Reading | null => {
     if (reading) return reading;
   }
   const result = readArithmetic(joined);
-  return result && !(result.part instanceof Num)
-    ? {
-        question: result.part,
-        ...(result.first && { also: ask("first", result.first) }),
-        shown: result.shown,
-      }
-    : null;
+  if (!result || result.part instanceof Num) return null;
+  const { part, first, shown } = result;
+  // .4 and 2/5 are the same number, but not the same work.
+  const isDecimal = /\.\d/.test(joined) && ["times", "divide"].includes(part.kind);
+  const also = first
+    ? ask("first", first)
+    : isDecimal && ask(`decimal_${part.kind}`, ...part.parts);
+  return { question: part, ...(also && { also }), shown };
 };
