@@ -540,7 +540,7 @@ const roundingStep = (factors: number[], near: number[], texts = factors.map(Str
 /** 349² is about 350², because 35² is worth knowing, like the squares up to 25². */
 const estimateSquare = (n: number): [Step[], number] | null => {
   const near = [100, 50, 10].map((unit) => roundTo(n, unit)).find((x) =>
-    (x < 260 || x % 50 === 0) && isClose(x * x, n * n)
+    (x < 260 || x % 50 === 0) && Math.abs(x * x / (n * n) - 1) < 0.036
   );
   if (!near) return null;
   const zeros = zerosOf(near);
@@ -589,6 +589,7 @@ const roundTwo = (factors: number[], exact: number) => {
   // Few digits are easy to multiply, and a number that moves little is easy to find.
   const costOf = (near: number[]) =>
     1.5 * digitsOf(near[0]) * digitsOf(near[1]) + 14 * moved(factors, near) +
+    15 * Math.abs(near[0] * near[1] / exact - 1) +
     UNEXPECTED * near.filter((x, i) => !isRounding(factors[i], x)).length;
   const error = ([x, y]: number[]) => Math.abs(x * y - exact);
   return pairs.filter(([x, y]) => isClose(x * y, exact)).sort((x, y) => costOf(x) - costOf(y))[0] ??
@@ -674,7 +675,9 @@ const estimateThree = (factors: number[]): [Step[], number] => {
               `${x} \\times ${y} = ${product}${easy === product ? "" : ` ≈ ${easy}`}`,
               `${easy} \\times ${z} = ${total}`,
             ],
-            cost: hard + 3 * moved(factors, near) + (easy === product ? 0 : 0.5),
+            // 37 × 37 × 37 is not close to 30 × 30 × 57.
+            cost: hard + 3 * moved(factors, near) + (easy === product ? 0 : 0.5) +
+              (near.some((n, k) => Math.abs(n - factors[k]) > factors[k] * 0.2) ? 10 : 0),
           };
         });
       })
@@ -696,19 +699,30 @@ const estimateProduct = (factors: number[]) =>
 
 const estimateQuotient = (a: number, b: number): [Step[], number] => {
   const exact = a / b;
-  const divisors = [...new Set([Math.floor(b / 10) * 10, Math.ceil(b / 10) * 10, b])];
+  if (b === 25) {
+    const near = Math.round(a / 100);
+    return [
+      [
+        step("25 is 100 ÷ 4, so divide by 100 first, and round.", `${a} \\div 100 ≈ ${near}`),
+        step("Multiply by 4.", `${near} \\times 4 = ${near * 4}`),
+      ],
+      near * 4,
+    ];
+  }
+  const divisors = [...new Set([...[10, 5].flatMap((x) => [Math.floor(b / x) * x, Math.ceil(b / x) * x]), b])];
   const choices = divisors.filter((x) => x && Number.isInteger(x)).flatMap((divisor) =>
-    [100, 50, 10].flatMap((unit, effort) =>
-      [a / divisor, exact].map((quotient) => {
-        const answer = roundTo(quotient, unit);
+    [a / divisor, exact].flatMap((quotient) =>
+      [shorten(quotient, 1), shorten(quotient, 2), roundTo(quotient, 50)].map((answer) => {
         const near = answer * divisor;
-        // 14000 ÷ 28 is easy, and 16650 ÷ 37 is not.
-        const isHard = divisor % 10 === 0 || digitsOf(answer) === 1 ? 0 : unit === 100 ? 2.5 : 5;
+        const digits = digitsOf(answer);
+        // 14000 ÷ 28 is easy, and 16650 ÷ 37 is not. Doubling both helps with a 5 at the end.
+        const isHard = divisor % 10 === 0 ? 0 : divisor % 5 === 0 ? 1.5 : digits === 1 ? 0 : 5;
         return {
           divisor,
           answer,
           near,
-          cost: effort + isHard + 10 * moved([a, b], [near, divisor]),
+          cost: [0, 0, 0.6, 2][Math.min(digits, 3)] + isHard + 15 * moved([a, b], [near, divisor]) +
+            25 * Math.abs(answer / exact - 1),
         };
       })
     )
@@ -716,15 +730,27 @@ const estimateQuotient = (a: number, b: number): [Step[], number] => {
   const { divisor, answer, near } = choices.filter((x) => isClose(x.answer, exact))
     .sort((x, y) => x.cost - y.cost)[0];
   const way = near > a && divisor > b ? "both up" : near < a && divisor < b ? "both down" : "";
+  const isDoubled = divisor % 10 === 5 && digitsOf(answer) > 1;
   return [
     [
-      step(
+      ...(near === a && divisor === b ? [] : [step(
         divisor === b
           ? `${a} is close to ${near}, and ${b} goes into that evenly.`
           : `Round ${way ? `${way}, ` : ""}to numbers that divide easily.`,
         `${a} \\div ${b} ≈ ${near} \\div ${divisor}`,
+      )]),
+      ...(isDoubled
+        ? [step(
+          "Double both numbers. The answer stays the same.",
+          `${near} \\div ${divisor} = ${near * 2} \\div ${divisor * 2}`,
+        )]
+        : []),
+      step(
+        "Divide.",
+        isDoubled
+          ? `${near * 2} \\div ${divisor * 2} = ${answer}`
+          : `${near} \\div ${divisor} = ${answer}`,
       ),
-      step("Divide.", `${near} \\div ${divisor} = ${answer}`),
     ],
     answer,
   ];
@@ -788,6 +814,23 @@ const estimateRoot = (n: number): [Step[], number] => {
         step("Take its root.", `\\sqrt{${round * round}} = ${round}`),
       ],
       round,
+    ];
+  }
+  if (exact > 1000) {
+    const [below, above] = [Math.floor(exact / 100) * 100, Math.ceil(exact / 100) * 100];
+    return [
+      [
+        step(
+          "Find the squares around the number.",
+          `${below}^2 = ${below * below}`,
+          `${above}^2 = ${above * above}`,
+        ),
+        step(
+          `${n} is about in the middle, so take the number between ${below} and ${above}.`,
+          `\\sqrt{${n}} ≈ ${below + 50}`,
+        ),
+      ],
+      below + 50,
     ];
   }
   // The squares up to 25, and those of 35, 45 and so on, are easy too.
@@ -885,14 +928,13 @@ const after = (words: string, [first, ...others]: Step[]) => [
 
 /** π × 576 is about 3 × 600. */
 const estimateWithPi = (n: number, exact: number): [Step[], number] => {
-  const near = [1, 2].map((digits) => shorten(exact / 3, digits)).find((x) =>
-    isClose(3 * x, exact)
-  )!;
+  const choices = [1, 2].map((digits) => shorten(exact / 3, digits));
+  const near = choices.find((x) => Math.abs(3 * x / exact - 1) < 0.02) ?? choices[1];
   return [
     [
       step(
         near > n
-          ? `3 is a little less than π, so round ${n} up.`
+          ? `3 is about 5% less than π, so round ${n} up by about 5%.`
           : `π is about 3. That is a little too small, but ${n} was rounded up already.`,
         `\\pi \\times ${n} ≈ 3 \\times ${near}`,
       ),
@@ -904,8 +946,10 @@ const estimateWithPi = (n: number, exact: number): [Step[], number] => {
 
 /** √3 × 909 is about 900 and three quarters of it. */
 const estimateWithRootOf3 = (n: number, exact: number): [Step[], number] => {
-  const near = [...(n % 100 ? [] : [4]), 400, 200, 40, 20, 4].map((unit) => roundTo(n, unit))
-    .find((x) => isClose(x * 1.75, exact))!;
+  const isNear = (x: number) => Math.abs(x * 1.75 / exact - 1) < 0.03;
+  const choices = [...(n % 100 ? [] : [4]), 400, 200, 100, 40, 20, 4]
+    .map((unit) => roundTo(n, unit));
+  const near = choices.find(isNear) ?? choices.find((x) => isClose(x * 1.75, exact))!;
   return [
     [
       step(
@@ -921,9 +965,10 @@ const estimateWithRootOf3 = (n: number, exact: number): [Step[], number] => {
   ];
 };
 
-/** 576 for 24, but 1600 for 41, because that is close enough. */
-const nearSquare = (n: number, most = 25) => {
-  const near = n <= most || n % 5 === 0 ? n : roundTo(n, 10);
+/** 1681 for 41, but 6400 for 79. Next to a 3 for π, the radius must not get smaller. */
+const nearSquare = (n: number, isForPi = false) => {
+  const round = roundTo(n, 10);
+  const near = n <= 50 || n % 5 === 0 || isForPi && round < n ? n : round;
   return {
     square: near * near,
     line: near === n ? `${n}^2 = ${n * n}` : `${n}^2 ≈ ${near}^2 = ${near * near}`,
@@ -933,8 +978,15 @@ const nearSquare = (n: number, most = 25) => {
 /** 23π is about 72. */
 const timesPi = (times: number) => {
   const near = Math.round(times * Math.PI);
+  const small = Math.round(times * 1.4) / 10;
+  const total = (times * 30 + small * 10) / 10;
   return times % 7
-    ? step(`π is about 3.14. Multiply that by ${times}.`, `${times} \\times 3.14 ≈ ${near}`)
+    ? step(
+      `π is about 3.14, so multiply ${times} by 3 and by .14, and add.`,
+      `${times} \\times 3 = ${times * 3}`,
+      `${times} \\times .14 ≈ ${small}`,
+      `${times * 3} + ${small} ${total === near ? "=" : `= ${total} ≈`} ${near}`,
+    )
     : step(
       `π is about 22/7, and 7 goes into ${times}.`,
       `${times} \\times ${frac(22, 7)} = ${near}`,
@@ -983,7 +1035,9 @@ const estimatePowerOfPi = (exponents: number[]): [Step[], number] => {
       ...exponents.map((x, i) => {
         const [factors, work] = PI_POWERS[x];
         return step(
-          i ? "Do the same with the other power." : `${first} Split the power into those.`,
+          i
+            ? work.length ? "Do the same with the other power." : "The other power is one of those."
+            : `${first} Split the power into those.`,
           factors,
           ...work,
         );
@@ -1007,7 +1061,8 @@ const estimatePercent = (percent: number, n: number): [Step[], number] => {
           p,
           x,
           near: p * x / 100,
-          cost: effort + 2 * digitsOf(x) + 10 * moved([percent, n], [p, x]),
+          cost: effort + 2 * digitsOf(x) + 10 * moved([percent, n], [p, x]) +
+            40 * Math.abs(p * x / 100 / exact - 1),
         };
       })
   ).filter(({ near }) => isClose(near, exact));
@@ -1023,7 +1078,7 @@ const estimatePercent = (percent: number, n: number): [Step[], number] => {
       one * percent,
     ];
   }
-  const isMixed = (p > percent) !== (x > n) && p !== percent && x !== n;
+  const isMixed = (p > percent) !== (x > n) && p !== percent && Math.abs(x - n) > n * 0.02;
   const of = (part: number, whole: number) => `${part}\\%\\text{ of }${whole}`;
   const round = step(
     isMixed ? "Round one up and one down, to keep the answer close." : "Round to easy numbers.",
@@ -1042,7 +1097,7 @@ const estimatePercent = (percent: number, n: number): [Step[], number] => {
     : p === 10
     ? step("10% is a tenth, so divide by 10.", `${x} \\div 10 = ${near}`)
     : step(
-      `Find 10%, then take it ${p / 10} times.`,
+      p === 20 ? "Find 10%, then double it." : `Find 10%, then multiply by ${p / 10}.`,
       `${x} \\div 10 = ${x / 10}`,
       `${x / 10} \\times ${p / 10} = ${near}`,
     );
@@ -1052,7 +1107,8 @@ const estimatePercent = (percent: number, n: number): [Step[], number] => {
 /** 14.2857 × 630 is about 630 ÷ 7 × 100. */
 const estimatePart = (text: string, n: number): [Step[], number] => {
   const by = PARTS_OF_100[text];
-  const near = [10 * by, by].map((unit) => roundTo(n, unit)).find((x) => isClose(x, n))!;
+  const round = roundTo(n, 10 * by);
+  const near = n % by === 0 ? n : Math.abs(round - n) <= n * 0.02 ? round : roundTo(n, by);
   const isExact = 100 / by === +text;
   return [
     [
@@ -1086,27 +1142,41 @@ const estimateAmount = (n: number, small: string, large: string): [Step[], numbe
     const [steps, near] = estimateTwo([n, first]);
     return [after(fact, steps), near];
   }
-  const exact = n * first * second;
   const each = first * second;
-  const { near: most, line } = each < 4000
-    ? { near: each, line: `${first} \\times ${second} = ${each}` }
-    : inOneLine(first, second);
-  const [steps, near] = estimateTwo([n, most], exact);
-  return [[step(`${fact} Multiply those first.`, line), ...steps], near];
+  const near = each < 4000 ? each : shorten(each, 2);
+  const start = step(
+    `${fact} Multiply those first.`,
+    `${first} \\times ${second} = ${each}${near === each ? "" : ` ≈ ${near}`}`,
+  );
+  if (n < 10) return [[start, step(`Multiply by ${n}.`, `${n} \\times ${near} = ${n * near}`)], n * near];
+  const [steps, total] = estimateTwo([n, near], n * each);
+  return [[start, ...steps], total];
 };
 
 /** The volume from the radius, which has an easy cube. */
 const estimateSphere = (r: number): [Step[], number] => {
   const near = r % 5 ? roundTo(r, 10) : r;
   const cube = near ** 3;
-  const [steps, total] = estimateTwo([4.2, cube], 4 / 3 * Math.PI * r ** 3, ["4.2", `${cube}`]);
+  const exact = 4 / 3 * Math.PI * r ** 3;
+  // 4.2 × 350000 is easy: 4 times it, and .2 times it.
+  const unit = 10 ** String(cube).length / 20;
+  const short = [unit, unit / 5].map((x) => roundTo(cube, x)).find((x) =>
+    Math.abs(x * 4.2 / exact - 1) < 0.035
+  ) ?? cube;
+  const total = Math.round(short * 4.2);
   return [
     [
       step(
-        "The volume is 4/3 × π × radius × radius × radius, and 4/3 × π is about 4.2.",
+        "The volume is 4/3 × π × radius × radius × radius. Find the radius part first.",
         near === r ? `${r}^3 = ${cube}` : `${r}^3 ≈ ${near}^3 = ${cube}`,
+        ...(short === cube ? [] : [`${cube} ≈ ${short}`]),
       ),
-      ...steps,
+      step(
+        "4/3 × π is about 4.2, so multiply by 4 and by .2, and add.",
+        `4 \\times ${short} = ${short * 4}`,
+        `.2 \\times ${short} = ${short / 5}`,
+        `${short * 4} + ${short / 5} = ${total}`,
+      ),
     ],
     total,
   ];
@@ -1114,8 +1184,8 @@ const estimateSphere = (r: number): [Step[], number] => {
 
 const estimateHeight = (side: number): [Step[], number] => {
   const near = [80, 40, 8].map((unit) => roundTo(side, unit)).find((x) =>
-    Math.abs(x - side) <= side * 0.035
-  )!;
+    Math.abs(x - side) <= side * 0.02
+  ) ?? roundTo(side, 8);
   return [
     [
       step(
@@ -1177,7 +1247,7 @@ const IN_WORDS: [RegExp, (...numbers: string[]) => [Step[], number] | null][] = 
   [
     /^What is the area of a circle with a radius of \$(\d+)\$\?$/,
     (r) => {
-      const { square, line } = nearSquare(+r);
+      const { square, line } = nearSquare(+r, true);
       const [steps, near] = estimateWithPi(square, Math.PI * +r * +r);
       return [[step("The area is π × radius × radius.", line), ...steps], near];
     },
@@ -1192,13 +1262,22 @@ const IN_WORDS: [RegExp, (...numbers: string[]) => [Step[], number] | null][] = 
   [
     /^What is the surface area of a sphere with a radius of \$(\d+)\$\?$/,
     (r) => {
-      const { square, line } = nearSquare(+r);
-      const [steps, near] = estimateTwo([12.6, square], 4 * Math.PI * +r * +r, [
-        "12.6",
-        `${square}`,
-      ]);
-      const words = "The surface area is 4 × π × radius × radius, and 4 × π is about 12.6.";
-      return [[step(words, line), ...steps], near];
+      const exact = 4 * Math.PI * +r * +r;
+      const rounded = nearSquare(+r);
+      const { square, line } = isClose(rounded.square * 12.5, exact)
+        ? rounded
+        : { square: +r * +r, line: `${r}^2 = ${+r * +r}` };
+      const near = [...[1, 2].map((digits) => shorten(square, digits)), roundTo(square, 40), roundTo(square, 8)]
+        .find((x) => x % 4 === 0 && isClose(x * 12.5, exact))!;
+      return [[
+        step("The surface area is 4 × π × radius × radius. Square the radius first.", line),
+        step(
+          `4 × π is about 12.5, and that is 100 ÷ 8. So divide by 8${near === square ? "" : ", after rounding"}.`,
+          ...(near === square ? [] : [`${square} ≈ ${near}`]),
+          `${near} \\div 8 = ${near / 8}`,
+        ),
+        step("Multiply by 100.", `${near / 8} \\times 100 = ${near * 12.5}`),
+      ], near * 12.5];
     },
   ],
   [/^What is the volume of a sphere with a radius of \$(\d+)\$\?$/, (r) => estimateSphere(+r)],
@@ -1216,7 +1295,7 @@ const IN_WORDS: [RegExp, (...numbers: string[]) => [Step[], number] | null][] = 
   [
     /^What is the surface area of a regular tetrahedron with edges of \$(\d+)\$\?$/,
     (edge) => {
-      const { square, line } = nearSquare(+edge, 39);
+      const { square, line } = nearSquare(+edge);
       const [steps, near] = estimateWithRootOf3(square, Math.sqrt(3) * +edge * +edge);
       return [[
         step("It has 4 equilateral triangles. Together they are √3 × edge × edge.", line),
@@ -1240,11 +1319,8 @@ const IN_WORDS: [RegExp, (...numbers: string[]) => [Step[], number] | null][] = 
     (d) => {
       const [steps, near] = estimateTwo([+d, +d]);
       return [[
-        ...steps,
-        step(
-          "A square is half as large as the square of its diagonal, so take half.",
-          `${near} \\div 2 = ${near / 2}`,
-        ),
+        ...after("The area is half of diagonal × diagonal.", steps),
+        step("Take half.", `${near} \\div 2 = ${near / 2}`),
       ], near / 2];
     },
   ],
@@ -1281,6 +1357,8 @@ const estimateFormula = (formula: string): [Step[], number] | null => {
     if (!isFirst) [factors, texts].forEach((x) => x.reverse());
     return estimateTwo(factors, factors[0] * factors[1], texts);
   }
+  const both = match(String.raw`\\sqrt\[3\]\{(\d+)\} \\times \\sqrt\{\1\}`);
+  if (both) return estimateRootTimesCubeRoot(+both[0]);
   const roots = match(String.raw`\\sqrt\{(\d+)\} \\times \\sqrt\{(\d+)\}`)?.map(Number);
   if (roots) return estimateTwoRoots(roots[0], roots[1]);
   const fourth = match(String.raw`(\d+)\^4`)?.map(Number);
@@ -1309,7 +1387,16 @@ const estimateFormula = (formula: string): [Step[], number] | null => {
     const power = /\^(\d)/.exec(first)?.[1];
     const times = power ? PI_POWERS[+power][2] : +first;
     const exact = (power ? Math.PI ** +power : times) * Math.E ** +exponent;
-    const [steps, total] = estimateTwo([times, near], exact, [`${times}`, `${near}`]);
+    // 7.4 is short enough to multiply by.
+    const round = [10, 5, 1].map((unit) => roundTo(times, unit)).find((x) => isClose(x * near, exact))!;
+    const product = Math.round(round * near);
+    const [steps, total] = power || exponent !== "2"
+      ? estimateTwo([times, near], exact, [`${times}`, `${near}`])
+      : [[step(
+        round === times ? "Multiply." : `Round ${times}, and multiply.`,
+        ...(round === times ? [] : [`${times} \\times 7.4 ≈ ${round} \\times 7.4`]),
+        `${round} \\times 7.4 ${product === round * near ? "=" : "≈"} ${product}`,
+      )], product] as [Step[], number];
     return [
       [
         step(
