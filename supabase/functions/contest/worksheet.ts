@@ -8,6 +8,8 @@ import { makeEstimateQuiz } from "./estimate.ts";
 
 /** Of all topics together (the owner's wish, December 2026). */
 export const MOST_PROBLEMS = 50;
+/** Also his wish. Worksheets from before can have more. */
+export const MOST_TOPICS = 5;
 
 export interface Topic {
   /** The trick's. */
@@ -17,7 +19,7 @@ export interface Topic {
 
 /** The topics as they were sent, or null if they make no worksheet. */
 export const readTopics = (value: unknown): Topic[] | null => {
-  if (!Array.isArray(value) || !value.length || value.length > MOST_PROBLEMS) return null;
+  if (!Array.isArray(value) || !value.length || value.length > MOST_TOPICS) return null;
   const topics = value.map((x): Topic => ({ name: x?.name, count: x?.count }));
   const isFine = topics.every(({ name, count }) =>
     typeof name === "string" && Number.isInteger(count) && count > 0

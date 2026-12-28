@@ -31,7 +31,7 @@
 //   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too,
 //                                        and one with half of the questions with { short: true }
 //   POST /contest/prints     { topics, shuffled }  makes a worksheet with problems of these topics:
-//                                        [{ name, count }], 50 problems at most
+//                                        [{ name, count }], at most 5 with 50 problems
 //   POST /contest/prints/delete { id }   deletes one, with its files
 //
 // A client that can show drawings says so with `figures: 1` in the body or `&figures=1` in the address of
@@ -72,7 +72,7 @@ import { publicName, readName } from "./names.ts";
 import { type Methods, sendSolutions } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
 import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
-import { makeWorksheet, MOST_PROBLEMS, readTopics, type Topic } from "./worksheet.ts";
+import { makeWorksheet, MOST_PROBLEMS, MOST_TOPICS, readTopics, type Topic } from "./worksheet.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
 const GRACE_MS = 10_000;
@@ -1233,7 +1233,7 @@ export const createHandler = (
 
   const worksheetFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
     const topics = readTopics(body.topics);
-    if (!topics) throw new Refusal(422, `Pick at least one topic, and at most ${MOST_PROBLEMS} problems`);
+    if (!topics) throw new Refusal(422, `Pick 1 to ${MOST_TOPICS} topics, and at most ${MOST_PROBLEMS} problems`);
     const tricks = await store.tricks();
     // Hidden tricks are unfinished, or parts of a group.
     if (topics.some(({ name }) => tricks.get(name)?.hidden !== false))

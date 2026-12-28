@@ -24,6 +24,7 @@ import {
   withoutChoices,
   withoutNumbers,
 } from "../functions/contest/build.ts";
+import { readTopics } from "../functions/contest/worksheet.ts";
 import { withChoices } from "../functions/contest/choices.ts";
 import { isGoodEstimate } from "../functions/contest/estimate.ts";
 import { gradeTest, isCorrectAnswer, MATH_POINTS, NUMBER_SENSE_POINTS } from "../functions/contest/grade.ts";
@@ -2102,6 +2103,8 @@ Deno.test("makes worksheets with problems of the topics that someone picked", as
     [{ name: "nothing", count: 5 }],
   ];
   for (const topics of wrong) same((await make(topics)).status, 422);
+  const many = ["a", "b", "c", "d", "e", "f"].map((name) => ({ name, count: 5 }));
+  same([readTopics(many.slice(1))?.length, readTopics(many)], [5, null]);
   access.locksPrints = true;
   same((await make(topics)).status, 402);
 });
