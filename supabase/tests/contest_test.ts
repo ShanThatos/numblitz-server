@@ -949,7 +949,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     changeStudent: (id, values) =>
       Promise.resolve(void Object.assign(students.find((x) => x.id === id)!, values)),
     recentTests: () => Promise.resolve([]),
-    unmade: () => Promise.resolve(made ? [] : [contest]),
+    unmade: () => Promise.resolve(made ? null : contest),
     versions: (kind) => {
       kinds.push(kind);
       return Promise.resolve(isNumberSense(kind) ? VERSIONS : access.hasDrawings ? DRAWN_VERSIONS : MATH_VERSIONS);
@@ -1096,8 +1096,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     wait: (milliseconds: number) => time += milliseconds,
     join: () => ["ann", "bob"].forEach((user) => paying.add(user)),
     start: async (user: string) => {
-      // The page lists the contests first, which also makes the questions.
-      await call(user, "");
+      await call(null, "/make", {});
       return call(user, "/start", { contest: contest.id });
     },
   };
@@ -1105,6 +1104,17 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
 
 const rightAnswers = (entry: Entry, count: number) =>
   entry.questions.slice(0, count).map((x) => x.answer);
+
+Deno.test("makes the questions of a contest only when asked for that", async () => {
+  const { call, kinds } = setUp();
+  // Families must never wait for it.
+  same((await call("ann", "")).status, 200);
+  same(kinds, []);
+  same((await call(null, "/make", {})).body, { made: true });
+  same(kinds.length, 1);
+  same((await call(null, "/make", {})).body, { made: false });
+  same(kinds.length, 1);
+});
 
 Deno.test("runs a contest from start to ranking", async () => {
   const { call, entries, start, wait } = setUp();
@@ -2071,7 +2081,7 @@ Deno.test("starts no competition with drawings on an app that can't show them", 
   const { access, call, contest, entries, join } = setUp({ subject: "math", minutes: 40 });
   access.hasDrawings = true;
   join();
-  await call("ann", "");
+  await call(null, "/make", {});
   const start = (body: object = {}) => call("ann", "/start", { contest: contest.id, ...body });
   const refused = await start();
   same(refused.status, 409);

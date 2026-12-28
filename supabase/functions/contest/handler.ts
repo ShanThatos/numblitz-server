@@ -9,6 +9,7 @@
 //   POST /contest/access { code }        gives the account the membership for free, until a date
 //   POST /contest/forget     { token }   the parent deletes the student and the account
 //   POST /contest/mail                   sends the reminders and results emails that are due
+//   POST /contest/make                   makes the questions of one contest that has none yet
 //   POST /contest/mail-stop?token=       the parent stops those two emails, and nothing else
 //   POST /contest/mail-allow?token=      the parent wants them again
 //   POST /contest/start      { contest }          starts a test, or goes on with one
@@ -32,7 +33,8 @@
 // `start`, `practice` and `prints`. Others get no question that needs one.
 //
 // The first four and those with `mail` need no sign-in: only the parent's emails have the code and
-// the tokens, and `mail` sends nothing that isn't due, however often it is asked.
+// the tokens, and `mail` sends nothing that isn't due, however often it is asked. `make` needs none
+// either: it says only whether it made one, and does nothing once all have questions.
 
 import { FIGURES } from "../problems/figure.ts";
 import { hasFigure } from "../problems/generator.ts";
@@ -311,8 +313,8 @@ export interface Store {
     id: string,
     values: Pick<Student, "confirm_mail">,
   ): Promise<void>;
-  /** The contests that still need their questions. */
-  unmade(): Promise<Pick<Contest, "id" | "subject" | "level">[]>;
+  /** The next contest without questions. */
+  unmade(): Promise<Pick<Contest, "id" | "subject" | "level"> | null>;
   versions(kind: TestKind): Promise<Version[]>;
   /** The latest tests of a subject and level, newest first. */
   recentTests(subject: Subject, level: Level, count: number): Promise<Question[][]>;
@@ -684,19 +686,22 @@ export const createHandler = (
    * Makes the test of each new contest once, so that everyone gets the same questions. A contest
    * must stay hidden until someone has read them.
    */
-  const makeTests = async () => {
-    for (const { id, subject, level } of await store.unmade()) {
-      const kind = kindOf(subject, level);
-      const [versions, steps, recent, printed] = await Promise.all([
-        store.versions(kind),
-        // Not `methods`: this can wait until the steps can be read, and the choices need them.
-        subject === "math" ? store.methods() : undefined,
-        store.recentTests(subject, level, RECENT_TESTS),
-        // A whole class may have seen these, with their answers.
-        store.printedQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
-      ]);
-      await store.saveQuestions(id, buildClear(versions, kind, recent, [], printed, steps));
-    }
+  /** One at a time, because several are more work than Supabase allows for a request. */
+  const makeTest = async () => {
+    const contest = await store.unmade();
+    if (!contest) return { made: false };
+    const { id, subject, level } = contest;
+    const kind = kindOf(subject, level);
+    const [versions, steps, recent, printed] = await Promise.all([
+      store.versions(kind),
+      // Not `methods`: this can wait until the steps can be read, and the choices need them.
+      subject === "math" ? store.methods() : undefined,
+      store.recentTests(subject, level, RECENT_TESTS),
+      // A whole class may have seen these, with their answers.
+      store.printedQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
+    ]);
+    await store.saveQuestions(id, buildClear(versions, kind, recent, [], printed, steps));
+    return { made: true };
   };
 
   /** Tests that were left open are graded once their time is over, so that the student sees a score. */
@@ -717,7 +722,6 @@ export const createHandler = (
   const list = async (user: string | null, app: string | null) => {
     await forgetCodes().catch(console.error);
     await sendConfirms().catch(console.error);
-    await makeTests().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
     const entries = student ? await testsOf(student, contests) : [];
@@ -1248,6 +1252,7 @@ export const createHandler = (
         await sendNews();
         return reply({ done: true });
       }
+      if (route === "POST /make") return reply(await makeTest());
       if (route === "POST /mail-stop")
         return reply(await setNews(url, new Date(now()).toISOString()));
       if (route === "POST /mail-allow") return reply(await setNews(url, null));
