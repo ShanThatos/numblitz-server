@@ -80,7 +80,7 @@ const easyProduct: Kind = (between) => {
   return formula(`${a} \\times ${b}`, a * b);
 };
 const threeProduct: Kind = (between) => {
-  const [a, b, c] = [between(12, 38), between(12, 38), between(12, 38)];
+  const [a, b, c] = [between(12, 38), between(12, 38), between(12, 38)].map(notRound);
   return formula(`${a} \\times ${b} \\times ${c}`, a * b * c);
 };
 /** 306 × 976 + 215 × 976 */
@@ -180,10 +180,7 @@ const twoRoots: Kind = (between) => {
 };
 const rootTimesCubeRoot: Kind = (between) => {
   const n = between(712, 3988);
-  return {
-    question: `What is the cube root of $${n}$ times the square root of $${n}$?`,
-    exact: Math.cbrt(n) * Math.sqrt(n),
-  };
+  return formula(`\\sqrt[3]{${n}} \\times \\sqrt{${n}}`, Math.cbrt(n) * Math.sqrt(n));
 };
 const square: Kind = (between) => {
   const n = notRound(between(112, 488));
@@ -259,7 +256,7 @@ const volumeOfSphere: Kind = (between) => {
   };
 };
 const volumeOfBox: Kind = (between) => {
-  const [a, b, c] = [between(12, 58), between(12, 58), between(12, 58)];
+  const [a, b, c] = [between(12, 58), between(12, 58), between(12, 58)].map(notRound);
   return {
     question: `What is the volume of a box that is $${a}$ inches long, $${b}$ inches wide ` +
       `and $${c}$ inches high?`,

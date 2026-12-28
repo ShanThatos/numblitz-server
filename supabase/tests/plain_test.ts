@@ -36,6 +36,7 @@ const value = (tex: string): number => {
     .replace(/\\pi/g, "Math.PI")
     .replace(/\be\b/g, "Math.E")
     .replace(/\\sqrt\{(\d+)\}/g, "Math.sqrt($1)")
+    .replace(/\\sqrt\[3\]\{(\d+)\}/g, "Math.cbrt($1)")
     .replace(
       /(\d*)\\frac\{([^{}]+)\}\{([^{}]+)\}/g,
       (_, n, a, b) => `(${n || 0} + (${a}) / (${b}))`,
@@ -43,7 +44,7 @@ const value = (tex: string): number => {
     .replaceAll("\\times", "*")
     .replaceAll("\\div", "/")
     .replace(/\^(\d+)/g, "**$1");
-  ok(/^[\d.+\-*/() ]+$/.test(sum.replace(/Math\.(PI|E|sqrt)/g, "")), tex);
+  ok(/^[\d.+\-*/() ]+$/.test(sum.replace(/Math\.(PI|E|sqrt|cbrt)/g, "")), tex);
   return Function(`return ${sum}`)() as number;
 };
 
@@ -190,6 +191,27 @@ Deno.test("every estimate has a true answer, room for it, and steps that lead th
     }
   }
   for (const [, questions] of seen) ok(questions.size >= 7, `only ${[...questions].join()}`);
+});
+
+Deno.test("an estimate goes the way that a person would", () => {
+  const cases: [question: string, exact: number, line: string][] = [
+    ["$33.333 \\times 231$", 7700, "$231 \\div 3 = 77$"],
+    ["$30 \\times e^2$", 30 * Math.E ** 2, "$30 \\times 7.4 = 222$"],
+    ["$20820 \\div 25$", 832.8, "$208 \\times 4 = 832$"],
+    ["$34218 \\div 44$", 34218 / 44, "$35200 \\div 44 = 800$"],
+    ["$115^2$", 13225, "$120 \\times 110 = 13200$"],
+    ["$12^4$", 20736, "$140 \\times 150 = 21000$"],
+    // Contests that were made before the formula still have the words.
+    [
+      "What is the cube root of $3567$ times the square root of $3567$?",
+      Math.cbrt(3567) * Math.sqrt(3567),
+      "$15 \\times 60 = 900$",
+    ],
+  ];
+  for (const [question, exact, line] of cases) {
+    const lines = solvePlain({ name: "estimate", question, exact })!.flatMap((x) => x.math);
+    ok(lines.includes(line), `${question}: ${lines.join(" ; ")}`);
+  }
 });
 
 Deno.test("a test has eight estimates at their places, and no kind twice", () => {
