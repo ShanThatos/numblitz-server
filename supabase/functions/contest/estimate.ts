@@ -1,6 +1,9 @@
 // Estimation problems. Every 10th question of a number sense contest is one, and any whole
 // number within 5% of the exact answer is right. plain.ts works them out, from their text.
+// The quizzes of the pages about estimating ask the same problems (`PAGES`). Such a page is a row in
+// `mathgen_models` with the format "estimate" and no code.
 
+import type { Problem } from "../problems/generator.ts";
 import type { RandomInt } from "../problems/random.ts";
 import type { Level, Question } from "./build.ts";
 
@@ -286,7 +289,7 @@ const heightOfTriangle: Kind = (between) => {
   };
 };
 const squareFromDiagonal: Kind = (between) => {
-  const d = between(212, 588);
+  const d = notRound(between(212, 588));
   return { question: `What is the area of a square with a diagonal of $${d}$?`, exact: d * d / 2 };
 };
 
@@ -433,6 +436,86 @@ const story: Kind = (between) => {
   };
 };
 
+/** The kinds that each page teaches. The sum of squares has none: it needs its formula first. */
+export const PAGES: Record<string, Kind[]> = {
+  estimating_sums: [fourSmall, longSum, fourLarge, sum, mixedFive],
+  estimating_products: [
+    easyProduct,
+    byTwoDigits,
+    byThreeDigits,
+    largeProduct,
+    timesDecimal,
+    timesMixed,
+    threeProduct,
+    volumeOfBox,
+    productAndSum,
+    sharedProducts,
+    twoProducts,
+    story,
+  ],
+  estimating_quotients: [quotientOfThousands, largeQuotient, byDecimal, productThenQuotient],
+  estimating_percents: [percent],
+  estimating_parts_of_100: [partOfHundred],
+  estimating_powers: [square, cube, fourthPower],
+  estimating_roots: [
+    smallRoot,
+    elementaryRoot,
+    middleRoot,
+    largeRoot,
+    cubeRoot,
+    twoRoots,
+    rootTimesCubeRoot,
+  ],
+  estimating_units: [easyAmount, amount],
+  estimating_shapes: [
+    areaOfCircle,
+    aroundCircle,
+    outsideOfSphere,
+    volumeOfSphere,
+    throughCube,
+    heightOfTriangle,
+    outsideOfTetrahedron,
+    squareFromDiagonal,
+  ],
+  estimating_pi_and_e: [timesPi, powerOfPi, powersOfE],
+};
+const NO_PAGE = "estimate";
+const pageOf = (kind: Kind) =>
+  Object.keys(PAGES).find((page) => PAGES[page].includes(kind)) ?? NO_PAGE;
+
+const ask = (kind: Kind, name: string, random: RandomInt) => {
+  const { question, exact, units = "" } = kind((low, high) => low + random(high - low + 1));
+  return {
+    name,
+    question,
+    choices: null,
+    answer: `$${Math.round(exact)}$`,
+    format: "number",
+    units,
+    rtl: false,
+    any_form: false,
+    exact,
+  };
+};
+
+/** Asks all kinds of a page about equally often, and no question twice. */
+export const makeEstimateQuiz = (
+  page: string,
+  amount: number,
+  random: RandomInt,
+): (Problem & { exact: number })[] => {
+  const problems = new Map<string, ReturnType<typeof ask>>();
+  let kinds: Kind[] = [];
+  for (let tries = 0; problems.size < amount; tries++) {
+    if (tries > 100 * amount) throw new Error(`${page} has too few problems`);
+    if (!kinds.length) kinds = [...PAGES[page]];
+    const [kind] = kinds.splice(random(kinds.length), 1);
+    const problem = ask(kind, page, random);
+    problems.set(problem.question, problem);
+  }
+  return [...problems.values()];
+};
+
 /** For questions 10, 20 and so on, from easy to hard. No test has the same kind twice. */
 export const KINDS: Record<Level, Kind[][]> = {
   elementary: [
@@ -479,18 +562,7 @@ export const makeEstimates = (level: Level, random: RandomInt): [number, Questio
     const free = kinds.filter((kind) => !used.has(kind));
     const kind = free[random(free.length)];
     used.add(kind);
-    const { question, exact, units = "" } = kind((low, high) => low + random(high - low + 1));
-    return [(i + 1) * 10, {
-      name: "estimate",
-      question,
-      choices: null,
-      answer: `$${Math.round(exact)}$`,
-      format: "number",
-      units,
-      rtl: false,
-      any_form: false,
-      exact,
-    }];
+    return [(i + 1) * 10, ask(kind, pageOf(kind), random)];
   });
 };
 

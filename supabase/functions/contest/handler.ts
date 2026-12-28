@@ -990,7 +990,7 @@ export const createHandler = (
       ...early,
       out: true,
       ...grade,
-      /** The trick to learn for each question, "estimate" or "warmup". */
+      /** The trick to learn for each question. Those without a page are a "warmup" or an "estimate". */
       tricks: questions.map(({ name }) => name),
       questions: questions.map(withoutNumbers),
       answers,

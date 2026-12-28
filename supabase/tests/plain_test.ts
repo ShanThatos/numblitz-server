@@ -1,6 +1,6 @@
 // The plain questions of a test: warm-ups, fractions and estimates, and how to work them out.
 
-import { isGoodEstimate, KINDS, makeEstimates } from "../functions/contest/estimate.ts";
+import { isGoodEstimate, KINDS, makeEstimateQuiz, makeEstimates, PAGES } from "../functions/contest/estimate.ts";
 import {
   MATH_LENGTH,
   type Question,
@@ -10,7 +10,7 @@ import {
 import { withChoices } from "../functions/contest/choices.ts";
 import { makeFractions } from "../functions/contest/fractions.ts";
 import { isCorrectAnswer } from "../functions/contest/grade.ts";
-import { solvePlain } from "../functions/contest/plain.ts";
+import { solvePlain, solveQuizEstimate } from "../functions/contest/plain.ts";
 import { makeWarmups } from "../functions/contest/warmup.ts";
 import { secureRandomInt } from "../functions/problems/random.ts";
 import type { Step } from "../functions/problems/steps.ts";
@@ -199,11 +199,34 @@ Deno.test("a test has eight estimates at their places, and no kind twice", () =>
       const estimates = makeEstimates(level, secureRandomInt);
       ok(estimates.map(([place]) => place).join() === "10,20,30,40,50,60,70,80");
       for (const [, x] of estimates) {
-        ok(x.name === "estimate" && x.format === "number" && !x.choices);
+        ok(x.name in PAGES || x.question.startsWith("$1^2 + 2^2"), x.question);
+        ok(x.format === "number" && !x.choices);
         ok(x.answer === `$${Math.round(x.exact!)}$`);
       }
     }
   }
+});
+
+Deno.test("the quiz of each page has new questions, each with steps", () => {
+  for (const [page, kinds] of Object.entries(PAGES)) {
+    for (let i = 0; i < 20; i++) {
+      const quiz = makeEstimateQuiz(page, 50, secureRandomInt);
+      ok(quiz.length === 50 && new Set(quiz.map(({ question }) => question)).size === 50, page);
+      for (const problem of quiz) {
+        const { name, question, answer, exact } = problem;
+        ok(name === page && answer === `$${Math.round(exact)}$`);
+        const [solution] = solveQuizEstimate(problem, "The page") ?? [];
+        ok(solution?.name === "The page", `no steps for ${question}`);
+        checkSteps(question, solution!.steps);
+        ok(isGoodEstimate(resultOf(solution!.steps), exact), question);
+      }
+    }
+    // One page for each kind, so that a test knows which one to link to.
+    for (const kind of kinds)
+      ok(Object.values(PAGES).filter((others) => others.includes(kind)).length === 1);
+  }
+  ok(!solveQuizEstimate({ question: "$387 \\times 62$", answer: "$1$" }));
+  ok(!solveQuizEstimate({ question: "$387 \\times 62$", answer: "B" }));
 });
 
 const checkPlain = (asked: Question) => {

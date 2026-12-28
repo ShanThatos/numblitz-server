@@ -176,7 +176,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     async versions(kind) {
       const [rows, tricks] = await Promise.all([
         read<VersionRow>(
-          `trick_versions?select=trick,version,kind,parts,rules,range:${kind},chance:${kind}_chance&${kind}=not.is.null`,
+          `trick_versions?select=trick,version,kind,parts,rules,range:${kind},chance:${kind}_chance&${kind}=not.is.null&kind=neq.estimate`,
         ),
         read<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden"),
       ]);

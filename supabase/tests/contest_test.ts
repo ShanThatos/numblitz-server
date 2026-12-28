@@ -1181,9 +1181,9 @@ Deno.test("works out every question, but only once results are out", async () =>
     same([out, steps.length], [true, 80]);
     // Older apps read only the steps.
     same(solutions.map((x: Solution[] | null) => x?.[0].steps ?? null), steps);
-    for (const [i, { name, question }] of questions.entries()) {
+    for (const [i, { name, question, exact }] of questions.entries()) {
       // These need nothing from the database, and plain ones have no steps.
-      if (["warmup", "estimate"].includes(name)) {
+      if (name === "warmup" || exact !== undefined) {
         same(steps[i], solvePlain(questions[i]));
         continue;
       }
@@ -2000,8 +2000,8 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
   const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${id}`)).body;
   same(again, test);
   same(steps.length, TEST_LENGTH);
-  test.questions.forEach(({ name }: Question, i: number) => {
-    if (["warmup", "estimate"].includes(name)) same(steps[i], solvePlain(test.questions[i]));
+  test.questions.forEach(({ name, exact }: Question, i: number) => {
+    if (name === "warmup" || exact !== undefined) same(steps[i], solvePlain(test.questions[i]));
   });
   same((await call("bob", `/prints?id=${id}`)).status, 404);
   same((await call("ann", "/prints?id=1")).status, 422);
