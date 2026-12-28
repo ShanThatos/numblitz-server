@@ -109,11 +109,11 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       return Promise.resolve(found && chats.get(found.chat)?.user === user ? found.photo : null);
     },
     savePhoto: (chat, id, photo) => Promise.resolve(void photos.set(id, { chat, photo })),
-    note: (user) => Promise.resolve(notes.get(user) ?? null),
-    saveNote: (user, note) => Promise.resolve(void (notes.has(user) && notes.set(user, note))),
+    note: async (user) => await Promise.resolve(notes.get(user) ?? ""),
+    saveNote: (user, note) => Promise.resolve(void notes.set(user, note)),
     clear: (user) => {
       for (const [id, chat] of chats) if (chat.user === user) chats.delete(id);
-      return Promise.resolve(void (notes.has(user) && notes.set(user, "")));
+      return Promise.resolve(void notes.delete(user));
     },
     pages: () => Promise.resolve([PAGE]),
     lesson: (name) => Promise.resolve(name === "squares" ? "Know them by heart" : null),
@@ -234,7 +234,7 @@ Deno.test("sends something new to a chat of its own, with the photo if it needs 
   same((await next("13 x 13")).new_chat, { text: "What is 13 x 13?" });
 });
 
-Deno.test("keeps a note about a student from one chat to the next, only where there is one", async () => {
+Deno.test("keeps a note about a student from one chat to the next", async () => {
   const learned = "Knows factoring well.";
   const { send, orders, chats, notes } = start([
     { ...SAID, note: learned },
@@ -245,12 +245,17 @@ Deno.test("keeps a note about a student from one chat to the next, only where th
     { ...SAID, say: "It is 144", note: "" },
     { ...SAID, note: "" },
   ]);
-  // Someone without a note: nothing is asked for, told or saved.
+  // If it can't be read, the tutor does without it and doesn't replace it.
+  const read = notes.get;
+  notes.get = () => {
+    throw new Error("no answer");
+  };
   await send("/say", { text: "12 x 12" });
+  notes.get = read;
   ok(!JSON.stringify(orders[0]).includes("NOTE ABOUT") && !JSON.stringify(orders[0].output_config).includes('"note"'));
   same(notes.size, 0);
 
-  notes.set(OWNER, "");
+  // Everyone starts with an empty one.
   const { body: { id, messages } } = await send("/say", { text: "12 x 12" });
   ok(heard(orders[1]).includes("(empty)"));
   same(messages.length, 2);
@@ -299,7 +304,7 @@ Deno.test("clears everything at once, also while an answer is on its way", async
   done();
   await answer;
   same([...chats.keys()], [CHILD]);
-  same(notes.get(OWNER), "");
+  ok(!notes.has(OWNER));
   same((await send("/chats")).body, []);
 });
 
@@ -695,7 +700,7 @@ Deno.test("a member gets in with a parent's yes, and out when it is taken back",
   // The parent's address is known, so the student can't name another.
   const { id } = (await send("/permission/code", { email: "child@x.test" }, CHILD)).body;
   same([mails.length, mails[0].to], [1, "parent@x.test"]);
-  for (const words of ["Maya", "Anthropic", "30 days", "parent or guardian", "take back", "support@numblitz.app", "numblitz.app/privacy"])
+  for (const words of ["Maya", "Anthropic", "30 days", "short note", "parent or guardian", "take back", "support@numblitz.app", "numblitz.app/privacy"])
     ok(mails[0].text.includes(words), words);
   same((await send("/permission/code", {}, CHILD)).status, 429);
   const code = mails[0].subject.slice(-6);

@@ -104,12 +104,19 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           prefer: "resolution=merge-duplicates",
         })
       )),
-    note: async (user) => (await readOne<{ note: string }>(`tutor_notes?select=note&account_id=eq.${user}`))?.note ?? null,
-    saveNote: (user, note) => change(`tutor_notes?account_id=eq.${user}`, { note, updated_at: new Date().toISOString() }),
+    note: async (user) => (await readOne<{ note: string }>(`tutor_notes?select=note&account_id=eq.${user}`))?.note ?? "",
+    saveNote: async (account_id, note) =>
+      void (await retry(() =>
+        send("tutor_notes?on_conflict=account_id", {
+          method: "POST",
+          body: { account_id, note, updated_at: new Date().toISOString() },
+          prefer: "resolution=merge-duplicates",
+        })
+      )),
     async clear(user) {
       // The note last, because an answer on its way saves one only while its conversation is there.
       await remove(`tutor_chats?account_id=eq.${user}`);
-      await change(`tutor_notes?account_id=eq.${user}`, { note: "", updated_at: new Date().toISOString() });
+      await remove(`tutor_notes?account_id=eq.${user}`);
     },
     setupFor: async (pass) =>
       (await (await send("rpc/tutor_setup_for", { method: "POST", body: { pass } })).json())[0] ?? null,
