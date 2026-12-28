@@ -9,14 +9,12 @@
 import type Anthropic from "npm:@anthropic-ai/sdk@1.25.0";
 import { givesAway, withoutChoices } from "./answer.ts";
 import type { Claude } from "./anthropic.ts";
-import { draw, type Figure, HOW_TO_DRAW, labelsIn, readSketch, type Sketch, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
+import { draw, type Figure, HOW_TO_DRAW, labelsIn, overlapsIn, readSketch, type Sketch, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
 import { askEngine, type Library, listOf } from "./library.ts";
 import { ModelError, type Photo, readJson } from "./model.ts";
+import type { See } from "./see.ts";
 
 export type Talk = Anthropic.MessageParam[];
-
-/** A picture of a drawing, as the app shows it. */
-export type Render = (figure: Figure) => Promise<Photo>;
 
 export interface Said {
   /** Empty when the tutor stays silent, as it does for everything but math. */
@@ -128,6 +126,7 @@ const imageOf = ({ type, data }: Photo): Anthropic.ImageBlockParam => ({
 /** The app has a mark of its own for digits, and would show other colors and bold in a formula as code. */
 export const withMarks = (math: string) =>
   math
+    .replace(/\\(?:textcolor\s*\{[^{}]*\}|textbf|mathbf|boldsymbol)\s*\{((?:[^{}]|\{[^{}]*\})*\\mark(?:[^{}]|\{[^{}]*\})*)\}/g, "$1")
     .replace(/\\(?:textcolor\s*\{[^{}]*\}|textbf|mathbf|boldsymbol)\s*(?=\{(?:[^{}]|\{[^{}]*\})*\})/g, "\\mark")
     .replace(/\\color\s*\{[^{}]*\}\s*/g, "");
 
@@ -139,12 +138,12 @@ const UNSENT = "[NOT SENT]";
 
 /** The tutor's answer to the last message of `talk`, and the conversation with it. */
 export const converse = async (
-  { claude, model, instructions, library, render, timeLeft }: {
+  { claude, model, instructions, library, see, timeLeft }: {
     claude: Claude;
     model: string;
     instructions: string;
     library: Library;
-    render: Render;
+    see: See;
     timeLeft: () => number;
   },
   before: Talk,
@@ -179,10 +178,12 @@ export const converse = async (
     const lines = [...new Set([...(given.adds_to_last ? picture?.lines ?? [] : []), ...sketch.lines])];
     try {
       const figure = draw({ about: sketch.about, lines });
-      const image = imageOf(await render(figure));
+      const image = imageOf(await see(figure));
       picture = { about: sketch.about, lines, figure };
       isNew = true;
-      return result([image]);
+      // Three circles that almost share a middle look to the model as if they did.
+      const overlaps = overlapsIn(figure);
+      return result([image, ...(overlaps ? [{ type: "text" as const, text: `Measured: ${overlaps}.` }] : [])]);
     } catch (error) {
       return result(`It can't be drawn. ${(error as Error).message}`, true);
     }
