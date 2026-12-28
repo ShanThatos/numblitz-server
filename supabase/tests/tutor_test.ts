@@ -3,8 +3,10 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import { arithmeticIn, givesAway, isSameAnswer, withBlanks, withoutChoices } from "../functions/tutor/answer.ts";
 import { hasClaim } from "../functions/tutor/check.ts";
-import { draw, labelsIn, wordsIn } from "../functions/tutor/drawing.ts";
+import { draw, labelsIn, overlapsIn, wordsIn } from "../functions/tutor/drawing.ts";
 import { costOf, createClaude } from "../functions/tutor/anthropic.ts";
+import { lookAt } from "../functions/tutor/picture.ts";
+import { toSvg } from "../functions/tutor/see.ts";
 import type { Mail } from "../functions/contest/mail.ts";
 import { type Access, type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
 import type { Permission } from "../functions/tutor/permission.ts";
@@ -203,13 +205,14 @@ Deno.test("asks which of several questions to do, and does only that one", async
       { kind: "one", questions: [], chosen: "2. what is $12 \\times 12$", work: "i got 124" },
     ],
     sorted: [{ kind: "new", alone: FIVE }],
-    names: ["Several things", "12 × 12"],
+    names: ["12 × 12"],
   });
   const first = (await send("/say", { text: "help", photo, small })).body;
   same(first.title, "Several questions");
   same(first.messages.at(-1), {
     who: "tutor",
     text: "One question at a time. Which one should we do here? Each of the others gets its own chat.",
+    asks_which: true,
   });
   // One more question and a plea for all of them: it asks again.
   const second = (await send("/say", { chat: first.id, text: "all of them, and 6 x 7" })).body;
@@ -269,7 +272,7 @@ Deno.test("keeps names of chats to one line", () => {
 });
 
 Deno.test("a new chat for one question of a worksheet doesn't ask again which one", async () => {
-  const { send, orders } = start([SOLVED, SOLVED, SOLVED, SOLVED, SAID], { picked: [{ kind: "several", questions: [FIVE, TWELVE] }] });
+  const { send, orders } = start([SOLVED, SOLVED, SAID], { picked: [{ kind: "several", questions: [FIVE, TWELVE] }] });
   const { body } = await send("/say", { text: "What is 12 \\times 12?", photo: { type: "image/jpeg", data: btoa("large") } });
   same(body.messages.at(-1), { who: "tutor", text: SAID.say });
   ok(!orders.at(-1)!.text.includes("5 \\times 7"));
@@ -289,7 +292,7 @@ Deno.test("takes the earlier photo along when the new question is only there", a
 Deno.test("answers nothing when it can't tell how many questions there are", async () => {
   const { send, chats, written } = start([SOLVED, SOLVED, SAID], { picked: [{ kind: "several", questions: [] }, {}] });
   same((await send("/say", { text: "12 x 12 and 13 x 13" })).status, 424);
-  same([chats.size, written.length], [0, 0]);
+  same([chats.size, written.filter((x) => x.instructions.startsWith("Teach.")).length], [0, 0]);
 });
 
 Deno.test("without a sorted message nothing is answered", async () => {
@@ -647,12 +650,13 @@ Deno.test("asks a strong student for ideas, not for arithmetic", async () => {
   same([`$5t + 7 = ${blank}$`, `$x = ${blank}$`, `$a - 1 = 5 - 1$`, `$\\sqrt{x} = ${blank}$`].map(arithmeticIn), [null, null, null, null]);
 });
 
-Deno.test("lets a stronger model write the words, and nothing else", async () => {
+Deno.test("lets a stronger model draw the problem and write the words, and nothing else", async () => {
   const drawn = { ...SAID, drawing: { starts_from: "nothing", about: "Three", lines: ["dot (0, 0), (1, 0), (2, 0)"] } };
   const { send, written } = start([SOLVED, SOLVED, drawn]);
   const [, said] = (await send("/say", { text: "12 x 12" })).body.messages;
   same([said.text, said.figure.about], [SAID.say, "Three"]);
-  same(written.map((x) => [x.effort, x.instructions.startsWith("Teach.")]), [["low", true]]);
+  same(written.map((x) => [x.effort, x.instructions.startsWith("Teach.")]), [["medium", false], ["low", true]]);
+  ok(written[0].instructions.includes("You draw the picture"));
 });
 
 Deno.test("mends drawings that would mislead", () => {
@@ -926,4 +930,66 @@ Deno.test("asks Claude directly", async () => {
   same(await reasonOf(claude(200, answer("refusal")).model(ORDER)), "failed");
   same(await reasonOf(claude(400, { error: { message: "credit balance is too low" } }).model(ORDER)), "refused");
   same(await reasonOf(claude(429, {}).model(ORDER)), "busy");
+});
+
+const VENN = (radius: number) => ({
+  about: "Three sets",
+  lines: [`circle (0, 2), ${radius}`, `circle (-1.73, -1), ${radius}`, `circle (1.73, -1), ${radius}`],
+});
+const PNG = { type: "image/png", data: "QUJD" };
+
+Deno.test("measures whether three circles share a middle", () => {
+  ok(overlapsIn(draw(VENN(1.9)))!.includes("NO area is inside all three"));
+  ok(overlapsIn(draw(VENN(3)))!.includes("the middle, inside all three, is"));
+  same(overlapsIn(draw({ about: "", lines: ["circle (0, 0), 1", "circle (5, 0), 1", "circle (0, 0), 0.5"] })), null);
+});
+
+Deno.test("draws the picture that the app shows", () => {
+  const svg = toSvg(draw({ about: "", lines: ["red line (0, 0), (4, 0)", 'side (0, 0), (4, 0), "$x^2$"'] }));
+  ok(svg.includes('stroke="#C62828"') && svg.includes("<g transform"));
+  ok(!/NaN|undefined/.test(svg));
+});
+
+/** Answers each look with the next of these. */
+const looker = (...answers: unknown[]) => {
+  const orders: Order[] = [];
+  const model = (order: Order) => {
+    orders.push(order);
+    const answer = answers.shift();
+    return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+  };
+  return { orders, look: () => lookAt(model, () => Promise.resolve(PNG), VENN(1.9), "Sets", undefined, () => 1000) };
+};
+const RIGHT = { is_right: true, wrong: "", lines: [], about: "" };
+const WRONG = { is_right: false, wrong: "No middle", ...VENN(3) };
+
+Deno.test("looks at a drawing, and again once it is corrected", async () => {
+  const good = looker(RIGHT);
+  same(await good.look(), { sketch: VENN(1.9), wrong: "" });
+  same(good.orders[0].drawing, PNG);
+  ok(good.orders[0].text.includes("There is no middle"));
+
+  const bad = looker(WRONG, RIGHT);
+  same(await bad.look(), { sketch: VENN(3), wrong: "" });
+  ok(bad.orders[1].text.includes("because of: No middle"));
+});
+
+Deno.test("leaves out a drawing that stays wrong, but not one that nobody could look at", async () => {
+  same(await looker(WRONG, WRONG).look(), { sketch: null, wrong: "No middle" });
+  same(await looker(WRONG, new Error("busy")).look(), { sketch: null, wrong: "No middle" });
+  same((await looker(new Error("busy")).look()).sketch, VENN(1.9));
+});
+
+Deno.test("reads a question chosen later from the large photo, and looks at the small one after that", async () => {
+  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
+  const { send, orders, chats } = start([SOLVED, SOLVED, SAID, SAID], {
+    picture: { about: "A row", lines: ["line (0, 0), (4, 0)"] },
+    picked: [{ kind: "several", questions: [FIVE, TWELVE] }, { kind: "one", questions: [], chosen: TWELVE, work: "" }],
+  });
+  const { id, messages } = (await send("/say", { text: "", photo, small })).body;
+  await send("/say", { chat: id, text: "number 2", again: photo });
+  same(orders.map((x) => x.photo), [photo, photo, photo]);
+  same(chats.get(id)?.notes?.photo, messages[0].photo);
+  await send("/say", { chat: id, text: "your picture is wrong" });
+  same(orders.at(-1)!.photo, small);
 });

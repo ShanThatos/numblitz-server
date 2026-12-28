@@ -6,8 +6,9 @@ import { check, hasClaim, tells, type Verdict, VERDICTS } from "./check.ts";
 import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
 import { aboutBlocks, type Page } from "./library.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
-import { makeDrawable } from "./picture.ts";
+import { lookAt, makeDrawable } from "./picture.ts";
 import type { Choice } from "./pick.ts";
+import type { See } from "./see.ts";
 import type { Notes } from "./solve.ts";
 
 export interface Message {
@@ -37,6 +38,8 @@ export interface Reply {
   /** Null when the tutor stays silent, as it does for everything but math. */
   message: Message | null;
   judged?: Verdict;
+  /** What was wrong with a drawing that had to be left out. */
+  lost?: string;
 }
 
 /** Children don't read long messages. */
@@ -229,8 +232,10 @@ export const teach = async (
   notes: Notes | null,
   messages: Message[],
   pages: Page[],
+  /** Also when it came with an earlier message. */
   photo: Photo | undefined,
   timeLeft: () => number,
+  see: See | null = null,
 ): Promise<Reply> => {
   const list = pages.map(({ name, title }) => `${name}: ${title}`).join("\n");
   const said = messages.filter(({ who }) => who === "student").map((x) => withoutChoices(x.text));
@@ -250,6 +255,8 @@ export const teach = async (
     picture && `THE PROBLEM'S PICTURE, which you can start a drawing from\n${picture.lines.join("\n")}`,
     last && last !== picture && `YOUR LAST DRAWING\n${last.lines.join("\n")}`,
     `THE CONVERSATION SO FAR\n\n${transcript(messages)}`,
+    photo && "The photo is the student's, also if it came earlier. If they say that a drawing of yours is wrong, compare the two " +
+      "yourself, say so in a few words, and draw it right. Don't ask them where things are.",
     isAnswered && "The student's last message has the final answer from your notes in it, for the first time. " +
       "Begin by saying that it is right, also when it doesn't fit your last question, because they may have worked ahead.",
     isRepeated && "The student's last message is the same as the final answer in your notes. Unless it only answers your " +
@@ -277,6 +284,24 @@ export const teach = async (
     const made = wanted && await makeDrawable(model, wanted, timeLeft).catch(() => null);
     if (made) return made;
     return picture ? { sketch: picture, figure: draw(picture) } : {};
+  };
+
+  /** The tutor sees its drawing before the student does. The problem's picture was looked at when it was made. */
+  const looked = async (reply: Reply): Promise<Reply> => {
+    const { figure: _, sketch, ...message } = reply.message ?? {} as Message;
+    if (!see || !sketch || sketch === picture) return reply;
+    const context = [
+      notes && `The problem: ${notes.problem}`,
+      `The student said: ${said.at(-1) ?? ""}`,
+      `The tutor's words above the drawing: ${message.text}`,
+    ].filter(Boolean).join("\n");
+    // What was compared with the photo before needn't be again. That takes three times as long.
+    const isSameFigure = [picture, last].some((x) => x?.lines.every((line) => sketch.lines.includes(line)));
+    const { sketch: right, wrong } = await lookAt(teacher, see, sketch, context, isSameFigure ? undefined : photo, timeLeft);
+    if (right === sketch) return reply;
+    return right
+      ? { ...reply, message: { ...message, sketch: right, figure: draw(right) } }
+      : { ...reply, message, lost: wrong || "It didn't show what it should." };
   };
 
   const attempt = async (more = ""): Promise<Reply> => {
@@ -360,7 +385,7 @@ export const teach = async (
   // At the same time, so that nobody waits for it.
   const isChecked = !!notes && told.length > 0 && !isAnswered && hasClaim(said.at(-1) ?? "");
   const [first, other] = await Promise.all([
-    attempt(),
+    attempt().then(looked),
     isChecked ? check(model, aboutProblem(notes), transcript(messages), said.at(-1)!, Math.min(20_000, timeLeft())) : null,
   ]);
   if (!first.message) return first;
@@ -370,6 +395,10 @@ export const teach = async (
       ? `Someone who checked the student's last message says that it is ${other.verdict}: ${other.why} Your last ` +
         `draft took it for ${first.judged ?? "something else"}: "${first.message.text}" Look again. If they are right, go on from ` +
         "what the student said" + (other.verdict === "right" ? ", on their way." : ", and let them find the mistake.")
+      : null) ??
+    (first.lost
+      ? `Your last draft had a drawing that came out wrong, so it was left out: ${first.lost} The words were: ` +
+        `"${first.message.text}" Write it so that it needs no drawing, or draw something simpler.`
       : null) ??
     (REFUSES.test(first.message?.text ?? "")
       ? `Don't say what you won't do. Only ask your question. Your last draft was: "${first.message?.text}"`
@@ -381,7 +410,7 @@ export const teach = async (
       : null) ??
     flawOf(first);
   if (!flaw) return withRightLink(first);
-  const second = await attempt(`\n\nWRITE IT AGAIN. ${flaw}`);
+  const second = await looked(await attempt(`\n\nWRITE IT AGAIN. ${flaw}`));
   if (!await problemWith(second)) return withRightLink(second);
   // The words are often fine, and only an equation or the drawing says too much.
   for (const { message } of [second, first]) {
