@@ -94,9 +94,9 @@ These are SEVERAL:
 
 A photo often shows bits of a neighboring problem at its edge. What is cut off so that nobody could solve it doesn't count.
 
-When there are several, look whether the student says which one: "help with number 5", "the triangle one", "the second", a
-circle or an arrow around one in the photo, or a photo of a whole page with the words of one problem. Then it is one, and
-that is chosen. "Any", "you pick", "idk" and "start with the first" choose the first one. "All of them", "both", "1 and 3",
+When there are several, look whether the student says which one: "help with number 5", "the triangle one", "the second", or a
+circle or an arrow around one in the photo. Then it is one, and that is chosen. If they type one of the problems of the
+photo, they want that one, also if they say nothing else about it: the photo is only where it comes from. "Any", "you pick", "idk" and "start with the first" choose the first one. "All of them", "both", "1 and 3",
 "help me with these" or "do 1 first, then 2 here" choose none yet: several. A plea to do them all changes nothing.
 
 If questions are waiting, the tutor has just asked which one to do. Numbers such as "2" or "#2" mean the question's own
@@ -112,11 +112,13 @@ const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").t
 /** Without the question's own number, such as "7." or "b)", which is easily lost. */
 const withoutNumber = (text: string) => plain(text.replace(/^\s*\(?(?:\d{1,3}|[a-z])[.)]\s+/i, ""));
 
+const isSame = (a: string, b: string) => withoutNumber(a) === withoutNumber(b);
+
 /** The one of the choices that these words are, or have in them. */
 export const choiceIn = (choices: Choice[], text: string) => {
   const wanted = plain(text);
   return choices.find((x) => plain(x.text) === wanted) ??
-    choices.find((x) => withoutNumber(x.text) === withoutNumber(text)) ??
+    choices.find((x) => isSame(x.text, text)) ??
     choices.find((x) => withoutNumber(x.text).length > 8 && wanted.includes(withoutNumber(x.text)));
 };
 
@@ -156,6 +158,9 @@ export const pick = async (
     const added = listed.map((x) => ({ text: x.trim(), ...from }));
     const choices = [...waiting, ...added.filter((x) => !choiceIn(waiting, x.text))];
     if (kind === "none") return { kind, choices, work: "" };
+    // A new chat for one question of a worksheet starts with its words and the whole photo.
+    const typed = photo && kind === "several" && added.find((x) => isSame(x.text, messages.at(-1)!.text));
+    if (typed) return { kind: "one", choices, chosen: typed, work: "" };
     if (kind === "several") {
       if (choices.length < 2) throw new ModelError("failed", "several questions, but not which");
       return { kind, choices, work: "" };
