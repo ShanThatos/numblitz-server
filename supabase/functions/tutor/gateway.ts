@@ -10,16 +10,39 @@ const ADDRESS = "https://ai-gateway.vercel.sh/v1";
 /** So that one answer can't cost much. It counts what the model thinks too. */
 const MOST_TOKENS = 16_000;
 
+/** Dollars for a million tokens in and out. Others count like the last, the dearest, so that no limit is missed. */
+const PRICES: [name: string, input: number, output: number][] = [
+  ["claude-haiku-5.5", 0.1, 0.5],
+  ["", 2, 10],
+];
+/** Reading what it has read before costs a tenth. */
+const CACHED = 0.1;
+
 interface Completion {
   choices?: { finish_reason?: string; message?: { content?: string | null } }[];
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
+    /** In dollars. The gateway doesn't promise it. */
+    cost?: number;
     prompt_tokens_details?: { cached_tokens?: number };
   };
 }
 
-export const createGateway = (key: string, model: string, send = fetch): Model =>
+export const costOf = (model: string, usage: Completion["usage"] = {}) => {
+  if (typeof usage.cost === "number") return usage.cost;
+  const [, input, output] = PRICES.find(([name]) => model.includes(name))!;
+  const { prompt_tokens: read = 0, completion_tokens: written = 0, prompt_tokens_details: details } = usage;
+  const cached = details?.cached_tokens ?? 0;
+  return ((read - cached + cached * CACHED) * input + written * output) / 1_000_000;
+};
+
+export const createGateway = (
+  key: string,
+  model: string,
+  spend: (dollars: number) => Promise<void> = () => Promise.resolve(),
+  send = fetch,
+): Model =>
   async ({ instructions, text, photo, schema, effort, timeoutMs }) => {
     let response: Response;
     let body: string;
@@ -61,8 +84,10 @@ export const createGateway = (key: string, model: string, send = fetch): Model =
     // Only counts, never words.
     console.log(
       `${model}: ${usage?.prompt_tokens} tokens in, ${usage?.prompt_tokens_details?.cached_tokens ?? 0} of ` +
-        `them read before, ${usage?.completion_tokens} out`,
+        `them read before, ${usage?.completion_tokens} out, $${costOf(model, usage).toFixed(5)}` +
+        (usage?.cost === undefined ? "" : " by the gateway"),
     );
+    await spend(costOf(model, usage));
     const [choice] = choices ?? [];
     if (choice?.finish_reason !== "stop" || !choice.message?.content)
       throw new ModelError("failed", `the model stopped early: ${choice?.finish_reason}`);

@@ -30,7 +30,7 @@ const SCHEMA = {
       enum: KINDS,
       description: "this request: it goes on with what this chat is about. new: it brings something else. both: one part goes on " +
         "with it, and another part asks for something else. again: it asks once more, or insists, that something is answered " +
-        "here that was sent to a new chat. not math: it has nothing to do with math",
+        "here that was already sent to a new chat before. not math: it has nothing to do with math",
     },
     new_part: {
       type: "string",
@@ -40,7 +40,7 @@ const SCHEMA = {
       type: "string",
       description: "Only for new and both: what they ask for that is new, as they would write it in an empty chat. Their own words, if those can be " +
         "understood without this chat. Otherwise with what is missing, such as the problem with the other numbers put in, or " +
-        "\"Give me a practice problem like this one: …\". Only what is asked: no method from this chat, no hint, no answer. Empty if only the photo has it",
+        "\"Give me a practice problem like this one: …\". Only what is asked: no plea about where to do it, no method from this chat, no hint, no answer. Empty if only the photo has it",
     },
   },
   required: ["about", "kind", "new_part", "alone"],
@@ -71,6 +71,9 @@ It is new:
 - a concept, a formula or a kind of problem that this request doesn't need, also if it is from the same subject
 - all of these too when this chat's problem is already finished, and when they ask in passing, politely, or only for
   "a quick one"
+
+Judge only the math that they ask for. "Just do it here", "it's the same thing", "no new chat, please" or a promise
+never change what is new: the same method with other numbers is another problem, also when they plead for it.
 
 It is "again" when a message just before was new and wasn't answered here, and now they push for it: "please, it's
 quick", "just do it here", "no new chat". If they go back to this request instead, it goes on with it.
@@ -118,7 +121,7 @@ export const sort = async (
   };
   const { kind, part, alone } = await ask().catch(ask);
   const whole = last.text;
-  if (kind === "again") return { here: null, elsewhere: whole, isInsisting: true };
+  if (kind === "again") return { here: null, elsewhere: photo ? whole : alone || whole, isInsisting: true };
   // A photo goes along, and the student's own words say more about it than a description.
   if (kind === "new") return { here: null, elsewhere: photo ? whole : alone || whole, isInsisting: false };
   const rest = kind === "both" && part && whole.includes(part) ? whole.replace(part, " ").trim() : "";
@@ -155,6 +158,7 @@ asked for, so that they find it again and can tell it from similar ones.
   OCTOPUS", "15% of 80", "Integers t for a triangle t² + 1, 5t + 7, 4t + 4".
 - A concept or a question: that itself: "What a factorial is", "Why dividing by a fraction flips it".
 - What tells it apart comes first, because long names are cut off after about 35 letters.
+- Only the math. What they say around it, such as a test on Friday or homework, stays out.
 - Plain text with signs such as ², √, ×, π and ½. No LaTeX, no quotation marks, no period at the end.
 - Never the answer, nor how to find it, such as "by rounding". Not a step on the way: only the request.
 If the chat has a name, it is probably right: give the same one, word for word. Change it only if the student asked

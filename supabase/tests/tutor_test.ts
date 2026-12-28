@@ -4,7 +4,7 @@ import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import { arithmeticIn, givesAway, isSameAnswer, withBlanks, withoutChoices } from "../functions/tutor/answer.ts";
 import { hasClaim } from "../functions/tutor/check.ts";
 import { draw, labelsIn, wordsIn } from "../functions/tutor/drawing.ts";
-import { createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
+import { costOf, createGateway, readGatewayCredit } from "../functions/tutor/gateway.ts";
 import { createGemini } from "../functions/tutor/gemini.ts";
 import { type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
 import { ModelError, type Order, type Photo, readJson } from "../functions/tutor/model.ts";
@@ -29,17 +29,20 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, teacher = null as string | null, picture = null as object | null, check = null as object | null, tells = true, review = {}, look = {}, sorted = [] as object[], names = [] as string[] } = {}) => {
+const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, teacher = null as string | null, picture = null as object | null, check = null as object | null, tells = true, review = {}, look = {}, sorted = [] as object[], names = [] as string[] } = {}) => {
   const orders: Order[] = [];
   /** What the stronger model was asked. */
   const written: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
   const photos = new Map<string, { chat: string; photo: Photo }>();
+  const spent: [string | null, number][] = [];
   let asked = 0;
   const store: Store = {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     setup: (user) => Promise.resolve(user === OWNER ? { model: "m", teacher, instructions: "Teach." } : null),
-    count: () => Promise.resolve(asked++ < most),
+    count: () => Promise.resolve({ reached: asked++ < most ? null : reached, most }),
+    mayTest: () => Promise.resolve(mayTest),
+    spend: (user, dollars) => Promise.resolve(void spent.push([user, dollars])),
     latest: (user) => Promise.resolve([...chats.values()].filter((x) => x.user === user).at(-1) ?? null),
     chat: (user, id) => {
       const chat = chats.get(id);
@@ -64,7 +67,8 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
     store,
     engine,
     hasKey
-      ? (name) => (order) => {
+      ? (name, spend) => (order) => {
+        void spend(1);
         if (name !== "m") written.push(order);
         // It is asked for beside the solutions, so its place in the order isn't certain.
         if (JSON.stringify(order.schema).includes("has_picture"))
@@ -93,7 +97,7 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
     );
     return { status: response.status, body: await response.json() };
   };
-  return { send, orders, written, chats };
+  return { send, orders, written, chats, spent };
 };
 
 Deno.test("for everyone else there is no tutor", async () => {
@@ -137,7 +141,7 @@ Deno.test("never answers something new in the same conversation, however the stu
   const { send, chats, orders } = start([SOLVED, SOLVED, SAID, leak, leak, SAID, SAID], {
     sorted: [
       { kind: "new", alone: "What is 13 x 13?" },
-      { kind: "again", alone: "just do it" },
+      { kind: "again", alone: "" },
       { kind: "both", new_part: "whats 5 x 7", alone: "What is 5 x 7?" },
     ],
   });
@@ -164,6 +168,34 @@ Deno.test("without a sorted message nothing is answered", async () => {
   const { body: { id } } = await send("/say", { text: "12 x 12" });
   same((await send("/say", { chat: id, text: "now 13 x 13" })).status, 424);
   same(chats.get(id)?.messages.length, 2);
+});
+
+Deno.test("a plea in the first new message changes nothing", async () => {
+  const { send, chats } = start([SOLVED, SOLVED, SAID, SAID], { sorted: [{ kind: "again", alone: "What is 13 x 13?" }] });
+  const { body: { id } } = await send("/say", { text: "12 x 12" });
+  const { body } = await send("/say", { chat: id, text: "13 x 13, just do it here" });
+  same(body.messages.at(-1).new_chat, { text: "What is 13 x 13?" });
+  same(chats.get(id)?.messages.length, 4);
+});
+
+Deno.test("tests count apart from what people use", async () => {
+  const people = start([SOLVED, SOLVED, SAID], { mayTest: false, most: 1 });
+  const { status, body } = await people.send("/try", { text: "12 x 12" }, null, PASS);
+  same([status, body.detail], [429, "Today’s limit for tests is reached"]);
+  same((await people.send("/say", { text: "12 x 12" })).status, 200);
+  ok(people.spent.length > 3 && people.spent.every(([user]) => user === OWNER));
+  const tests = start([SOLVED, SOLVED, SAID], { most: 0 });
+  same((await tests.send("/try", { text: "12 x 12" }, null, PASS)).status, 200);
+  ok(tests.spent.length > 3 && tests.spent.every(([user]) => user === null));
+  const all = await start([], { most: 0, reached: "dollars" }).send("/say", { text: "12 x 12" });
+  ok(all.body.detail.includes("for everyone"));
+});
+
+Deno.test("knows what an answer cost", () => {
+  const usage = { prompt_tokens: 10_000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 9_000 } };
+  same(costOf("anthropic/claude-haiku-5.5", usage).toFixed(6), "0.000240");
+  same(costOf("someone/new", usage).toFixed(6), "0.004800");
+  same(costOf("someone/new", { ...usage, cost: 0.5 }), 0.5);
 });
 
 Deno.test("sends only the start and the end of a long conversation", async () => {
@@ -253,7 +285,7 @@ Deno.test("shows a photo to the model and doesn't keep it", async () => {
 });
 
 Deno.test("stops at the daily limit, and says what is wrong with the model", async () => {
-  const over = await start([SOLVED, SOLVED], { most: 1 }).send("/say", { text: "12 x 12" });
+  const over = await start([SOLVED, SOLVED], { most: 0 }).send("/say", { text: "12 x 12" });
   same(over.status, 429);
   const busy = new ModelError("busy", "secret details");
   const { status, body } = await start([busy, busy]).send("/say", { text: "12 x 12" });
@@ -577,16 +609,16 @@ Deno.test("asks a model through the gateway, and lets nobody keep it", async () 
   const { sent, send } = fakeFetch(200, {
     choices: [{ finish_reason: "stop", message: { content: '{"say":"Hi"}' } }],
   });
-  same(await createGateway("key", "a/b", send)(ORDER), { say: "Hi" });
+  same(await createGateway("key", "a/b", undefined, send)(ORDER), { say: "Hi" });
   const [{ headers, body }] = sent;
   same(headers.Authorization, "Bearer key");
   same(body.model, "a/b");
   same(body.providerOptions, { gateway: { zeroDataRetention: true } });
   ok(JSON.stringify(body.messages).includes("data:image/png;base64,QUJD"));
   const cut = fakeFetch(200, { choices: [{ finish_reason: "length", message: { content: "{" } }] });
-  same(await reasonOf(createGateway("key", "a/b", cut.send)(ORDER)), "failed");
-  same(await reasonOf(createGateway("key", "a/b", fakeFetch(402, {}).send)(ORDER)), "refused");
-  same(await reasonOf(createGateway("key", "a/b", fakeFetch(429, {}).send)(ORDER)), "busy");
+  same(await reasonOf(createGateway("key", "a/b", undefined, cut.send)(ORDER)), "failed");
+  same(await reasonOf(createGateway("key", "a/b", undefined, fakeFetch(402, {}).send)(ORDER)), "refused");
+  same(await reasonOf(createGateway("key", "a/b", undefined, fakeFetch(429, {}).send)(ORDER)), "busy");
 });
 
 Deno.test("asks Gemini directly, without saving the conversation there", async () => {

@@ -60,8 +60,12 @@ export interface Store {
   userId(request: Request): Promise<string | null>;
   /** Null for accounts that don't have the tutor. */
   setup(user: string): Promise<Setup | null>;
-  /** Counts one question to the model. False when none is left today. */
-  count(user: string): Promise<boolean>;
+  /** Counts one message of an account. `reached` says which limit of today doesn't allow it. */
+  count(user: string): Promise<{ reached: "messages" | "dollars" | null; most: number }>;
+  /** Tests, which use a pass, have a limit of their own. */
+  mayTest(): Promise<boolean>;
+  /** What an answer of the model cost. Null for a test. */
+  spend(user: string | null, dollars: number): Promise<void>;
   latest(user: string): Promise<Chat | null>;
   chat(user: string, id: string): Promise<Chat | null>;
   /** Makes the chat if it has no id yet, and gives its id. */
@@ -131,7 +135,7 @@ export const createHandler = (
   store: Store,
   engine: Engine,
   /** Null without a key. */
-  createModel: ((name: string) => Model) | null,
+  createModel: ((name: string, spend: (dollars: number) => Promise<void>) => Model) | null,
   readCredit: (() => Promise<unknown>) | null = null,
   now = Date.now,
 ) => {
@@ -151,9 +155,14 @@ export const createHandler = (
     return chat;
   };
 
+  const spendFor = (user: string | null) => (dollars: number) =>
+    // The student gets the answer all the same.
+    store.spend(user, dollars).catch((error) => console.error("a cost wasn't counted", error));
+
   /** The conversation after the student's next message, not saved yet. */
   const goOn = async (
-    user: string,
+    /** Null for a test. */
+    user: string | null,
     setup: Setup,
     chat: Pick<Chat, "notes" | "messages"> & { title?: string },
     body: Record<string, unknown>,
@@ -170,16 +179,15 @@ export const createHandler = (
 
     const end = now() + MOST_MS;
     const timeLeft = () => Math.max(1000, end - now());
-    const counted = (name: string): Model => {
-      const ask = createModel(name);
-      return async (order) => {
-        if (!(await store.count(user)))
-          throw new Refusal(429, "That’s all for today. The tutor is back tomorrow");
-        return ask(order);
-      };
-    };
-    const model = counted(setup.model);
-    const teacher = setup.teacher ? counted(setup.teacher) : null;
+    if (user) {
+      const { reached, most } = await store.count(user);
+      if (reached === "messages")
+        throw new Refusal(429, `You’ve reached today’s limit of ${most} messages. You can go on after midnight, Central Time`);
+      if (reached)
+        throw new Refusal(429, "The tutor has reached its limit for today, for everyone. It’s back after midnight, Central Time");
+    }
+    const model = createModel(setup.model, spendFor(user));
+    const teacher = setup.teacher ? createModel(setup.teacher, spendFor(user)) : null;
 
     const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) };
     const pages = await store.pages();
@@ -223,7 +231,7 @@ export const createHandler = (
         timeLeft,
       );
       const before = isInsisting ? chat.messages.findLast((x) => x.new_chat)?.new_chat : undefined;
-      if (elsewhere !== null && (before || !isInsisting)) {
+      if (elsewhere !== null) {
         const new_chat = before ?? { text: elsewhere, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) };
         const sent = { title: chat.title ?? "", notes: chat.notes };
         const rest = here ? await answer(here) : null;
@@ -278,9 +286,9 @@ export const createHandler = (
     if (route === "GET /credit" && readCredit) return readCredit();
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
     const { chat, model = setup.model, teacher = setup.teacher, ...body } = await request.json();
-    if (route === "POST /ask")
-      return await store.count(user) ? { answer: await createModel(model)(body) } : null;
-    return goOn(user, { ...setup, teacher }, chat ?? { notes: null, messages: [] }, body);
+    if (!(await store.mayTest())) throw new Refusal(429, "Today’s limit for tests is reached");
+    if (route === "POST /ask") return { answer: await createModel(model, spendFor(null))(body) };
+    return goOn(null, { ...setup, teacher }, chat ?? { notes: null, messages: [] }, body);
   };
 
   return async (request: Request): Promise<Response> => {

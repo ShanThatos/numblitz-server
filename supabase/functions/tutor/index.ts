@@ -13,7 +13,7 @@ Deno.serve(
     createStore(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""),
     createEngine(url),
     gatewayKey
-      ? (model) => createGateway(gatewayKey, model)
+      ? (model, spend) => createGateway(gatewayKey, model, spend)
       : geminiKey
       ? (model) => createGemini(geminiKey, model)
       : null,

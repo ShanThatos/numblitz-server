@@ -110,13 +110,14 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 
 ## The tutor
 
-`supabase/functions/tutor` guides a student through a problem with questions. It is being tried out: only the accounts in `private.tutor_setup` have it, and everyone else gets a 404. The migration `add_tutor` in `numblitz-app` explains that table, which also limits the questions to the model in a day.
+`supabase/functions/tutor` guides a student through a problem with questions. It is being tried out: only the accounts in `private.tutor_setup` have it, and everyone else gets a 404. The migration `add_tutor` in `numblitz-app` explains that table.
 
 - **How it teaches is private.** Those instructions are only in `private.tutor_setup`, never in this repo. A change there works at once, without a deploy.
 - **No student may use it yet.** First come a parent's yes, the privacy policy, and what the model's maker asks for children. Google doesn't allow Gemini for people under 18.
 - It answers only math. To anything else it says nothing at all, not even that it can't answer (the owner's wish, December 27, 2026).
 - `solve.ts` works a problem out twice in private before the tutor speaks, and checks it with the function `problems` where a trick fits. `teach.ts` writes the next words, and `answer.ts` stops them if they give the answer away before the student said it.
 - **Few words, equations and drawings** (the owner's wish, December 27, 2026): about 15 words a message, which `teach.ts` checks, algebra on lines of its own, and a drawing wherever seeing helps.
+- **Daily limits** (the owner's wish, December 28, 2026): messages for each account, dollars for all together, and dollars of their own for our tests (`/tutor/try` and `/tutor/ask`), so that these keep nobody out. The migration `limit_tutor_by_account` in `numblitz-app` has the numbers. `costOf` in `gateway.ts` has the prices of the models: add those of a new one.
 - **One chat, one request** (the owner's wish, December 28, 2026): a problem or a concept. `sort.ts` sorts each message first. Something new, however similar, never reaches the tutor's words, also when the student insists or the problem is finished: they get a button for a new chat (`new_chat`), which carries the text and photo over. What the request needs stays, such as "what's a factorial?" for OCTOPUS. The messages in between have `elsewhere`, and the tutor never reads them.
 - `nameChat` names a chat after exactly what was asked. Only the first replies can change that. A long chat goes to the model as its start and its end (`transcript` in `teach.ts`).
 - **It only moves forward** (the owner's wish, the same day): what a student has understood, also by jumping ahead, is never asked again. Before it speaks, the model names what is `understood` and what is `missing`.
