@@ -29,14 +29,16 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, review = {}, look = {} } = {}) => {
+const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = true, teacher = null as string | null, picture = null as object | null, check = null as object | null, tells = true, review = {}, look = {} } = {}) => {
   const orders: Order[] = [];
+  /** What the stronger model was asked. */
+  const written: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
   const photos = new Map<string, { chat: string; photo: Photo }>();
   let asked = 0;
   const store: Store = {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
-    setup: (user) => Promise.resolve(user === OWNER ? { model: "m", instructions: "Teach." } : null),
+    setup: (user) => Promise.resolve(user === OWNER ? { model: "m", teacher, instructions: "Teach." } : null),
     count: () => Promise.resolve(asked++ < most),
     latest: (user) => Promise.resolve([...chats.values()].filter((x) => x.user === user).at(-1) ?? null),
     chat: (user, id) => {
@@ -62,7 +64,8 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
     store,
     engine,
     hasKey
-      ? () => (order) => {
+      ? (name) => (order) => {
+        if (name !== "m") written.push(order);
         // It is asked for beside the solutions, so its place in the order isn't certain.
         if (JSON.stringify(order.schema).includes("has_picture"))
           return Promise.resolve({ has_picture: !!picture, ...picture });
@@ -87,7 +90,7 @@ const start = (answers: unknown[], { most = 100, engine = NO_ENGINE, hasKey = tr
     );
     return { status: response.status, body: await response.json() };
   };
-  return { send, orders, chats };
+  return { send, orders, written, chats };
 };
 
 Deno.test("for everyone else there is no tutor", async () => {
@@ -407,6 +410,18 @@ Deno.test("writes a draft again when its review finds something", async () => {
   const { send, orders } = start([SOLVED, SOLVED, given, SAID], { review: { idea: "10 + 2", routine: "", better: "What would make it easier?" } });
   same((await send("/say", { text: "12 x 12" })).body.messages[1].text, SAID.say);
   ok(orders.at(-1)!.text.includes("should find: 10 + 2\nPerhaps instead: What would"));
+});
+
+Deno.test("lets a stronger model write the words, without the two checks", async () => {
+  const drawn = { ...SAID, drawing: { starts_from: "nothing", about: "Three", lines: ["dot (0, 0), (1, 0), (2, 0)"] } };
+  const { send, written } = start([SOLVED, SOLVED, drawn], {
+    teacher: "strong",
+    review: { idea: "10 + 2", routine: "", better: "" },
+    look: { is_right: false, faults: "It shows the answer", is_worth_it: false },
+  });
+  const [, said] = (await send("/say", { text: "12 x 12" })).body.messages;
+  same([said.text, said.figure.about], [SAID.say, "Three"]);
+  same(written.map((x) => [x.effort, x.instructions.startsWith("Teach.")]), [["low", true]]);
 });
 
 Deno.test("corrects a drawing that doesn't fit its words", async () => {

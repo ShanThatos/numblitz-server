@@ -14,7 +14,7 @@
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
 //
 //   GET  /tutor/credit                   what is left to spend on the model
-//   POST /tutor/try { chat, text, photo }  like `say`, but saves nothing and shows its notes
+//   POST /tutor/try { chat, text, photo, teacher }  like `say`, but saves nothing and shows its notes
 //   POST /tutor/ask { model, … }         one `Order` to a model, to try new words before a deploy
 //
 // No student may use it yet: the makers of the models have rules about children, and so does the law.
@@ -37,6 +37,8 @@ const MOST_MS = 140_000;
 
 export interface Setup {
   model: string;
+  /** A stronger model for the tutor's words alone. Null if `model` writes them too. */
+  teacher?: string | null;
   instructions: string;
 }
 
@@ -155,12 +157,16 @@ export const createHandler = (
 
     const end = now() + MOST_MS;
     const timeLeft = () => Math.max(1000, end - now());
-    const ask = createModel(setup.model);
-    const model: Model = async (order) => {
-      if (!(await store.count(user)))
-        throw new Refusal(429, "That’s all for today. The tutor is back tomorrow");
-      return ask(order);
+    const counted = (name: string): Model => {
+      const ask = createModel(name);
+      return async (order) => {
+        if (!(await store.count(user)))
+          throw new Refusal(429, "That’s all for today. The tutor is back tomorrow");
+        return ask(order);
+      };
     };
+    const model = counted(setup.model);
+    const teacher = setup.teacher ? counted(setup.teacher) : null;
 
     const messages: Message[] = [
       ...chat.messages,
@@ -182,7 +188,7 @@ export const createHandler = (
     };
     let notes = chat.notes ?? await solveIt();
     const next = (stopsAtNew: boolean) =>
-      teach(model, setup.instructions, notes, messages, pages, photo, timeLeft, stopsAtNew);
+      teach(model, setup.instructions, notes, messages, pages, photo, timeLeft, stopsAtNew, teacher);
     let answer = await next(!!chat.notes);
     if (answer.isNewProblem) {
       notes = await solveIt() ?? notes;
@@ -219,10 +225,10 @@ export const createHandler = (
     if (!user || !setup) return null;
     if (route === "GET /credit" && readCredit) return readCredit();
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
-    const { chat, model = setup.model, ...body } = await request.json();
+    const { chat, model = setup.model, teacher = setup.teacher, ...body } = await request.json();
     if (route === "POST /ask")
       return await store.count(user) ? { answer: await createModel(model)(body) } : null;
-    return goOn(user, setup, chat ?? { notes: null, messages: [] }, body);
+    return goOn(user, { ...setup, teacher }, chat ?? { notes: null, messages: [] }, body);
   };
 
   return async (request: Request): Promise<Response> => {

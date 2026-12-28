@@ -216,6 +216,11 @@ export const teach = async (
   timeLeft: () => number,
   /** Whether to stop at a new problem, whose answer isn't known yet. */
   stopsAtNew: boolean,
+  /**
+   * A stronger model for the words alone. It gives less away and draws better, so its drafts skip two
+   * checks that cost more time than they help (93% of the evaluation's checks, against 69%).
+   */
+  teacher: Model | null = null,
 ): Promise<Reply> => {
   const list = pages.map(({ name, title }) => `${name}: ${title}`).join("\n");
   const said = messages.filter(({ who }) => who === "student").map((x) => withoutChoices(x.text));
@@ -264,20 +269,21 @@ export const teach = async (
     return picture ? { sketch: picture, figure: draw(picture) } : {};
   };
 
+  const write = teacher ?? model;
   const attempt = async (more = ""): Promise<Reply> => {
     const order = {
       instructions: `${instructions}\n\n${HOW_TO_DRAW}\n\nPAGES ON NUMBLITZ\n${list}`,
       text: text + more,
       photo,
       schema: SCHEMA,
-      effort: "medium",
+      effort: teacher ? "low" : "medium",
       timeoutMs: Math.min(25_000, timeLeft()),
     } as const;
     // One in some hundred calls hangs. The next one usually takes 5 seconds.
-    const answer = await model(order).catch((error) => {
+    const answer = await write(order).catch((error) => {
       if (!(error instanceof ModelError) || error.reason === "refused" || timeLeft() < 10_000) throw error;
       console.warn("asking again", error);
-      return model({ ...order, timeoutMs: Math.min(30_000, timeLeft()) });
+      return write({ ...order, timeoutMs: Math.min(30_000, timeLeft()) });
     }) as Record<string, unknown> | null;
     const words = typeof answer?.say === "string" ? answer.say.trim() : "";
     const equations = Array.isArray(answer?.equations)
@@ -337,7 +343,7 @@ export const teach = async (
 
   const flawInReview = async (message: Message) => {
     // The idea is given away at the start, if at all, and each check costs some seconds.
-    if (!notes || isAnswered || told.length >= REVIEWED) return null;
+    if (teacher || !notes || isAnswered || told.length >= REVIEWED) return null;
     const about = [
       aboutProblem(notes),
       notes.challenge && `The idea that makes it hard: ${notes.challenge}`,
@@ -350,7 +356,7 @@ export const teach = async (
 
   /** With a drawing that fits its words. The problem's own picture was made with care, so it needs no second look. */
   const withRightPicture = async ({ message, ...reply }: Reply): Promise<Reply> => {
-    if (!message?.sketch || !notes || isSame(message.sketch, picture)) return { ...reply, message };
+    if (teacher || !message?.sketch || !notes || isSame(message.sketch, picture)) return { ...reply, message };
     const { sketch, figure: _, ...rest } = message;
     const about = `${aboutProblem(notes)}\n\nTHE CONVERSATION\n${transcript(messages)}`;
     const made = await correctPicture(model, sketch, about, message.text, timeLeft);
