@@ -94,8 +94,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           prefer: "resolution=merge-duplicates",
         })
       )),
-    holder: async (pass) =>
-      await (await send("rpc/tutor_pass_holder", { method: "POST", body: { pass } })).json(),
+    setupFor: async (pass) =>
+      (await (await send("rpc/tutor_setup_for", { method: "POST", body: { pass } })).json())[0] ?? null,
     async pages() {
       if (!pages || Date.now() - pages.at > PAGES_MS)
         pages = {
