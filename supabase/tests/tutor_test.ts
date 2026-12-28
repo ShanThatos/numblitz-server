@@ -32,8 +32,10 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, sorted = [] as object[], names = [] as string[], access = {} as Record<string, Partial<Access>> } = {}) => {
+const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, sorted = [] as object[], picked = [] as object[], names = [] as string[], access = {} as Record<string, Partial<Access>> } = {}) => {
   const orders: Order[] = [];
+  /** What the model was asked about several questions, and to sort. */
+  const picks: Order[] = [], sorts: Order[] = [];
   /** What the stronger model was asked. */
   const written: Order[] = [];
   const chats = new Map<string, Chat & { user: string }>();
@@ -102,8 +104,14 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
         // It is asked for beside the solutions, so its place in the order isn't certain.
         if (JSON.stringify(order.schema).includes("has_picture"))
           return Promise.resolve({ has_picture: !!picture, ...picture });
-        if (JSON.stringify(order.schema).includes('"new_part"'))
+        if (JSON.stringify(order.schema).includes('"chosen"')) {
+          picks.push(order);
+          return Promise.resolve(picked.shift() ?? { kind: "one", questions: [], chosen: "", work: "" });
+        }
+        if (JSON.stringify(order.schema).includes('"new_part"')) {
+          sorts.push(order);
           return Promise.resolve(sorted.shift() ?? { kind: "this request" });
+        }
         if (JSON.stringify(order.schema).includes("The name, in")) return Promise.resolve({ title: names.shift() ?? "" });
         if (JSON.stringify(order.schema).includes('"tells"')) return Promise.resolve({ tells });
         if (JSON.stringify(order.schema).includes("other step")) return Promise.resolve(check);
@@ -124,7 +132,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     );
     return { status: response.status, body: await response.json() };
   };
-  return { send, orders, written, chats, spent, mails, permissions };
+  return { send, orders, picks, sorts, written, chats, spent, mails, permissions };
 };
 
 Deno.test("solves the problem twice in private, then asks a question", async () => {
@@ -177,6 +185,78 @@ Deno.test("never answers something new in the same conversation, however the stu
   same(both[1], { who: "tutor", text: `${SAID.say}\nThe other question needs its own chat.`, new_chat: { text: "What is 5 x 7?" } });
   ok(orders.at(-1)!.text.includes("STUDENT: 120.\n"));
   ok(!/13 x 13|just do it|5 x 7/.test(orders.at(-1)!.text));
+});
+
+const FIVE = "What is $5 \\times 7$?", TWELVE = "2. What is $12 \\times 12$?", SIX = "What is $6 \\times 7$?";
+
+Deno.test("asks which of several questions to do, and does only that one", async () => {
+  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
+  const { send, chats, orders, picks, sorts, written } = start([SOLVED, SOLVED, SOLVED, SOLVED, SAID, SAID], {
+    picked: [
+      { kind: "several", questions: [FIVE, TWELVE] },
+      { kind: "several", questions: [SIX, FIVE] },
+      { kind: "none" },
+      { kind: "one", questions: [], chosen: "2. what is $12 \\times 12$", work: "i got 124" },
+    ],
+    sorted: [{ kind: "new", alone: FIVE }],
+    names: ["Several things", "12 × 12"],
+  });
+  const first = (await send("/say", { text: "help", photo, small })).body;
+  same(first.title, "Several questions");
+  same(first.messages.at(-1), {
+    who: "tutor",
+    text: "One question at a time. Which one should we do here? Each of the others gets its own chat.",
+  });
+  // One more question and a plea for all of them: it asks again.
+  const second = (await send("/say", { chat: first.id, text: "all of them, and 6 x 7" })).body;
+  same(second.messages.at(-1).text, "We can only do one question in this chat. Which one do you want to start with?");
+  ok(picks[1].text.includes(`(2) ${TWELVE}`));
+  same(chats.get(first.id)?.messages.at(-1)?.choices?.map((x) => x.text), [FIVE, TWELVE, SIX]);
+  // Nothing is said to what isn't math, and the questions wait on.
+  same((await send("/say", { chat: first.id, text: "i like pizza" })).body.messages.length, 5);
+  same(written.length, 0);
+
+  const { body } = await send("/say", { chat: first.id, text: "2, i got 124" });
+  same(body.title, "12 × 12");
+  same(body.messages.slice(-2), [{ who: "student", text: "2, i got 124" }, { who: "tutor", text: SAID.say }]);
+  ok(!/choices|elsewhere|"here"/.test(JSON.stringify(body)));
+  // The tutor reads only the chosen question, and sees its photo again.
+  ok(orders.at(-1)!.text.includes(`STUDENT: ${TWELVE}\n\ni got 124`));
+  ok(!/5 .times 7|6 .times 7|pizza/.test(orders.at(-1)!.text));
+  same(orders.at(-1)!.photo, small);
+
+  // Later the others need chats of their own, and take their photo along.
+  const later = (await send("/say", { chat: first.id, text: "now number 1" })).body.messages.at(-1);
+  same(later.text, "That’s something new, so it needs its own chat.");
+  same(later.new_chat, { text: FIVE, has_photo: true, photo: first.messages[0].photo });
+  ok(sorts[0].text.includes(`(1) ${FIVE}`) && !sorts[0].text.includes("pizza"));
+  same(picks.length, 4);
+});
+
+Deno.test("starts at once when the student says which of several questions", async () => {
+  const { send, orders } = start([SOLVED, SOLVED, SOLVED, SOLVED, SAID], {
+    picked: [{ kind: "one", questions: [FIVE, TWELVE], chosen: TWELVE, work: "" }],
+  });
+  const { body } = await send("/say", { text: "1. 5 x 7 2. 12 x 12. just number 2" });
+  same(body.messages.at(-1), { who: "tutor", text: SAID.say });
+  ok(!orders.at(-1)!.text.includes("5 \\times 7"));
+});
+
+Deno.test("takes the earlier photo along when the new question is only there", async () => {
+  const photo = { type: "image/jpeg", data: btoa("large") };
+  const { send } = start([SOLVED, SOLVED, SAID, SAID, SAID], {
+    sorted: [{ kind: "new", alone: "now number 2", in_photo: true }, { kind: "new", alone: "What is 13 x 13?", in_photo: false }],
+  });
+  const { body: { id, messages } } = await send("/say", { text: "12 x 12", photo, small: photo });
+  const next = async (text: string) => (await send("/say", { chat: id, text })).body.messages.at(-1).new_chat;
+  same(await next("now number 2"), { text: "now number 2", has_photo: true, photo: messages[0].photo });
+  same(await next("now 13 x 13"), { text: "What is 13 x 13?" });
+});
+
+Deno.test("answers nothing when it can't tell how many questions there are", async () => {
+  const { send, chats, written } = start([SOLVED, SOLVED, SAID], { picked: [{ kind: "several", questions: [] }, {}] });
+  same((await send("/say", { text: "12 x 12 and 13 x 13" })).status, 424);
+  same([chats.size, written.length], [0, 0]);
 });
 
 Deno.test("without a sorted message nothing is answered", async () => {

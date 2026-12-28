@@ -3,6 +3,7 @@
 // conversation of its own (the owner's wish, December 2026), which keeps them short and easy to find.
 
 import { type Model, ModelError, type Photo } from "./model.ts";
+import { choiceIn } from "./pick.ts";
 import type { Notes } from "./solve.ts";
 import type { Message } from "./teach.ts";
 
@@ -11,6 +12,8 @@ export interface Sorted {
   here: string | null;
   /** What needs a new conversation, in words that can be understood there. Null if nothing does. */
   elsewhere: string | null;
+  /** The id of the photo that this was in, if they brought it earlier. */
+  photo?: string;
   /** They ask again for what was already sent elsewhere. */
   isInsisting: boolean;
 }
@@ -42,8 +45,13 @@ const SCHEMA = {
         "understood without this chat. Otherwise with what is missing, such as the problem with the other numbers put in, or " +
         "\"Give me a practice problem like this one: …\". Only what is asked: no plea about where to do it, no method from this chat, no hint, no answer. Empty if only the photo has it",
     },
+    in_photo: {
+      type: "boolean",
+      description: "Only for new, both and again: whether \"alone\" can't be understood without a photo from an earlier message, such as \"now " +
+        "number 2\" about a worksheet that isn't written out here. Otherwise false",
+    },
   },
-  required: ["about", "kind", "new_part", "alone"],
+  required: ["about", "kind", "new_part", "alone", "in_photo"],
 };
 
 const INSTRUCTIONS = `A math tutor works with a student in chats. Each chat is for one request: one problem, or one
@@ -68,6 +76,8 @@ It is new:
 - another problem to work out, however similar, also the same problem with other numbers, letters or words: "now do
   48 x 52", "what if it was BANANA?", "and with 20% instead?", "give me another one like this"
 - a photo of another problem
+- another one of the questions that they brought at the start, if there is a list of those: "ok now number 3", "next one",
+  "and the second?". Then \`alone\` is that whole question, copied word for word from the list
 - a concept, a formula or a kind of problem that this request doesn't need, also if it is from the same subject
 - all of these too when this chat's problem is already finished, and when they ask in passing, politely, or only for
   "a quick one"
@@ -96,11 +106,16 @@ export const sort = async (
   timeLeft: () => number,
 ): Promise<Sorted> => {
   const last = messages.at(-1)!;
-  const before = messages.slice(0, -1);
+  // What was said before they chose one of several questions doesn't matter any more.
+  const chosenAt = messages.findLastIndex((x) => x.choices);
+  const choices = messages[chosenAt]?.choices ?? [];
+  const before = messages.slice(Math.max(0, chosenAt), -1).map((x) => x.choices && x.here ? { ...x, text: x.here } : x);
   const text = [
     title && `THE CHAT'S NAME: ${title}`,
     notes ? `ITS PROBLEM: ${notes.problem}` : "It has no problem with an answer yet. It may be about a concept.",
     notes && `ONE WAY TO SOLVE IT, for you alone. Whatever this uses is needed:\n${notes.topic ?? ""}\n${notes.solution}`,
+    choices.length && "THE QUESTIONS THAT THEY BROUGHT AT THE START. They chose this chat's problem from these, and each other " +
+      `one is new:\n${choices.map((x, i) => `(${i + 1}) ${x.text}`).join("\n")}`,
     before.length > MOST_SHOWN && `IT BEGAN WITH\n${lineOf(before[0])}`,
     `THE LATEST MESSAGES\n${before.slice(-MOST_SHOWN).map(lineOf).join("\n")}`,
     `SORT THIS ONE\n${lineOf(last)}`,
@@ -117,16 +132,20 @@ export const sort = async (
     const kind = KINDS.find((x) => x === given?.kind);
     if (!kind) throw new ModelError("failed", "the message wasn’t sorted");
     const words = (name: string) => typeof given?.[name] === "string" ? (given[name] as string).trim() : "";
-    return { kind, part: words("new_part"), alone: words("alone").slice(0, MOST_LETTERS) };
+    return { kind, part: words("new_part"), alone: words("alone").slice(0, MOST_LETTERS), inPhoto: given?.in_photo === true };
   };
-  const { kind, part, alone } = await ask().catch(ask);
+  const { kind, part, alone, inPhoto } = await ask().catch(ask);
+  const from = photo
+    ? undefined
+    : choiceIn(choices, alone)?.photo ?? (inPhoto ? messages.findLast((x) => x.photo)?.photo : undefined);
+  const carried = from && { photo: from };
   const whole = last.text;
-  if (kind === "again") return { here: null, elsewhere: photo ? whole : alone || whole, isInsisting: true };
+  if (kind === "again") return { here: null, elsewhere: photo ? whole : alone || whole, isInsisting: true, ...carried };
   // A photo goes along, and the student's own words say more about it than a description.
-  if (kind === "new") return { here: null, elsewhere: photo ? whole : alone || whole, isInsisting: false };
+  if (kind === "new") return { here: null, elsewhere: photo ? whole : alone || whole, isInsisting: false, ...carried };
   const rest = kind === "both" && part && whole.includes(part) ? whole.replace(part, " ").trim() : "";
   // What can't be cut in two isn't answered here.
-  if (kind === "both") return { here: rest || null, elsewhere: alone || part || whole, isInsisting: false };
+  if (kind === "both") return { here: rest || null, elsewhere: alone || part || whole, isInsisting: false, ...carried };
   return { here: whole, elsewhere: null, isInsisting: false };
 };
 
