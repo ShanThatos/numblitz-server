@@ -242,6 +242,13 @@ Deno.test("starts at once when the student says which of several questions", asy
   ok(!orders.at(-1)!.text.includes("5 \\times 7"));
 });
 
+Deno.test("a new chat for one question of a worksheet doesn't ask again which one", async () => {
+  const { send, orders } = start([SOLVED, SOLVED, SOLVED, SOLVED, SAID], { picked: [{ kind: "several", questions: [FIVE, TWELVE] }] });
+  const { body } = await send("/say", { text: "What is 12 \\times 12?", photo: { type: "image/jpeg", data: btoa("large") } });
+  same(body.messages.at(-1), { who: "tutor", text: SAID.say });
+  ok(!orders.at(-1)!.text.includes("5 \\times 7"));
+});
+
 Deno.test("takes the earlier photo along when the new question is only there", async () => {
   const photo = { type: "image/jpeg", data: btoa("large") };
   const { send } = start([SOLVED, SOLVED, SAID, SAID, SAID], {
