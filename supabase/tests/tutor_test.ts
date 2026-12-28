@@ -10,7 +10,7 @@ import { type Access, type Chat, createHandler, type Store } from "../functions/
 import type { Permission } from "../functions/tutor/permission.ts";
 import { ModelError, type Order, type Photo, readJson } from "../functions/tutor/model.ts";
 import { type Engine, lessonText } from "../functions/tutor/library.ts";
-import { isComparison, namesTopic, SAFE_WORDS } from "../functions/tutor/teach.ts";
+import { isComparison, namesTopic, SAFE_WORDS, withMarks } from "../functions/tutor/teach.ts";
 
 const OWNER = "owner";
 const PAID = "00000000-0000-4000-8000-000000000009";
@@ -303,6 +303,12 @@ Deno.test("keeps the solver's plan where no page is needed", async () => {
   await send("/say", { text: "a story" });
   const { notes } = [...chats.values()][0];
   same([notes?.plan, notes?.tricks, notes?.blocks], [["ASK: its own"], [], undefined]);
+});
+
+Deno.test("marks digits in the way that the app can draw", () => {
+  same(withMarks("$5 \\times 15 = 7\\textcolor{red}{5}$"), "$5 \\times 15 = 7\\mark{5}$");
+  same(withMarks("$32\\textbf{5} + \\textcolor{blue}{\\frac{1}{2}}$"), "$32\\mark{5} + \\mark{\\frac{1}{2}}$");
+  same(withMarks("$\\color{red}5 + \\text{ones}$"), "$5 + \\text{ones}$");
 });
 
 Deno.test("reads a page as plain text", () => {
