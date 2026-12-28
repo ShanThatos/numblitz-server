@@ -57,7 +57,7 @@ export interface PermissionStore {
 }
 
 const kept = (who: string) => [
-  `We save what ${who} writes to the tutor and its answers, to go on with a problem later, and a small copy ` +
+  `We save what ${who} writes to the tutor and its answers, to go on with a problem later, and a copy ` +
   `of each photo for ${PHOTO_DAYS} days. We may read them to make the tutor better. Nobody else can see them.`,
   "The tutor is Claude, an AI made by Anthropic. Anthropic receives the messages and photos to write the " +
   "answers, but no name or email from us. It doesn't train its AI with them, and deletes them within 30 " +

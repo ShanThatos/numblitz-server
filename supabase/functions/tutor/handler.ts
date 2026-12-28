@@ -4,10 +4,9 @@
 //   GET  /tutor?chat=…                   what this account may do (`access`). With access also a
 //                                        conversation, or the latest, and whether the model can be reached
 //   GET  /tutor/chats                    the names of all conversations, the newest first
-//   GET  /tutor/photo?id=…               the small copy of a photo in a conversation
-//   POST /tutor/say { chat, text, photo, small }  the next message. Without `chat` it starts a
-//                                        conversation, whose id the app may choose as `id`. The tutor looks at
-//                                        the copy `small`, and at `photo` only without one
+//   GET  /tutor/photo?id=…               a photo in a conversation
+//   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a
+//                                        conversation, whose id the app may choose as `id`
 //
 // A message is saved before the tutor thinks, so whoever leaves finds it again. Until the answer is there,
 // the last message has `waiting`, and `failed` if none came. Sending it again then takes its place.
@@ -40,8 +39,6 @@ const MOST_LETTERS = 4000;
 const MOST_MESSAGES = 200;
 /** In base64. The app makes photos smaller first. */
 const MOST_PHOTO = 4_000_000;
-/** Of the copy that is kept, in base64: about 1000 pixels wide. */
-const MOST_SMALL = 400_000;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 /** Supabase ends a request after 150 seconds. */
 const MOST_MS = 140_000;
@@ -145,15 +142,15 @@ const withoutData = (jpeg: string) => {
 };
 
 /**
- * The copy of a photo that is kept. The app draws it anew, so nothing says where or with what it was
- * taken. One that still has such data isn't kept.
+ * What is kept of a photo: all of it, because small print can't be read in a smaller copy. The app draws
+ * it anew, so nothing says where or with what it was taken. One that still has such data isn't kept.
  */
-const readSmall = (value: unknown): Photo | null => {
+const toKeep = (value: unknown): Photo | null => {
   try {
-    const small = readPhoto(value);
-    if (small?.type !== "image/jpeg" || small.data.length > MOST_SMALL) return null;
-    const data = withoutData(atob(small.data));
-    return /Exif\0|ns\.adobe\.com|Photoshop/.test(data) ? null : { ...small, data: btoa(data) };
+    const photo = readPhoto(value);
+    if (photo?.type !== "image/jpeg") return null;
+    const data = withoutData(atob(photo.data));
+    return /Exif\0|ns\.adobe\.com|Photoshop/.test(data) ? null : { ...photo, data: btoa(data) };
   } catch {
     return null;
   }
@@ -214,15 +211,15 @@ export const createHandler = (
     setup: Setup,
     chat: Pick<Chat, "messages" | "talk"> & { title?: string },
     body: Record<string, unknown>,
-    /** The copy of its photo that will be kept, and where. */
-    small?: { id: string; photo: Photo },
+    /** Its photo as it will be kept, and where. */
+    kept?: { id: string; photo: Photo },
     /** Saves the student's message, before anything that takes long. */
     begin?: (asked: Message) => Promise<void>,
   ) => {
     if (!createModel) throw new Refusal(409, "The tutor has no key for its AI model yet");
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    // The model sees the kept copy at once, so that the next time it finds the conversation as it was.
-    const photo = small?.photo ?? readPhoto(body.photo);
+    // The model sees it as it is kept, so that the next time it finds the conversation as it was.
+    const photo = kept?.photo ?? readPhoto(body.photo);
     if (!text && !photo) throw new Refusal(422, "Type something first");
     if (text.length > MOST_LETTERS) throw new Refusal(422, "This message is too long");
     if (chat.messages.length >= MOST_MESSAGES)
@@ -238,21 +235,21 @@ export const createHandler = (
         throw new Refusal(429, "The tutor has reached its limit for today, for everyone. It’s back after midnight, Central Time");
     }
 
-    const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(small && { photo: small.id }) }) };
+    const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(kept && { photo: kept.id }) }) };
     await begin?.(asked);
 
-    // A photo without a copy isn't kept in the conversation either.
-    const photos = new Map(user && photo ? [[photo.data, small?.id ?? ""]] : []);
-    const kept = chat.talk ?? { knows: 0, talk: [] };
+    // A photo that can't be saved isn't kept in the conversation either.
+    const photos = new Map(user && photo ? [[photo.data, kept?.id ?? ""]] : []);
+    const past = chat.talk ?? { knows: 0, talk: [] };
     const [pages, before] = await Promise.all([
       store.pages(),
-      recall(kept, async (id) => {
+      recall(past, async (id) => {
         const found = user && id ? await store.photo(user, id) : null;
         if (found) photos.set(found.data, id);
         return found;
       }),
     ]);
-    const missed = chat.messages.slice(kept.knows);
+    const missed = chat.messages.slice(past.knows);
     const { talk, said } = await converse(
       {
         claude: createModel(setup.teacher, spendFor(user)),
@@ -308,17 +305,17 @@ export const createHandler = (
       const isAgain = last.text === text && !!last.has_photo === !!body.photo;
       chat.messages = [...chat.messages.slice(0, -1), ...(isAgain ? [] : [unanswered])];
     }
-    const small = body.photo ? readSmall(body.small) : null;
-    const photoId = small ? crypto.randomUUID() : undefined;
+    const photo = toKeep(body.photo);
+    const kept = photo ? { id: crypto.randomUUID(), photo } : undefined;
     const saveWith = (asked: Message) => ({ id: chat.id, title: chat.title, messages: [...chat.messages, asked] });
     let saved: Message | null = null;
     try {
-      const next = await goOn(user, setup, chat, body, small && photoId ? { id: photoId, photo: small } : undefined, async (asked) => {
+      const next = await goOn(user, setup, chat, body, kept, async (asked) => {
         const waiting = saveWith({ ...asked, sent: new Date(now()).toISOString() });
         await (found ? store.save(user, waiting) : store.begin(user, waiting));
         saved = { ...asked };
-        if (small && photoId)
-          await store.savePhoto(chat.id, photoId, small).catch((error) => {
+        if (kept)
+          await store.savePhoto(chat.id, kept.id, kept.photo).catch((error) => {
             // The conversation goes on without it.
             console.error("the photo wasn't kept", error);
           });

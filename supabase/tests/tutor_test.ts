@@ -135,7 +135,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   return { send, orders, chats, spent, mails, permissions };
 };
 
-const PHOTO = { type: "image/jpeg", data: btoa("large") }, SMALL = { type: "image/jpeg", data: btoa("small") };
+const PHOTO = { type: "image/jpeg", data: btoa("large") };
 const CIRCLE = { about: "A circle", lines: ["circle (0, 0), 2"] };
 
 Deno.test("is one conversation, which only grows", async () => {
@@ -210,7 +210,7 @@ Deno.test("sends something new to a chat of its own, with the photo if it needs 
     { ...SAID, say: "That needs its own chat.", new_chat: "Number 2", new_chat_has_photo: true },
     { ...SAID, say: "That one too.", new_chat: "What is 13 x 13?" },
   ]);
-  const { body: { id, messages } } = await send("/say", { text: "number 1", photo: PHOTO, small: SMALL });
+  const { body: { id, messages } } = await send("/say", { text: "number 1", photo: PHOTO });
   const next = async (text: string) => (await send("/say", { chat: id, text })).body.messages.at(-1);
   same(await next("now number 2"), {
     who: "tutor",
@@ -228,14 +228,14 @@ Deno.test("says nothing to what isn't math, and goes on afterwards", async () =>
   same(orders[1].messages.length, 3);
 });
 
-Deno.test("looks at the kept copy of a photo, which is saved only once", async () => {
+Deno.test("looks at a photo again each time, which is saved only once", async () => {
   const { send, orders, chats } = start([SAID, SAID, SAID]);
-  const { body: { id } } = await send("/say", { text: "", photo: PHOTO, small: SMALL });
+  const { body: { id } } = await send("/say", { text: "", photo: PHOTO });
   const { talk } = chats.get(id)!.talk!;
-  ok(!JSON.stringify(talk).includes(SMALL.data));
+  ok(!JSON.stringify(talk).includes(PHOTO.data));
   await send("/say", { chat: id, text: "ok" });
   same(orders[1].messages[0], orders[0].messages[0]);
-  ok(JSON.stringify(orders[1].messages[0]).includes(SMALL.data));
+  ok(JSON.stringify(orders[1].messages[0]).includes(PHOTO.data));
   // After 30 days it is deleted.
   chats.get(id)!.talk = JSON.parse(JSON.stringify(chats.get(id)!.talk).replace(/("type":"photo","id":")[^"]+/, "$1gone"));
   await send("/say", { chat: id, text: "ok" });
@@ -330,20 +330,20 @@ Deno.test("keeps a message while the tutor thinks, and after it failed", async (
   const { promise: until, resolve: think } = Promise.withResolvers<void>();
   const { send, chats, orders } = start([SAID, busy, busy, SAID, busy, busy, SAID], { until, now: () => Date.now() + (isLate ? 200_000 : 0) });
   const id = crypto.randomUUID(), text = "12 x 12";
-  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
-  const saying = send("/say", { id, text, photo, small });
+  const photo = { type: "image/jpeg", data: btoa("large") };
+  const saying = send("/say", { id, text, photo });
   while (!chats.size) await new Promise((done) => setTimeout(done));
   // Someone who left finds it in the list, still without a name, with its photo.
   same((await send("/chats")).body.map((x: Chat) => [x.id, x.title]), [[id, ""]]);
   const [waiting] = (await send(`?chat=${id}`)).body.chat.messages;
   same([waiting.text, waiting.waiting, waiting.sent], [text, true, undefined]);
-  same((await send(`/photo?id=${waiting.photo}`)).body, small);
+  same((await send(`/photo?id=${waiting.photo}`)).body, photo);
   same((await send("/say", { chat: id, text: "hello?" })).status, 409);
   think();
   const { body } = await saying;
   same([body.id, body.messages.length, body.messages[0].waiting], [id, 2, undefined]);
   // The app didn't get the answer and sends the same again.
-  same((await send("/say", { id, text, photo, small })).body, body);
+  same((await send("/say", { id, text, photo })).body, body);
   same(orders.length, 1);
 
   same((await send("/say", { chat: id, text: "120" })).status, 424);
@@ -469,23 +469,22 @@ Deno.test("names conversations by what was asked, and opens each", async () => {
   for (const path of ["/chats", `/photo?id=${id}`]) same((await send(path, undefined, "someone else")).status, 402);
 });
 
-Deno.test("keeps only a small copy of a photo, for its own account, without data of the camera", async () => {
-  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
+Deno.test("keeps a photo as large as the model gets it, for its own account, without data of the camera", async () => {
+  const photo = { type: "image/jpeg", data: btoa("large") };
   const { send, chats } = start([SAID, SAID, SAID, SAID, SAID]);
-  const { body } = await send("/say", { text: "this", photo, small });
+  const { body } = await send("/say", { text: "this", photo });
   const { photo: id } = body.messages[0];
-  same((await send(`/photo?id=${id}`)).body, small);
-  for (const bad of [{ ...small, data: btoa("xExif\0y") }, { ...small, type: "image/png" }, null]) {
-    const said = (await send("/say", { chat: body.id, text: "and", photo, small: bad })).body.messages.at(-2);
+  same((await send(`/photo?id=${id}`)).body, photo);
+  for (const bad of [{ ...photo, data: btoa("xExif\0y") }, { ...photo, type: "image/png" }]) {
+    const said = (await send("/say", { chat: body.id, text: "and", photo: bad })).body.messages.at(-2);
     same([said.has_photo, said.photo], [true, undefined]);
   }
   // Safari puts a part with data into every picture that it draws. Only that part goes.
   const part = (marker: number, words: string) => `\xff${String.fromCharCode(marker, 0, words.length + 2)}${words}`;
   const jpeg = (...parts: string[]) => ({ type: "image/jpeg", data: btoa(`\xff\xd8${parts.join("")}\xff\xda\xff\xe1 picture`) });
   const safari = jpeg(part(0xe0, "JFIF\0"), part(0xe1, "Exif\0\0size"), part(0xfe, "me"), part(0xe2, "ICC_PROFILE\0"));
-  const said = (await send("/say", { chat: body.id, text: "and", photo, small: safari })).body.messages.at(-2);
+  const said = (await send("/say", { chat: body.id, text: "and", photo: safari })).body.messages.at(-2);
   same((await send(`/photo?id=${said.photo}`)).body, jpeg(part(0xe0, "JFIF\0"), part(0xe2, "ICC_PROFILE\0")));
-  ok(!JSON.stringify([...chats.values()]).includes(photo.data));
   chats.get(body.id)!.user = "someone else";
   same((await send(`/photo?id=${id}`)).status, 404);
 });
