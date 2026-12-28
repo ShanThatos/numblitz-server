@@ -182,7 +182,7 @@ Deno.test("never answers something new in the same conversation, however the stu
   });
   const photo = { type: "image/jpeg", data: btoa("large") };
   const { body: { id } } = await send("/say", { text: "12 x 12" });
-  const sent = await send("/say", { chat: id, text: "now 13 x 13", photo, small: { ...photo, data: btoa("small") } });
+  const sent = await send("/say", { chat: id, text: "now 13 x 13", photo });
   const [asked, told] = sent.body.messages.slice(-2);
   same(told.text, "That’s something new, so it needs its own chat.");
   same(told.new_chat, { text: "now 13 x 13", has_photo: true, photo: asked.photo });
@@ -201,7 +201,7 @@ Deno.test("never answers something new in the same conversation, however the stu
 const FIVE = "What is $5 \\times 7$?", TWELVE = "2. What is $12 \\times 12$?", SIX = "What is $6 \\times 7$?";
 
 Deno.test("asks which of several questions to do, and does only that one", async () => {
-  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
+  const photo = { type: "image/jpeg", data: btoa("large") };
   const { send, chats, orders, picks, sorts, written } = start([SOLVED, SOLVED, SAID, SAID], {
     picked: [
       { kind: "several", questions: [FIVE, TWELVE] },
@@ -212,12 +212,11 @@ Deno.test("asks which of several questions to do, and does only that one", async
     sorted: [{ kind: "new", alone: FIVE }],
     names: ["12 × 12"],
   });
-  const first = (await send("/say", { text: "help", photo, small })).body;
+  const first = (await send("/say", { text: "help", photo })).body;
   same(first.title, "Several questions");
   same(first.messages.at(-1), {
     who: "tutor",
     text: "One question at a time. Which one should we do here? Each of the others gets its own chat.",
-    asks_which: true,
   });
   // One more question and a plea for all of them: it asks again.
   const second = (await send("/say", { chat: first.id, text: "all of them, and 6 x 7" })).body;
@@ -235,7 +234,7 @@ Deno.test("asks which of several questions to do, and does only that one", async
   // The tutor reads only the chosen question, and sees its photo again.
   ok(orders.at(-1)!.text.includes(`STUDENT: ${TWELVE}\n\ni got 124`));
   ok(!/5 .times 7|6 .times 7|pizza/.test(orders.at(-1)!.text));
-  same(orders.at(-1)!.photo, small);
+  same(orders.at(-1)!.photo, photo);
 
   // Later the others need chats of their own, and take their photo along.
   const later = (await send("/say", { chat: first.id, text: "now number 1" })).body.messages.at(-1);
@@ -288,7 +287,7 @@ Deno.test("takes the earlier photo along when the new question is only there", a
   const { send } = start([SOLVED, SOLVED, SAID, SAID, SAID], {
     sorted: [{ kind: "new", alone: "now number 2", in_photo: true }, { kind: "new", alone: "What is 13 x 13?", in_photo: false }],
   });
-  const { body: { id, messages } } = await send("/say", { text: "12 x 12", photo, small: photo });
+  const { body: { id, messages } } = await send("/say", { text: "12 x 12", photo });
   const next = async (text: string) => (await send("/say", { chat: id, text })).body.messages.at(-1).new_chat;
   same(await next("now number 2"), { text: "now number 2", has_photo: true, photo: messages[0].photo });
   same(await next("now 13 x 13"), { text: "What is 13 x 13?" });
@@ -449,12 +448,13 @@ Deno.test("talks without a problem, and looks for one again the next time", asyn
   same(orders.length, 6);
 });
 
-Deno.test("shows a photo to the model and doesn't keep it", async () => {
+Deno.test("shows a photo to the model, and keeps it outside the conversation", async () => {
   const { send, orders, chats } = start([SOLVED, SOLVED, SAID]);
   const photo = { type: "image/jpeg", data: "QUJD" };
   const { body } = await send("/say", { text: "", photo });
   same(orders.map((x) => x.photo), [photo, photo, photo]);
-  same(body.messages[0], { who: "student", text: "", has_photo: true });
+  same(body.messages[0], { who: "student", text: "", has_photo: true, photo: body.messages[0].photo });
+  same((await send(`/photo?id=${body.messages[0].photo}`)).body, photo);
   ok(!JSON.stringify([...chats.values()]).includes("QUJD"));
   same((await send("/say", { photo: { type: "image/gif", data: "QUJD" } })).status, 422);
   same((await send("/say", { text: " " })).status, 422);
@@ -478,20 +478,20 @@ Deno.test("keeps a message while the tutor thinks, and after it failed", async (
   const { promise: until, resolve: think } = Promise.withResolvers<void>();
   const { send, chats, orders } = start([SOLVED, SOLVED, SAID, busy, busy, SAID, busy, busy, SAID], { until, now: () => Date.now() + (isLate ? 200_000 : 0) });
   const id = crypto.randomUUID(), text = "12 x 12";
-  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
-  const saying = send("/say", { id, text, photo, small });
+  const photo = { type: "image/jpeg", data: btoa("large") };
+  const saying = send("/say", { id, text, photo });
   while (!chats.size) await new Promise((done) => setTimeout(done));
   // Someone who left finds it in the list, still without a name, with its photo.
   same((await send("/chats")).body.map((x: Chat) => [x.id, x.title]), [[id, ""]]);
   const [waiting] = (await send(`?chat=${id}`)).body.chat.messages;
   same([waiting.text, waiting.waiting, waiting.sent], [text, true, undefined]);
-  same((await send(`/photo?id=${waiting.photo}`)).body, small);
+  same((await send(`/photo?id=${waiting.photo}`)).body, photo);
   same((await send("/say", { chat: id, text: "hello?" })).status, 409);
   think();
   const { body } = await saying;
   same([body.id, body.messages.length, body.messages[0].waiting], [id, 2, undefined]);
   // The app didn't get the answer and sends the same again.
-  same((await send("/say", { id, text, photo, small })).body, body);
+  same((await send("/say", { id, text, photo })).body, body);
   same(orders.length, 3);
 
   same((await send("/say", { chat: id, text: "120" })).status, 424);
@@ -658,23 +658,22 @@ Deno.test("names conversations by what was asked, and opens each", async () => {
   for (const path of ["/chats", `/photo?id=${id}`]) same((await send(path, undefined, "someone else")).status, 402);
 });
 
-Deno.test("keeps only a small copy of a photo, for its own account, without data of the camera", async () => {
-  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
+Deno.test("keeps a photo as large as the model gets it, for its own account, without data of the camera", async () => {
+  const photo = { type: "image/jpeg", data: btoa("large") };
   const { send, chats } = start([SOLVED, SOLVED, SAID, SAID, SAID, SAID, SAID]);
-  const { body } = await send("/say", { text: "this", photo, small });
+  const { body } = await send("/say", { text: "this", photo });
   const { photo: id } = body.messages[0];
-  same((await send(`/photo?id=${id}`)).body, small);
-  for (const bad of [{ ...small, data: btoa("xExif\0y") }, { ...small, type: "image/png" }, null]) {
-    const said = (await send("/say", { chat: body.id, text: "and", photo, small: bad })).body.messages.at(-2);
+  same((await send(`/photo?id=${id}`)).body, photo);
+  for (const bad of [{ ...photo, data: btoa("xExif\0y") }, { ...photo, type: "image/png" }]) {
+    const said = (await send("/say", { chat: body.id, text: "and", photo: bad })).body.messages.at(-2);
     same([said.has_photo, said.photo], [true, undefined]);
   }
   // Safari puts a part with data into every picture that it draws. Only that part goes.
   const part = (marker: number, words: string) => `\xff${String.fromCharCode(marker, 0, words.length + 2)}${words}`;
   const jpeg = (...parts: string[]) => ({ type: "image/jpeg", data: btoa(`\xff\xd8${parts.join("")}\xff\xda\xff\xe1 picture`) });
   const safari = jpeg(part(0xe0, "JFIF\0"), part(0xe1, "Exif\0\0size"), part(0xfe, "me"), part(0xe2, "ICC_PROFILE\0"));
-  const said = (await send("/say", { chat: body.id, text: "and", photo, small: safari })).body.messages.at(-2);
+  const said = (await send("/say", { chat: body.id, text: "and", photo: safari })).body.messages.at(-2);
   same((await send(`/photo?id=${said.photo}`)).body, jpeg(part(0xe0, "JFIF\0"), part(0xe2, "ICC_PROFILE\0")));
-  ok(!JSON.stringify([...chats.values()]).includes(photo.data));
   chats.get(body.id)!.user = "someone else";
   same((await send(`/photo?id=${id}`)).status, 404);
 });
@@ -1035,16 +1034,16 @@ Deno.test("leaves out a drawing that stays wrong, but not one that nobody could 
   same((await looker(new Error("busy")).look()).sketch, VENN(1.9));
 });
 
-Deno.test("reads a question chosen later from the large photo, and looks at the small one after that", async () => {
-  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
+Deno.test("looks at the photo again for a question chosen later, and after that", async () => {
+  const photo = { type: "image/jpeg", data: btoa("large") };
   const { send, orders, chats } = start([SOLVED, SOLVED, SAID, SAID], {
     picture: { about: "A row", lines: ["line (0, 0), (4, 0)"] },
     picked: [{ kind: "several", questions: [FIVE, TWELVE] }, { kind: "one", questions: [], chosen: TWELVE, work: "" }],
   });
-  const { id, messages } = (await send("/say", { text: "", photo, small })).body;
-  await send("/say", { chat: id, text: "number 2", again: photo });
+  const { id, messages } = (await send("/say", { text: "", photo })).body;
+  await send("/say", { chat: id, text: "number 2" });
   same(orders.map((x) => x.photo), [photo, photo, photo]);
   same(chats.get(id)?.notes?.photo, messages[0].photo);
   await send("/say", { chat: id, text: "your picture is wrong" });
-  same(orders.at(-1)!.photo, small);
+  same(orders.at(-1)!.photo, photo);
 });
