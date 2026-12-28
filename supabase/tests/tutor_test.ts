@@ -197,7 +197,7 @@ const FIVE = "What is $5 \\times 7$?", TWELVE = "2. What is $12 \\times 12$?", S
 
 Deno.test("asks which of several questions to do, and does only that one", async () => {
   const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
-  const { send, chats, orders, picks, sorts, written } = start([SOLVED, SOLVED, SOLVED, SOLVED, SAID, SAID], {
+  const { send, chats, orders, picks, sorts, written } = start([SOLVED, SOLVED, SAID, SAID], {
     picked: [
       { kind: "several", questions: [FIVE, TWELVE] },
       { kind: "several", questions: [SIX, FIVE] },
