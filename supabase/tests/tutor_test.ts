@@ -51,6 +51,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   const codes = new Map<string, { id: string; account_id: string; email: string; hash: string; sent_at: string; tries: number }>();
   const permissions = new Map<string, Permission & { confirm_mail?: string }>();
   const changed: [account: string, email: string][] = [];
+  const deletable: string[] = [];
   const SETUP = { teacher: "strong", instructions: "Teach." };
   const store: Store = {
     addCode: (code) => Promise.resolve(void codes.set(code.id, { ...code, tries: 0 })),
@@ -68,6 +69,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       if (found) permissions.set(account, { ...found, parent_email });
       return Promise.resolve(void changed.push([account, parent_email]));
     },
+    allowDeletion: (account) => Promise.resolve(void deletable.push(account)),
     permissionWith: (token) => Promise.resolve([...permissions.values()].find((x) => x.token === token) ?? null),
     stop: ({ account_id }) => {
       for (const [id, { user }] of chats) if (user === account_id) chats.delete(id);
@@ -146,7 +148,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     );
     return { status: response.status, body: await response.json() };
   };
-  return { send, orders, chats, notes, spent, mails, permissions, changed };
+  return { send, orders, chats, notes, spent, mails, permissions, changed, deletable };
 };
 
 const PHOTO = { type: "image/jpeg", data: btoa("large") };
@@ -347,6 +349,30 @@ Deno.test("changes the parent's address with a code to the current and to the ne
   same((await send("/parent/finish", { id: next, code: codeIn(1) }, CHILD)).body, { email: "new@x.test" });
   same(changed, [[CHILD, "new@x.test"]]);
   same((await send("/parent/finish", { id: next, code: codeIn(1) }, CHILD)).status, 410);
+});
+
+Deno.test("an account is deleted only with a code from the parent", async () => {
+  const { send, mails, deletable, changed } = start([], {
+    access: {
+      [CHILD]: { access: "member", parent_email: "parent@x.test", name: "Maya" },
+      none: { access: "member" },
+    },
+  });
+  same((await send("/delete/code", {}, null)).status, 401);
+  same((await send("/delete/code", {}, "none")).status, 403);
+  // It goes to the parent, whatever the student asks for.
+  const { id, email } = (await send("/delete/code", { email: "child@x.test" }, CHILD)).body;
+  same([email, mails[0].to], ["parent@x.test", "parent@x.test"]);
+  ok(mails[0].text.includes("Maya") && mails[0].text.includes("can't be undone"));
+  const code = mails[0].text.match(/\d{6}/)![0];
+  same((await send("/delete/enter", { id, code: "x" }, CHILD)).status, 422);
+  same((await send("/clear/enter", { id, code }, CHILD)).status !== 200, true);
+  same((await send("/parent/finish", { id, code }, CHILD)).status, 422);
+  same((await send("/delete/enter", { id, code }, "none")).status, 410);
+  same([deletable, changed], [[], []]);
+  same((await send("/delete/enter", { id, code }, CHILD)).body, { allowed: true });
+  same(deletable, [CHILD]);
+  same((await send("/delete/enter", { id, code }, CHILD)).status, 410);
 });
 
 Deno.test("cuts a note that got too long after a whole sentence", () => {
