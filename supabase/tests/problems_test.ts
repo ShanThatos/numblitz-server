@@ -8,6 +8,7 @@ import {
   groupOf,
   hasFigure,
   type Problem,
+  type QuizProblem,
   type Trick,
 } from "../functions/problems/generator.ts";
 import { compileExpression, GLOBALS, newVars, show } from "../functions/problems/language.ts";
@@ -32,7 +33,7 @@ const stream = (seed: number) => {
 };
 
 /** The Python engine makes no drawings. */
-const undrawn = ({ figure: _, ...problem }: Problem) => problem;
+const undrawn = ({ figure: _, made: __, ...problem }: QuizProblem) => problem;
 
 Deno.test("makes the same problems as the Python engine", async (t) => {
   const { stdout, stderr, success } = await new Deno.Command(
@@ -158,6 +159,19 @@ Deno.test("gives up on a trick that can never work", () => {
   throws(() => generateQuiz([trick("@condition 1 == 2\n@question 1\n@answer 1")], 1));
 });
 
+Deno.test("gives the numbers of a problem only with its drawing", () => {
+  const code = `@var a = rand(3, 60)
+@textquestion What is the area?
+@given a
+@answer {a * 4}`;
+  const drawn = trick(`${code}\n@drawing A rectangle, {a} by 4.\n@draw dot (0, 0)`);
+  const quiz = generateQuiz([drawn], 20);
+  ok(quiz.every(({ made, figure }) => figure!.about === `A rectangle, ${made!.numbers.a} by 4.`));
+  // The words are always the same, so the drawing tells the problems apart.
+  same(new Set(quiz.map(({ figure }) => figure!.about)).size, 20);
+  ok(generateQuiz([trick(code)], 1).every((problem) => !("made" in problem)));
+});
+
 Deno.test("reads groups", () => {
   same(groupOf("@group\none\ntwo"), ["one", "two"]);
   same(groupOf("@question 1"), null);
@@ -189,6 +203,21 @@ ${lines}`)).generate().problem;
       { type: "dot", at: [0, 2], open: true },
       { type: "shaded", loops: [[[0, 0], [1, 0], [0, 1]], { center: [2, 2], radius: 0.5 }] },
       { type: "name", at: [2, 0], text: "P", toward: 45 },
+    ],
+  });
+  const turned = draw(`@drawing A line, a circle and a letter.
+@draw turn 90
+@draw line (1, 0), (3, 2)
+@draw circle (0, 2), 1
+@draw arc (0, 0), 1, 0, 45
+@draw name (1, 0), "P", 45`).figure;
+  same(turned, {
+    about: "A line, a circle and a letter.",
+    items: [
+      { type: "line", points: [[0, 1], [-2, 3]] },
+      { type: "circle", center: [-2, 0], radius: 1 },
+      { type: "arc", center: [0, 0], radius: 1, from: 90, to: 135 },
+      { type: "name", at: [0, 1], text: "P", toward: 135 },
     ],
   });
   ok(!("figure" in draw("")));
