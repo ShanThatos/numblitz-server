@@ -108,20 +108,53 @@ const timesDecimal: Kind = (between) => {
   const [a, b] = [between(1012, 3988), tenths(between(217, 933))];
   return formula(between(0, 1) ? `${a} \\times ${b}` : `${b} \\times ${a}`, a * b);
 };
-/** 14.2857 is almost 100 ÷ 7. */
-export const PARTS_OF_100: Record<string, number> = {
-  "33.333": 3,
-  "16.667": 6,
-  "14.2857": 7,
-  "12.5": 8,
-  "11.111": 9,
+/** A number that is almost `top` / `bottom` of `whole`: 4286 is almost 3/7 of 10,000. */
+interface Part {
+  top: number;
+  bottom: number;
+  whole: number;
+}
+const partOf = (top: number, bottom: number, digits: number[]): [string, Part][] =>
+  digits.map((count) => {
+    const whole = 10 ** count;
+    // 571428 is 4 × 142857, and has no digit that is rounded.
+    const cut = count === 6 ? Math.floor : Math.round;
+    return [`${cut(whole * top / bottom)}`, { top, bottom, whole }];
+  });
+const PARTS_OF_100: Record<string, Part> = Object.fromEntries(
+  Object.entries({ "33.333": 3, "16.667": 6, "14.2857": 7, "12.5": 8, "11.111": 9 })
+    .map(([text, bottom]) => [text, { top: 1, bottom, whole: 100 }]),
+);
+const SEVENTH = Object.fromEntries(partOf(1, 7, [4, 5, 6]));
+const SEVENTHS = Object.fromEntries([2, 3, 4, 5, 6].flatMap((top) => partOf(top, 7, [4, 5, 6])));
+const OTHER_PARTS = Object.fromEntries(
+  [[1, 3], [2, 3], [1, 6], [5, 6], [1, 9]].flatMap(([top, bottom]) => partOf(top, bottom, [4, 5])),
+);
+export const PARTS: Record<string, Part> = {
+  ...PARTS_OF_100,
+  ...SEVENTH,
+  ...SEVENTHS,
+  ...OTHER_PARTS,
 };
-const partOfHundred: Kind = (between) => {
-  const part = oneOf(Object.keys(PARTS_OF_100), between);
-  const by = PARTS_OF_100[part];
-  const n = by * between(21, 98) + oneOf([-1, 0, 1], between);
-  return formula(`${part} \\times ${n}`, +part * n);
+const timesPart = (parts: Record<string, Part>, [low, high]: [number, number]): Kind => {
+  const texts = Object.keys(parts);
+  return (between) => {
+    const part = oneOf(texts, between);
+    const { bottom } = parts[part];
+    // Near a small number, one more or less would be too far away.
+    const times = between(Math.ceil(low / bottom), Math.floor(high / bottom));
+    const n = bottom * times + oneOf([-1, 0, 1], between);
+    return formula(between(0, 1) ? `${part} \\times ${n}` : `${n} \\times ${part}`, +part * n);
+  };
 };
+/** 14.2857 × 637 */
+const partOfHundred = timesPart(PARTS_OF_100, [42, 882]);
+/** 142857 × 63, or 1429 × 356 */
+const seventh = timesPart(SEVENTH, [42, 688]);
+/** 428571 × 56 */
+const severalSevenths = timesPart(SEVENTHS, [42, 288]);
+/** 3333 × 246, or 8333 × 72 */
+const otherPart = timesPart(OTHER_PARTS, [42, 488]);
 /** 566 × 12 5/6 */
 const timesMixed: Kind = (between) => {
   const bottom = between(3, 10);
@@ -452,7 +485,7 @@ export const PAGES: Record<string, Kind[]> = {
   ],
   estimating_quotients: [quotientOfThousands, largeQuotient, byDecimal, productThenQuotient],
   estimating_percents: [percent],
-  estimating_parts_of_100: [partOfHundred],
+  estimating_parts_of_100: [partOfHundred, seventh, severalSevenths, otherPart],
   estimating_powers: [square, cube, fourthPower],
   estimating_roots: [
     smallRoot,
@@ -528,9 +561,9 @@ export const KINDS: Record<Level, Kind[][]> = {
   middle: [
     [fourLarge, mixedFive, sum, longSum],
     [byTwoDigits, quotientOfThousands, productAndSum, sharedProducts],
-    [largeQuotient, byThreeDigits, timesDecimal, square, middleRoot],
-    [largeRoot, byDecimal, partOfHundred, percent, story, amount],
-    [cubeRoot, twoRoots, timesMixed, largeProduct, fourthPower],
+    [largeQuotient, byThreeDigits, timesDecimal, square, middleRoot, otherPart],
+    [largeRoot, byDecimal, partOfHundred, seventh, percent, story, amount],
+    [cubeRoot, twoRoots, timesMixed, largeProduct, fourthPower, severalSevenths],
     [
       cubeRoot,
       twoRoots,

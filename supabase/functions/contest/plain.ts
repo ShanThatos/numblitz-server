@@ -3,7 +3,7 @@
 
 import { type Methods, type Solution, type Solved, type Step, type Test, trySolve } from "../problems/steps.ts";
 import type { Question } from "./build.ts";
-import { AMOUNTS, isGoodEstimate, PARTS_OF_100 } from "./estimate.ts";
+import { AMOUNTS, isGoodEstimate, PARTS } from "./estimate.ts";
 import { commonDivisor, frac } from "./fractions.ts";
 
 const step = (words: string, ...math: string[]): Step => ({
@@ -1104,23 +1104,32 @@ const estimatePercent = (percent: number, n: number): [Step[], number] => {
   return [[round, easy], near];
 };
 
-/** 14.2857 × 630 is about 630 ÷ 7 × 100. */
-const estimatePart = (text: string, n: number): [Step[], number] => {
-  const by = PARTS_OF_100[text];
-  const round = roundTo(n, 10 * by);
-  const near = n % by === 0 ? n : Math.abs(round - n) <= n * 0.02 ? round : roundTo(n, by);
-  const isExact = 100 / by === +text;
+/** 14.2857 × 630 is about 630 ÷ 7 × 100, and 428571 × 63 is about 63 ÷ 7 × 3 × 1000000. */
+const estimatePart = (text: string, n: number): [Step[], number] | null => {
+  const { top, bottom, whole } = PARTS[text];
+  const round = roundTo(n, 10 * bottom);
+  const near = n % bottom === 0
+    ? n
+    : Math.abs(round - n) <= n * 0.02
+    ? round
+    : roundTo(n, bottom);
+  const each = near / bottom;
+  const total = each * top * whole;
+  if (!isClose(total, +text * n)) return null;
+  const isExact = whole * top / bottom === +text;
+  const part = top === 1 ? `${whole} ÷ ${bottom}` : `${top}/${bottom} of ${whole}`;
   return [
     [
       step(
-        `${text} is ${isExact ? "" : "almost exactly "}100 ÷ ${by}, so divide by ${by}.` +
-          (near === n ? "" : ` Take a number close by that ${by} goes into.`),
+        `${text} is ${isExact ? "" : "almost exactly "}${part}, so divide by ${bottom}.` +
+          (near === n ? "" : ` Take a number close by that ${bottom} goes into.`),
         ...(near === n ? [] : [`${n} ≈ ${near}`]),
-        `${near} \\div ${by} = ${near / by}`,
+        `${near} \\div ${bottom} = ${each}`,
       ),
-      step("Multiply by 100.", `${near / by} \\times 100 = ${near / by * 100}`),
+      ...(top === 1 ? [] : [step(`Multiply by ${top}.`, `${each} \\times ${top} = ${each * top}`)]),
+      step(`Multiply by ${whole}.`, `${each * top} \\times ${whole} = ${total}`),
     ],
-    near / by * 100,
+    total,
   ];
 };
 
@@ -1334,10 +1343,11 @@ const MIXED = String.raw`(\d+)\\frac\{(\d+)\}\{(\d+)\}`;
 const estimateFormula = (formula: string): [Step[], number] | null => {
   const match = (pattern: string) => new RegExp(`^${pattern}$`).exec(formula)?.slice(1);
   const parts = match(String.raw`([\d.]+) \\times ([\d.]+)`);
-  if (parts?.some((x) => x.includes("."))) {
-    const part = parts.find((x) => x in PARTS_OF_100);
-    if (part) return estimatePart(part, +parts.find((x) => x !== part)!);
-    return estimateTwo(parts.map(Number));
+  if (parts) {
+    const at = parts.findIndex((x) => x in PARTS);
+    const byPart = at < 0 ? null : estimatePart(parts[at], +parts[1 - at]);
+    if (byPart) return byPart;
+    if (parts.some((x) => x.includes("."))) return estimateTwo(parts.map(Number));
   }
   const byDecimal = match(String.raw`(\d+) \\div (\d+\.\d)`);
   if (byDecimal) return estimateQuotient(+byDecimal[0], +byDecimal[1]);
