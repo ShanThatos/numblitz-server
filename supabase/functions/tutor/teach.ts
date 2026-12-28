@@ -4,6 +4,7 @@
 import { arithmeticIn, givesAway, isSameAnswer, says, withBlanks, withoutChoices } from "./answer.ts";
 import { check, hasClaim, tells, type Verdict, VERDICTS } from "./check.ts";
 import { draw, type Figure, HOW_TO_DRAW, readSketch, type Sketch, labelsIn, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
+import { aboutBlocks, type Page } from "./library.ts";
 import { type Model, ModelError, type Photo } from "./model.ts";
 import { makeDrawable } from "./picture.ts";
 import type { Choice } from "./pick.ts";
@@ -36,12 +37,6 @@ export interface Reply {
   /** Null when the tutor stays silent, as it does for everything but math. */
   message: Message | null;
   judged?: Verdict;
-}
-
-export interface Page {
-  name: string;
-  title: string;
-  category_name: string;
 }
 
 /** Children don't read long messages. */
@@ -179,7 +174,10 @@ const aboutProblem = (notes: Notes | null) =>
       notes.challenge && `What makes it hard, and is worth asking about: ${notes.challenge}`,
       notes.routine && `Routine for a student who brings this, so write it down for them, until they slip on it: ${notes.routine}`,
       notes.plan?.length && `Your plan, unless the student has another way:\n${notes.plan.map((x, i) => `${i + 1}. ${x}`).join("\n")}`,
-      `One way to solve it: ${notes.solution}`,
+      // The solver's own solution may go another way, so it is only for checking.
+      `${notes.blocks?.length ? "A solution, to check with" : "One way to solve it"}: ${notes.solution}`,
+      notes.blocks?.length &&
+        `WHAT IT IS BUILT FROM. NumBlitz teaches these, so teach each its way when you get there:\n${aboutBlocks(notes.blocks)}`,
       notes.isSure
         ? "This answer was checked."
         : `You are NOT sure of this answer. ${notes.doubt} Tell the student so when it matters, and never bluff.`,

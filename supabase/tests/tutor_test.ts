@@ -9,7 +9,7 @@ import type { Mail } from "../functions/contest/mail.ts";
 import { type Access, type Chat, createHandler, type Store } from "../functions/tutor/handler.ts";
 import type { Permission } from "../functions/tutor/permission.ts";
 import { ModelError, type Order, type Photo, readJson } from "../functions/tutor/model.ts";
-import type { Engine } from "../functions/tutor/solve.ts";
+import { type Engine, lessonText } from "../functions/tutor/library.ts";
 import { isComparison, namesTopic, SAFE_WORDS } from "../functions/tutor/teach.ts";
 
 const OWNER = "owner";
@@ -91,6 +91,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     },
     savePhoto: (chat, id, photo) => Promise.resolve(void photos.set(id, { chat, photo })),
     pages: () => Promise.resolve([PAGE]),
+    lesson: (name) => Promise.resolve(name === "squares" ? "Know them by heart" : null),
     setupFor: (pass) => Promise.resolve(pass === PASS ? SETUP : null),
   };
   const handler = createHandler(
@@ -351,11 +352,44 @@ Deno.test("trusts NumBlitz's engine more than the model", async () => {
     find: () => Promise.resolve({ problem: "12 × 12", tricks: ["squares"] }),
     steps: (_, __, answer) => Promise.resolve(answer === "144" ? "From the engine" : null),
   };
-  const { send, chats, orders } = start([{ ...SOLVED, answer: "142" }, SOLVED, SAID], { engine });
+  const { send, chats, orders } = start([{ ...SOLVED, answer: "142" }, { ...SOLVED, plan: ["ASK: split it"] }, SAID], { engine });
   await send("/say", { text: "12 x 12" });
   const { notes } = [...chats.values()][0];
   same([notes?.answer, notes?.solution, notes?.isSure], ["144", "From the engine", true]);
+  same([notes?.topic, notes?.plan], ["Squares", ["ASK: From the engine"]]);
   same(orders.length, 3);
+});
+
+Deno.test("plans from the pages and the engine's steps, also for a step in the middle", async () => {
+  const engine: Engine = {
+    find: (text) => Promise.resolve(text === "726 x 16" ? { problem: "726 × 16", tricks: ["digits"] } : { problem: null, tricks: [] }),
+    steps: (_, __, answer) => Promise.resolve(answer === "11616" ? "6 × 16 = 96" : null),
+  };
+  const solved = { ...SOLVED, typed: "", topics: ["squares", "made up"], calculations: ["726 x 16 = 11616", "3 x 4 = 13", "no sign"], plan: ["ASK: split 16"], opening: "Split 16?" };
+  const planned = { uses: [{ is_needed: true, where: "at the start" }, { is_needed: true, where: "the last step" }], topic: "Squares", plan: ["ASK: 6 times 16"], opening: "What is 6 times 16?" };
+  const { send, chats, orders } = start([solved, solved, planned, SAID], { engine });
+  await send("/say", { text: "a story" });
+  ok(orders[0].instructions.includes("squares: Squares"));
+  for (const part of ["BLOCK 1: Squares", "Know them by heart", "BLOCK 2: digits", "6 × 16 = 96"]) ok(orders[2].text.includes(part));
+  const { notes } = [...chats.values()][0];
+  same([notes?.plan, notes?.tricks], [["ASK: 6 times 16"], ["squares", "digits"]]);
+  for (const part of ["Squares (page squares): at the start", "726 × 16:", "What is 6 times 16?"]) ok(orders[3].text.includes(part));
+  ok(!orders[3].text.includes("Split 16?"));
+});
+
+Deno.test("keeps the solver's plan where no page is needed", async () => {
+  const solved = { ...SOLVED, topics: ["squares"], plan: ["ASK: its own"] };
+  const { send, chats } = start([solved, solved, { uses: [{ is_needed: false, where: "not used" }], plan: ["ASK: another"] }, SAID]);
+  await send("/say", { text: "a story" });
+  const { notes } = [...chats.values()][0];
+  same([notes?.plan, notes?.tricks, notes?.blocks], [["ASK: its own"], [], undefined]);
+});
+
+Deno.test("reads a page as plain text", () => {
+  same(
+    lessonText({ idea: "Share.", sections: [{ label: "Mean", formula: ["$m$"], problem: "$1, 3$", steps: [{ do: "Add.", math: ["$4$"] }], answer: "$2$" }] }),
+    "Share.\n## Mean\nFormula: $m$\nExample: $1, 3$\n1. Add. $4$\nAnswer: $2$",
+  );
 });
 
 Deno.test("talks without a problem, and looks for one again the next time", async () => {
