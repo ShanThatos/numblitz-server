@@ -1,5 +1,5 @@
 // A parent's yes to the tutor, which US law (COPPA) wants before a child uses it. It works like the
-// sign-up for competitions: a code by email, typed on the website, and a second email a day later that
+// sign-up for competitions: a code by email, typed on the website or in the iPhone app, and a second email a day later that
 // says how to take the yes back. The yes to competitions doesn't cover the tutor, because it saves more
 // about a child and sends it to another company.
 //
@@ -76,7 +76,7 @@ export const permissionMail = (
     code,
     paragraphs: [
       `We need your permission before ${who} can use the math tutor on NumBlitz, which is an AI. To give it, ` +
-      `enter the code on our website within ${MINUTES_TO_ENTER} minutes. By entering it, you confirm that ` +
+      `enter the code in NumBlitz within ${MINUTES_TO_ENTER} minutes. By entering it, you confirm that ` +
       `you are the parent or guardian and that ${who} may use the tutor.`,
       ...kept(who),
       "You can take back your permission and have the chats and photos deleted at any time.",
