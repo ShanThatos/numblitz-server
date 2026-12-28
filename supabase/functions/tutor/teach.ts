@@ -32,6 +32,10 @@ export interface Message {
   choices?: Choice[];
   /** For a new conversation: what to ask there. The app makes a button of it. */
   new_chat?: { text: string; has_photo?: boolean; photo?: string };
+  /** When it was sent, on a last message that the tutor hasn't answered yet. */
+  sent?: string;
+  /** On a last message that got no answer, because something went wrong. */
+  failed?: true;
 }
 
 export interface Reply {
