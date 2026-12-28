@@ -60,23 +60,25 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       void (await send("rpc/add_tutor_cost", { method: "POST", body: { account, cost } })),
     latest: (user) => readOne<Chat>(`${CHATS}&account_id=eq.${user}&order=updated_at.desc&limit=1`),
     chat: (user, id) => readOne<Chat>(`${CHATS}&account_id=eq.${user}&id=eq.${id}`),
-    async save(user, { id, title, notes, messages }) {
-      const values = { title, notes, messages, updated_at: new Date().toISOString() };
-      if (id) {
-        await change(`tutor_chats?id=eq.${id}&account_id=eq.${user}`, values);
-        return id;
-      }
-      // With its id, so that trying again makes no second one.
-      const made = crypto.randomUUID();
-      await retry(() =>
-        send("tutor_chats?on_conflict=id", {
+    async begin(account_id, { id, title, notes, messages }) {
+      // Trying again makes no second one, and never changes one that is there.
+      const made = await retry(async () =>
+        (await send("tutor_chats?on_conflict=id&select=id", {
           method: "POST",
-          body: { id: made, account_id: user, ...values },
-          prefer: "resolution=merge-duplicates",
-        })
+          body: { id, account_id, title, notes, messages },
+          prefer: "resolution=ignore-duplicates,return=representation",
+        })).json()
       );
-      return made;
+      if (!made.length && !(await readOne(`${CHATS}&account_id=eq.${account_id}&id=eq.${id}`)))
+        throw new Error("another account has a conversation with this id");
     },
+    save: (user, { id, title, notes, messages }) =>
+      change(`tutor_chats?id=eq.${id}&account_id=eq.${user}`, {
+        title,
+        notes,
+        messages,
+        updated_at: new Date().toISOString(),
+      }),
     chats: (user) =>
       read(`tutor_chats?select=id,title,updated_at&account_id=eq.${user}&order=updated_at.desc`),
     photo: async (user, id) => {

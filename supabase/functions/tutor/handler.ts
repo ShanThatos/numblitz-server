@@ -5,7 +5,11 @@
 //                                        conversation, or the latest, and whether the model can be reached
 //   GET  /tutor/chats                    the names of all conversations, the newest first
 //   GET  /tutor/photo?id=…               the small copy of a photo in a conversation
-//   POST /tutor/say { chat, text, photo, small }  the next message. Without `chat` it starts a conversation
+//   POST /tutor/say { chat, text, photo, small }  the next message. Without `chat` it starts a conversation,
+//                                        whose id the app may choose as `id`
+//
+// A message is saved before the tutor thinks, so whoever leaves finds it again. Until the answer is there,
+// the last message has `waiting`, and `failed` if none came. Sending it again then takes its place.
 //
 // A conversation is about one request. A message that brings something new isn't answered there:
 // sort.ts finds out, before the tutor's words are used, and the answer has `new_chat` with what to ask in
@@ -45,6 +49,8 @@ const NAMED_FOR = 3;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 /** Supabase ends a request after 150 seconds. */
 const MOST_MS = 140_000;
+/** After that no answer comes any more, also if the function was stopped in the middle. */
+const MOST_WAIT_MS = 160_000;
 
 export interface Setup {
   /** Solves, sorts, checks, draws the problem and names the chat. */
@@ -91,8 +97,10 @@ export interface Store extends PermissionStore {
   spend(user: string | null, dollars: number): Promise<void>;
   latest(user: string): Promise<Chat | null>;
   chat(user: string, id: string): Promise<Chat | null>;
-  /** Makes the chat if it has no id yet, and gives its id. */
-  save(user: string, chat: Omit<Chat, "id"> & { id: string | null }): Promise<string>;
+  /** Makes a new conversation. Fails if another account has one with this id. */
+  begin(user: string, chat: Chat): Promise<void>;
+  /** Changes one of this account. If it was deleted, it stays away. */
+  save(user: string, chat: Chat): Promise<void>;
   chats(user: string): Promise<{ id: string; title: string; updated_at: string }[]>;
   /** Only from a conversation of this account. */
   photo(user: string, id: string): Promise<Photo | null>;
@@ -172,13 +180,19 @@ export const createHandler = (
 ) => {
   const permission = createPermission(store, mailer, (status, message) => new Refusal(status, message), now);
 
+  const stateOf = ({ sent, failed }: Message) => {
+    if (sent && now() - Date.parse(sent) < MOST_WAIT_MS) return "waiting";
+    return sent || failed ? "failed" : null;
+  };
+
   /** What the app may see: neither the answer nor what the tutor thinks of the student. */
   const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
     title,
-    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices: _____, page, ...message }) => {
+    messages: messages.map(({ insight: _, sketch: __, elsewhere: ___, here: ____, choices: _____, sent, failed, page, ...message }) => {
       const found = pages.find(({ name }) => name === page);
-      return { ...message, ...(found && { page: found }) };
+      const state = stateOf({ ...message, sent, failed });
+      return { ...message, ...(found && { page: found }), ...(state && { [state]: true }) };
     }),
   });
 
@@ -201,6 +215,8 @@ export const createHandler = (
     body: Record<string, unknown>,
     /** Where its photo will be kept. */
     photoId?: string,
+    /** Saves the student's message, before anything that takes long. */
+    begin?: (asked: Message) => Promise<void>,
   ) => {
     if (!createModel) throw new Refusal(409, "The tutor has no key for its AI model yet");
     const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -223,6 +239,7 @@ export const createHandler = (
     const teacher = createModel(setup.teacher, spendFor(user));
 
     const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(photoId && { photo: photoId }) }) };
+    await begin?.(asked);
     const pages = await store.pages();
     const known = chat.messages.filter((x) => !x.elsewhere).map(({ here, ...x }) => ({ ...x, text: here ?? x.text }));
     const told = known.filter(({ who }) => who === "tutor").length;
@@ -336,18 +353,48 @@ export const createHandler = (
   };
 
   const say = async (user: string, setup: Setup, body: Record<string, unknown>) => {
-    const isNew = body.chat === undefined || body.chat === null;
-    const chat = isNew ? { id: null, notes: null, messages: [] } : await read(user, body.chat);
+    const isNamed = !isId(body.chat) && isId(body.id);
+    // A conversation that the app has named can be there already, if the answer to its first message got lost.
+    const found = body.chat === undefined || body.chat === null
+      ? isNamed ? await store.chat(user, body.id as string) : null
+      : await read(user, body.chat);
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    const last = found?.messages.at(-1);
+    const state = last && stateOf(last);
+    if (state === "waiting") throw new Refusal(409, "The tutor is still working on your last message");
+    if (found && isNamed && !state && found.messages[0]?.text === text) return show(found, await store.pages());
+
+    const chat: Chat = found ?? { id: isNamed ? body.id as string : crypto.randomUUID(), title: "", notes: null, messages: [] };
+    if (last && state === "failed") {
+      const { sent: _, failed: __, ...unanswered } = last;
+      const isAgain = last.text === text && !!last.has_photo === !!body.photo;
+      chat.messages = [...chat.messages.slice(0, -1), ...(isAgain ? [] : [unanswered])];
+    }
     const small = body.photo ? readSmall(body.small) : null;
     const photoId = small ? crypto.randomUUID() : undefined;
-    const next = await goOn(user, setup, chat, body, photoId);
-    const id = await store.save(user, { id: chat.id, ...next });
-    if (small && photoId)
-      await store.savePhoto(id, photoId, small).catch((error) => {
-        // The conversation goes on without it.
-        console.error("the photo wasn't kept", error);
+    const saveWith = (asked: Message) => ({ ...chat, messages: [...chat.messages, asked] });
+    let saved: Message | null = null;
+    try {
+      const next = await goOn(user, setup, chat, body, photoId, async (asked) => {
+        const waiting = saveWith({ ...asked, sent: new Date(now()).toISOString() });
+        await (found ? store.save(user, waiting) : store.begin(user, waiting));
+        saved = { ...asked };
+        if (small && photoId)
+          await store.savePhoto(chat.id, photoId, small).catch((error) => {
+            // The conversation goes on without it.
+            console.error("the photo wasn't kept", error);
+          });
       });
-    return show({ id, ...next }, await store.pages());
+      await store.save(user, { id: chat.id, ...next });
+      return show({ id: chat.id, ...next }, await store.pages());
+    } catch (error) {
+      if (saved)
+        await store.save(user, saveWith({ ...saved as Message, failed: true })).catch((error) => {
+          // After a while it counts as failed anyway.
+          console.error("a failure wasn't saved", error);
+        });
+      throw error;
+    }
   };
 
   const lookAfter = async (route: string, pass: string, request: Request) => {
