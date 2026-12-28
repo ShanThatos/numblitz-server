@@ -29,7 +29,7 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, teacher = null as string | null, picture = null as object | null, check = null as object | null, tells = true, review = {}, look = {}, sorted = [] as object[], names = [] as string[] } = {}) => {
+const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, sorted = [] as object[], names = [] as string[] } = {}) => {
   const orders: Order[] = [];
   /** What the stronger model was asked. */
   const written: Order[] = [];
@@ -39,7 +39,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   let asked = 0;
   const store: Store = {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
-    setup: (user) => Promise.resolve(user === OWNER ? { model: "m", teacher, instructions: "Teach." } : null),
+    setup: (user) => Promise.resolve(user === OWNER ? { model: "m", teacher: "strong", instructions: "Teach." } : null),
     count: () => Promise.resolve({ reached: asked++ < most ? null : reached, most }),
     mayTest: () => Promise.resolve(mayTest),
     spend: (user, dollars) => Promise.resolve(void spent.push([user, dollars])),
@@ -76,8 +76,6 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
         if (JSON.stringify(order.schema).includes('"new_part"'))
           return Promise.resolve(sorted.shift() ?? { kind: "this request" });
         if (JSON.stringify(order.schema).includes("The name, in")) return Promise.resolve({ title: names.shift() ?? "" });
-        if (JSON.stringify(order.schema).includes('"is_right"')) return Promise.resolve(look);
-        if (JSON.stringify(order.schema).includes('"better"')) return Promise.resolve(review);
         if (JSON.stringify(order.schema).includes('"tells"')) return Promise.resolve({ tells });
         if (JSON.stringify(order.schema).includes("other step")) return Promise.resolve(check);
         orders.push(order);
@@ -474,34 +472,12 @@ Deno.test("asks a strong student for ideas, not for arithmetic", async () => {
   same([`$5t + 7 = ${blank}$`, `$x = ${blank}$`, `$a - 1 = 5 - 1$`, `$\\sqrt{x} = ${blank}$`].map(arithmeticIn), [null, null, null, null]);
 });
 
-Deno.test("writes a draft again when its review finds something", async () => {
-  const given = { ...SAID, say: "Think of it as $10 + 2$. What is $10 \\times 12$?" };
-  const { send, orders } = start([SOLVED, SOLVED, given, SAID], { review: { idea: "10 + 2", routine: "", better: "What would make it easier?" } });
-  same((await send("/say", { text: "12 x 12" })).body.messages[1].text, SAID.say);
-  ok(orders.at(-1)!.text.includes("should find: 10 + 2\nPerhaps instead: What would"));
-});
-
-Deno.test("lets a stronger model write the words, without the two checks", async () => {
+Deno.test("lets a stronger model write the words, and nothing else", async () => {
   const drawn = { ...SAID, drawing: { starts_from: "nothing", about: "Three", lines: ["dot (0, 0), (1, 0), (2, 0)"] } };
-  const { send, written } = start([SOLVED, SOLVED, drawn], {
-    teacher: "strong",
-    review: { idea: "10 + 2", routine: "", better: "" },
-    look: { is_right: false, faults: "It shows the answer", is_worth_it: false },
-  });
+  const { send, written } = start([SOLVED, SOLVED, drawn]);
   const [, said] = (await send("/say", { text: "12 x 12" })).body.messages;
   same([said.text, said.figure.about], [SAID.say, "Three"]);
   same(written.map((x) => [x.effort, x.instructions.startsWith("Teach.")]), [["low", true]]);
-});
-
-Deno.test("corrects a drawing that doesn't fit its words", async () => {
-  const drawn = { ...SAID, drawing: { starts_from: "nothing", about: "Three", lines: ["dot (0, 0), (1, 0), (2, 0)"] } };
-  const said = async (look: object) =>
-    (await start([SOLVED, SOLVED, drawn], { look }).send("/say", { text: "12 x 12" })).body.messages[1];
-  same((await said({ is_right: true })).figure.about, "Three");
-  same((await said({ is_right: false, faults: "One was taken", about: "Two", lines: ["dot (0, 0), (1, 0)"] })).figure.items.length, 2);
-  const gone = await said({ is_right: false, faults: "It shows the answer", is_worth_it: false });
-  same([gone.text, gone.figure], [SAID.say, undefined]);
-  same((await said({ is_right: false, faults: "No label", about: "", lines: ["dot (0, 0)", 'name (0, 0), "144"'] })).figure, undefined);
 });
 
 Deno.test("mends drawings that would mislead", () => {
