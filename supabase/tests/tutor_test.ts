@@ -35,7 +35,7 @@ const NO_ENGINE: Engine = {
 };
 
 /** `answers` are what the model says, one after the other. An error is thrown. */
-const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, sorted = [] as object[], picked = [] as object[], names = [] as string[], access = {} as Record<string, Partial<Access>> } = {}) => {
+const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, picture = null as object | null, check = null as object | null, tells = true, sorted = [] as object[], picked = [] as object[], now = Date.now, until = Promise.resolve(), names = [] as string[], access = {} as Record<string, Partial<Access>> } = {}) => {
   const orders: Order[] = [];
   /** What the model was asked about several questions, and to sort. */
   const picks: Order[] = [], sorts: Order[] = [];
@@ -83,10 +83,13 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       const chat = chats.get(id);
       return Promise.resolve(chat?.user === user ? structuredClone(chat) : null);
     },
-    save: (user, { id, ...rest }) => {
-      const key = id ?? crypto.randomUUID();
-      chats.set(key, { ...structuredClone(rest), id: key, user });
-      return Promise.resolve(key);
+    begin: (user, chat) => {
+      if (chats.has(chat.id)) return Promise.reject(new Error("it is there already"));
+      return Promise.resolve(void chats.set(chat.id, { ...structuredClone(chat), user }));
+    },
+    save: (user, chat) => {
+      if (chats.get(chat.id)?.user === user) chats.set(chat.id, { ...structuredClone(chat), user });
+      return Promise.resolve();
     },
     chats: (user) =>
       Promise.resolve([...chats.values()].filter((x) => x.user === user).map(({ id, title }) => ({ id, title, updated_at: "" }))),
@@ -103,7 +106,8 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     store,
     engine,
     hasKey
-      ? (name, spend) => (order) => {
+      ? (name, spend) => async (order) => {
+        await until;
         void spend(1);
         if (JSON.stringify(order.schema).includes('"chosen"')) {
           picks.push(order);
@@ -127,6 +131,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       }
       : null,
     { send: (mail) => Promise.resolve({ id: "sent", today: mails.push(mail) }) },
+    now,
   );
   const send = async (path: string, body?: unknown, user: string | null = OWNER, pass?: string, app?: string) => {
     const response = await handler(
@@ -292,14 +297,15 @@ Deno.test("takes the earlier photo along when the new question is only there", a
 Deno.test("answers nothing when it can't tell how many questions there are", async () => {
   const { send, chats, written } = start([SOLVED, SOLVED, SAID], { picked: [{ kind: "several", questions: [] }, {}] });
   same((await send("/say", { text: "12 x 12 and 13 x 13" })).status, 424);
-  same([chats.size, written.filter((x) => x.instructions.startsWith("Teach.")).length], [0, 0]);
+  same([...chats.values()].map((x) => x.messages), [[{ who: "student", text: "12 x 12 and 13 x 13", failed: true }]]);
+  same(written.filter((x) => x.instructions.startsWith("Teach.")).length, 0);
 });
 
 Deno.test("without a sorted message nothing is answered", async () => {
   const { send, chats } = start([SOLVED, SOLVED, SAID, SAID], { sorted: [{}, {}] });
   const { body: { id } } = await send("/say", { text: "12 x 12" });
   same((await send("/say", { chat: id, text: "now 13 x 13" })).status, 424);
-  same(chats.get(id)?.messages.length, 2);
+  same(chats.get(id)?.messages.slice(2), [{ who: "student", text: "now 13 x 13", failed: true }]);
 });
 
 Deno.test("a plea in the first new message changes nothing", async () => {
@@ -464,6 +470,55 @@ Deno.test("stops at the daily limit, and says what is wrong with the model", asy
   const noKey = start([], { hasKey: false });
   same((await noKey.send("")).body, { access: "open", is_ready: false, chat: null });
   same((await noKey.send("/say", { text: "12 x 12" })).status, 409);
+});
+
+Deno.test("keeps a message while the tutor thinks, and after it failed", async () => {
+  const busy = new ModelError("busy", "");
+  let isLate = false;
+  const { promise: until, resolve: think } = Promise.withResolvers<void>();
+  const { send, chats, orders } = start([SOLVED, SOLVED, SAID, busy, busy, SAID, busy, busy, SAID], { until, now: () => Date.now() + (isLate ? 200_000 : 0) });
+  const id = crypto.randomUUID(), text = "12 x 12";
+  const photo = { type: "image/jpeg", data: btoa("large") }, small = { type: "image/jpeg", data: btoa("small") };
+  const saying = send("/say", { id, text, photo, small });
+  while (!chats.size) await new Promise((done) => setTimeout(done));
+  // Someone who left finds it in the list, still without a name, with its photo.
+  same((await send("/chats")).body.map((x: Chat) => [x.id, x.title]), [[id, ""]]);
+  const [waiting] = (await send(`?chat=${id}`)).body.chat.messages;
+  same([waiting.text, waiting.waiting, waiting.sent], [text, true, undefined]);
+  same((await send(`/photo?id=${waiting.photo}`)).body, small);
+  same((await send("/say", { chat: id, text: "hello?" })).status, 409);
+  think();
+  const { body } = await saying;
+  same([body.id, body.messages.length, body.messages[0].waiting], [id, 2, undefined]);
+  // The app didn't get the answer and sends the same again.
+  same((await send("/say", { id, text, photo, small })).body, body);
+  same(orders.length, 3);
+
+  same((await send("/say", { chat: id, text: "120" })).status, 424);
+  const failed = (await send(`?chat=${id}`)).body.chat;
+  same([failed.title, failed.messages.at(-1)], [body.title, { who: "student", text: "120", failed: true }]);
+  // Sent again, it takes the place of the first try. Other words come after it.
+  const again = (await send("/say", { chat: id, text: "120" })).body.messages;
+  same(again.slice(2), [{ who: "student", text: "120" }, { who: "tutor", text: SAID.say }]);
+  await send("/say", { chat: id, text: "130" });
+  same((await send("/say", { chat: id, text: "or 140" })).body.messages.slice(4).map((x: { text: string }) => x.text), ["130", "or 140", SAID.say]);
+
+  // If the function was stopped, nothing says that it failed.
+  chats.get(id)!.messages.push({ who: "student", text: "144", sent: new Date().toISOString() });
+  same((await send(`?chat=${id}`)).body.chat.messages.at(-1).waiting, true);
+  isLate = true;
+  same((await send(`?chat=${id}`)).body.chat.messages.at(-1), { who: "student", text: "144", failed: true });
+});
+
+Deno.test("a conversation that was deleted while the tutor thinks stays away", async () => {
+  const { promise: until, resolve: think } = Promise.withResolvers<void>();
+  const { send, chats } = start([SOLVED, SOLVED, SAID], { until });
+  const saying = send("/say", { text: "12 x 12" });
+  while (!chats.size) await new Promise((done) => setTimeout(done));
+  chats.clear();
+  think();
+  same((await saying).status, 200);
+  same(chats.size, 0);
 });
 
 Deno.test("keeps what the tutor saw for itself", async () => {
