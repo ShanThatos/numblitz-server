@@ -1,5 +1,4 @@
-// The lines that say how to solve a problem, for tricks (generator.ts) and for the older table
-// `trick_steps` (steps.ts):
+// The lines of a trick that say how to solve its problems (generator.ts):
 //
 //   @step Take {x} from {b}.     a step in words
 //   @math ${b} - {x} = {b - x}$  its work, each line on its own

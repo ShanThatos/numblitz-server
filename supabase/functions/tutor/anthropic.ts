@@ -37,14 +37,13 @@ export type Claude = (
 
 export const createClaude = (
   key: string,
-  /** As in private.tutor_setup, which has the names that Vercel used, such as "anthropic/claude-sonnet-5.6". */
-  name: string,
+  /** Anthropic's own name for it, such as "claude-sonnet-5-6", from `teacher` in private.tutor_setup. */
+  model: string,
   spend: (dollars: number) => Promise<void> = () => Promise.resolve(),
   send?: ClientOptions["fetch"],
 ): Claude => {
   // Trying again would take longer than the student waits.
   const client = new Anthropic({ apiKey: key, maxRetries: 0, ...(send && { fetch: send }) });
-  const model = name.replace(/^anthropic\//, "").replaceAll(".", "-");
   // A thought belongs to exactly the words before it. When our instructions, the list of pages or a deleted
   // photo changed those, the model goes on without that thought, and doesn't refuse the whole conversation.
   const thinking = { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } } as Anthropic.ThinkingConfigAdaptive;

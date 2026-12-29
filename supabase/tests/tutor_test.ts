@@ -812,7 +812,7 @@ Deno.test("asks Claude directly", async () => {
   });
   const claude = (status: number, body: object, spend?: (dollars: number) => Promise<void>) => {
     const { sent, send } = fakeFetch(status, body);
-    return { sent, model: createClaude("key", "anthropic/claude-sonnet-5.6", spend, send) };
+    return { sent, model: createClaude("key", "claude-sonnet-5-6", spend, send) };
   };
   const spent: number[] = [];
   const { sent, model } = claude(200, answer("end_turn"), (dollars) => Promise.resolve(void spent.push(dollars)));

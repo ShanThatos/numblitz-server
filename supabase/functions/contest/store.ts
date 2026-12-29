@@ -277,18 +277,14 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           `&user_id=eq.${user}&type=in.(practice_quiz,practice)&order=created_at.desc&limit=${MOST_SETS}`,
       )).map(({ trick, ...quiz }) => ({ ...quiz, trick: trick.name })),
     async methods() {
-      const [tricks, rows, shown] = await Promise.all([
+      const [tricks, shown] = await Promise.all([
         read<Trick>("mathgen_models?select=name,code,format,units,rtl"),
-        read<{ code: string; trick: { name: string } }>(
-          "trick_steps?select=code,trick:mathgen_models(name)",
-        ),
         read<{ name: string; title: string }>("tricks_view?select=name,title"),
       ]);
       const byName = new Map(tricks.map((trick) => [trick.name, trick]));
-      const ways = new Map(rows.map(({ code, trick }) => [trick.name, code]));
       const titles = new Map(shown.map(({ name, title }) => [name, title]));
       return new Map(
-        tricks.map(({ name }) => [name, methodsOf(byName, ways.get(name), name, titles.get(name))]),
+        tricks.map(({ name }) => [name, methodsOf(byName, name, titles.get(name))]),
       );
     },
     trickNames: async () =>
