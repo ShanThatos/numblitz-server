@@ -528,17 +528,25 @@ const ask = (kind: Kind, name: string, random: RandomInt) => {
   };
 };
 
+/** The kinds of a page that elementary tests ask, or all of them where they ask none. */
+const elementaryKinds = (page: string) => {
+  const asked = PAGES[page].filter((kind) => KINDS.elementary.some((kinds) => kinds.includes(kind)));
+  return asked.length ? asked : PAGES[page];
+};
+
 /** Asks all kinds of a page about equally often, and no question twice. */
 export const makeEstimateQuiz = (
   page: string,
   amount: number,
   random: RandomInt,
+  isElementary = false,
 ): (Problem & { exact: number })[] => {
+  const all = isElementary ? elementaryKinds(page) : PAGES[page];
   const problems = new Map<string, ReturnType<typeof ask>>();
   let kinds: Kind[] = [];
   for (let tries = 0; problems.size < amount; tries++) {
     if (tries > 100 * amount) throw new Error(`${page} has too few problems`);
-    if (!kinds.length) kinds = [...PAGES[page]];
+    if (!kinds.length) kinds = [...all];
     const [kind] = kinds.splice(random(kinds.length), 1);
     const problem = ask(kind, page, random);
     problems.set(problem.question, problem);

@@ -1,7 +1,8 @@
 // Puts together a worksheet to print, or a custom quiz on screen: problems of the topics that someone picked, as many of each as
 // they want. The problems are those of each topic's own quiz.
 
-import { generateQuiz, hasFigure, partsOf, type Trick } from "../problems/generator.ts";
+import { generateQuiz, type Trick } from "../problems/generator.ts";
+import { type LevelRow, makersOf } from "../problems/level.ts";
 import { type RandomInt, secureRandomInt } from "../problems/random.ts";
 import type { Question } from "./build.ts";
 import { makeEstimateQuiz } from "./estimate.ts";
@@ -33,11 +34,12 @@ const problemsOf = (
   tricks: Map<string, Trick>,
   { name, count }: Topic,
   canDraw: boolean,
+  levelRows: LevelRow[] | null,
   random: RandomInt,
 ): Question[] =>
   tricks.get(name)!.format === "estimate"
-    ? makeEstimateQuiz(name, count, random)
-    : generateQuiz(partsOf(tricks, name).filter((part) => canDraw || !hasFigure(part)), count, random)
+    ? makeEstimateQuiz(name, count, random, levelRows !== null)
+    : generateQuiz(makersOf(tricks, name, canDraw, levelRows ?? []), count, random)
       .map((problem) => ({ ...problem, name }));
 
 const shuffle = <T>(items: T[], random: RandomInt) => {
@@ -48,14 +50,18 @@ const shuffle = <T>(items: T[], random: RandomInt) => {
   return items;
 };
 
-/** Topic by topic, or all mixed. `tricks` has every trick, also the hidden parts of others. */
+/**
+ * Topic by topic, or all mixed. `tricks` has every trick, also the hidden parts of others. `levelRows`
+ * is only for elementary school: what `trick_versions` says about the topics.
+ */
 export const makeWorksheet = (
   tricks: Map<string, Trick>,
   topics: Topic[],
   isShuffled: boolean,
   canDraw: boolean,
+  levelRows: LevelRow[] | null = null,
   random: RandomInt = secureRandomInt,
 ): Question[] => {
-  const questions = topics.flatMap((topic) => problemsOf(tricks, topic, canDraw, random));
+  const questions = topics.flatMap((topic) => problemsOf(tricks, topic, canDraw, levelRows, random));
   return isShuffled ? shuffle(questions, random) : questions;
 };

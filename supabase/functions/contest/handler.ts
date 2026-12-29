@@ -29,11 +29,12 @@
 //                                        worksheet, "lessons"
 //   POST /contest/prints/files { id, files }  stores the PDFs, which the browser draws
 //   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too
-//   POST /contest/prints     { topics, shuffled }  makes a worksheet with problems of these topics:
-//                                        [{ name, count }], at most 5 with 50 problems
+//   POST /contest/prints     { topics, shuffled, level }  makes a worksheet with problems of these
+//                                        topics: [{ name, count }], at most 5 with 50 problems. For the
+//                                        level "elementary" only those that its tests could ask
 //   POST /contest/prints/delete { id }   deletes one, with its files
 //   GET  /contest/quizzes                the custom quizzes that the account saved, and each time one was taken
-//   POST /contest/quizzes    { topics, shuffled }  for members: saves one, with at most 20 problems
+//   POST /contest/quizzes    { topics, shuffled, level }  for members: saves one, with at most 20 problems
 //   POST /contest/quizzes/start  { id }   takes one with new questions, or goes on with it
 //   POST /contest/quizzes/save   { entry, changes }  keeps new and changed answers. Any can change
 //   POST /contest/quizzes/finish { entry, changes }  ends and grades it
@@ -49,6 +50,7 @@
 
 import { FIGURES } from "../problems/figure.ts";
 import { hasFigure, type Trick } from "../problems/generator.ts";
+import type { LevelRow } from "../problems/level.ts";
 import { secureRandomInt } from "../problems/random.ts";
 import {
   buildTest,
@@ -293,6 +295,7 @@ export interface CustomQuiz {
   id: string;
   account_id: string;
   topics: Topic[];
+  level: Level;
   shuffled: boolean;
 }
 
@@ -416,6 +419,8 @@ export interface Store {
   trickNames(): Promise<string[]>;
   /** All tricks, also the hidden ones. */
   tricks(): Promise<Map<string, Trick & { hidden: boolean }>>;
+  /** How hard the problems of these tricks are for elementary school. */
+  levelRows(tricks: string[]): Promise<LevelRow[]>;
   /** What the account made to print, newest first. */
   printsOf(user: string): Promise<PrintSummary[]>;
   print(id: string): Promise<Print | null>;
@@ -1282,17 +1287,26 @@ export const createHandler = (
   const readPick = async (body: Record<string, unknown>, most: number) => {
     const topics = readTopics(body.topics, most);
     if (!topics) throw new Refusal(422, `Pick 1 to ${MOST_TOPICS} topics, and at most ${most} problems`);
-    const tricks = await store.tricks();
+    const level: Level = body.level === "elementary" ? "elementary" : "middle";
+    const [tricks, levelRows] = await Promise.all([
+      store.tricks(),
+      level === "elementary" ? store.levelRows(topics.map(({ name }) => name)) : null,
+    ]);
     // Hidden tricks are unfinished, or parts of a group.
     if (topics.some(({ name }) => tricks.get(name)?.hidden !== false))
       throw new Refusal(422, "One of these topics is gone. Please pick again");
-    return { topics, shuffled: body.shuffled === true, tricks };
+    const shuffled = body.shuffled === true;
+    return {
+      topics,
+      level,
+      shuffled,
+      make: () => makeWorksheet(tricks, topics, shuffled, canDraw(body.figures), levelRows),
+    };
   };
 
   const worksheetFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
-    const { topics, shuffled, tricks } = await readPick(body, MOST_PROBLEMS);
-    const questions = makeWorksheet(tricks, topics, shuffled, canDraw(body.figures));
-    return { account_id: user, subject: "worksheet", level: null, topics, shuffled, questions };
+    const { topics, shuffled, make } = await readPick(body, MOST_PROBLEMS);
+    return { account_id: user, subject: "worksheet", level: null, topics, shuffled, questions: make() };
   };
 
   const testFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
@@ -1334,9 +1348,10 @@ export const createHandler = (
 
   /** The one that was made or taken last comes first. */
   const quizzes = async (user: string) => ({
-    quizzes: (await store.customQuizzesOf(user)).sort((a, b) => lastUse(b) - lastUse(a)).map(({ id, topics, shuffled, entries }) => ({
+    quizzes: (await store.customQuizzesOf(user)).sort((a, b) => lastUse(b) - lastUse(a)).map(({ id, topics, level, shuffled, entries }) => ({
       id,
       topics,
+      level,
       shuffled,
       taken: entries.map(({ id, started_at, finished_at, correct, length }) => ({
         entry: id,
@@ -1351,10 +1366,10 @@ export const createHandler = (
   const saveQuiz = async (request: Request, user: string, app: string | null) => {
     const body = await readBody(request);
     if (!(await memberOf(user, app))) throw new Refusal(402, "Custom quizzes are for members");
-    const { topics, shuffled } = await readPick(body, MOST_QUIZ_PROBLEMS);
+    const { topics, level, shuffled } = await readPick(body, MOST_QUIZ_PROBLEMS);
     if ((await store.customQuizzesOf(user)).length >= MOST_SAVED_QUIZZES)
       throw new Refusal(409, `You have ${MOST_SAVED_QUIZZES} custom quizzes. Delete one to save another`);
-    return { id: (await store.addQuiz({ account_id: user, topics, shuffled })).id };
+    return { id: (await store.addQuiz({ account_id: user, topics, level, shuffled })).id };
   };
 
   const quizFor = async (id: unknown, user: string) => {
@@ -1376,8 +1391,7 @@ export const createHandler = (
         .filter(({ started_at }) => Date.parse(started_at) > dayAgo);
       if (today.length >= MOST_QUIZZES_A_DAY)
         throw new Refusal(429, `You took ${MOST_QUIZZES_A_DAY} custom quizzes since yesterday. Come back tomorrow`);
-      const { topics, shuffled, tricks } = await readPick({ ...quiz }, MOST_QUIZ_PROBLEMS);
-      const questions = makeWorksheet(tricks, topics, shuffled, canDraw(figures));
+      const questions = (await readPick({ ...quiz, figures }, MOST_QUIZ_PROBLEMS)).make();
       await store.addQuizEntry({ quiz_id: quiz.id, student_id: member.id, questions });
       // Also after two taps at once, when the first one made it.
       entry = await store.openQuizEntry(quiz.id, member.id);

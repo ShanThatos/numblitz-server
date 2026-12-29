@@ -1,6 +1,7 @@
 // Reads and writes contests in Supabase, with the service key. handler.ts checks who may do what.
 
 import type { Trick } from "../problems/generator.ts";
+import { LEVEL_ROWS, type LevelRow } from "../problems/level.ts";
 import { retry } from "../problems/retry.ts";
 import { methodsOf } from "../problems/steps.ts";
 import type { Question, Version } from "./build.ts";
@@ -38,7 +39,7 @@ const MOST_PRINTED = 10;
 const CONTEST =
   "id,title,subject:event,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
 
-const QUIZ = "id,account_id,topics,shuffled";
+const QUIZ = "id,account_id,topics,level,shuffled";
 const QUIZ_ENTRY = `custom_quiz_entries?select=id,questions,answers,finished_at,quiz:custom_quizzes(${QUIZ})`;
 /** More than a student can take in a month. */
 const MOST_QUIZ_ENTRIES = 1000;
@@ -301,6 +302,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         (await read<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden"))
           .map((trick) => [trick.name, trick]),
       ),
+    levelRows: (tricks) => read<LevelRow>(`${LEVEL_ROWS}&trick=in.(${tricks.join()})`),
     print: (id) => readOne<Print>(`printed_tests?select=id,account_id,subject,level,created_at,topics,shuffled,questions&id=eq.${id}`),
     recentPrints: async (user, { subject, level }, count) =>
       (await read<{ questions: Question[] }>(

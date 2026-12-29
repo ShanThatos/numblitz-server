@@ -1053,6 +1053,15 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
           .map(({ account_id: _, questions, ...print }) => ({ ...print, length: questions.length })),
       ),
     tricks: () => Promise.resolve(tricks),
+    levelRows: (names) =>
+      Promise.resolve(names.filter((name) => name === "times_5").map((name) => ({
+        trick: name,
+        parts: [name],
+        rules: "@condition a < 100",
+        elementary: [10, 20],
+        elementary_math: null,
+        elementary_quiz: null,
+      }))),
     forgetPrint: (id) => {
       prints.splice(prints.findIndex((x) => x.id === id), 1);
       return Promise.resolve();
@@ -2154,7 +2163,7 @@ Deno.test("gives members custom quizzes on screen, with new questions each time"
     same((await add("ann", { topics: [{ name, count }] })).status, 422);
   const { id: quiz } = (await add("ann")).body;
   same([prints, await list("bob")], [[], []]);
-  same(await list(), [{ id: quiz, topics, shuffled: false, taken: [] }]);
+  same(await list(), [{ id: quiz, topics, level: "middle", shuffled: false, taken: [] }]);
 
   const start = (user = "ann") => call(user, "/quizzes/start", { id: quiz });
   same((await start("bob")).status, 404);
@@ -2201,6 +2210,16 @@ Deno.test("gives members custom quizzes on screen, with new questions each time"
   same((await call("bob", "/quizzes/delete", { id: quiz })).status, 404);
   same((await call("ann", "/quizzes/delete", { id: quiz })).status, 200);
   same([await list(), (await review()).status], [[], 404]);
+});
+
+Deno.test("keeps the school of a custom quiz for each time it is taken", async () => {
+  const { call, free } = setUp();
+  free.set("ann", new Date(OPENS + 999 * HOUR).toISOString());
+  const topics = [{ name: "times_5", count: 20 }];
+  const { id } = (await call("ann", "/quizzes", { topics, level: "elementary" })).body;
+  const { questions } = (await call("ann", "/quizzes/start", { id })).body;
+  same(questions.length, 20);
+  ok(questions.every((x: Question) => parseInt(x.question.replace("$", "")) < 100));
 });
 
 Deno.test("limits custom quizzes against abuse", async () => {
@@ -2250,6 +2269,11 @@ Deno.test("makes worksheets with problems of the topics that someone picked", as
   const mixed = (await make(topics, true)).body.questions.map(({ name }: Question) => name);
   same(mixed.toSorted(), names.toSorted());
   ok(mixed.join() !== names.join());
+
+  const easy = [{ name: "times_5", count: 30 }, { name: "estimating_sums", count: 5 }];
+  const { body } = await call("ann", "/prints", { topics: easy, level: "elementary" });
+  same([body.level, body.questions.length], [null, 35]);
+  ok(body.questions.slice(0, 30).every((x: Question) => parseInt(x.question.replace("$", "")) < 100));
 
   const wrong = [
     [],
