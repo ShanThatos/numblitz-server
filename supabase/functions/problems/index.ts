@@ -3,7 +3,9 @@
 //   GET /problems                                      is it up?
 //   GET /problems/generate/model/<trick>?amount=20     a quiz. `&figures=1` says that the app can show
 //                                                      drawings: see FIGURES in figure.ts. The website
-//                                                      gets some topics only for members (402)
+//                                                      gets some topics only for members (402).
+//                                                      `&level=elementary` has only what elementary
+//                                                      tests could ask: see level.ts
 //   GET /problems/search?text=32x25                    the tricks that work on a problem
 //   POST /problems/steps { trick, problems }           how to work out problems, step by step. Only
 //                                                      for someone who has their answers already
@@ -13,7 +15,8 @@ import type { Membership } from "../contest/handler.ts";
 import { solveQuizEstimate } from "../contest/plain.ts";
 import { createRest } from "../contest/rest.ts";
 import { FIGURES } from "./figure.ts";
-import { generateQuiz, hasFigure, type Made, partsOf, type Trick } from "./generator.ts";
+import { generateQuiz, hasFigure, type Made, type Trick } from "./generator.ts";
+import { LEVEL_ROWS, type LevelRow, makersOf } from "./level.ts";
 import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
 import { retry } from "./retry.ts";
@@ -77,6 +80,18 @@ const loadTitles = cachedRows(
   "tricks_view?select=name,title",
   (rows: { name: string; title: string }[]) => new Map(rows.map((x) => [x.name, x.title])),
 );
+
+const levelRowsOf = new Map<string, () => Promise<LevelRow[]>>();
+/** How hard a topic's problems are. Without it a quiz has them all, because quizzes matter more. */
+const loadLevelRows = (name: string) => {
+  const load = levelRowsOf.get(name) ??
+    cachedRows(`${LEVEL_ROWS}&trick=eq.${name}`, (rows: LevelRow[]) => rows);
+  levelRowsOf.set(name, load);
+  return load().catch((error) => {
+    console.error(`${name}: can't read what is for elementary school`, error);
+    return [];
+  });
+};
 
 /** The topics whose practice and quizzes are for members. None while the lock is off. */
 const loadLocked = cachedRows(
@@ -195,11 +210,12 @@ Deno.serve(async (request) => {
     if (trick?.hidden !== false) return reply({ detail: "Model not found" }, 404);
     if (await isLockedFor(request, name, lockedTopics, isMember))
       return reply({ detail: "Practice and quizzes on this topic are for members" }, 402);
+    const isElementary = url.searchParams.get("level") === "elementary";
     if (isEstimate(trick))
-      return reply({ problems: makeEstimateQuiz(name, amount, secureRandomInt) });
+      return reply({ problems: makeEstimateQuiz(name, amount, secureRandomInt, isElementary) });
     const canDraw = Number(url.searchParams.get("figures")) >= FIGURES;
-    const parts = partsOf(tricks, name).filter((part) => canDraw || !hasFigure(part));
-    const problems = generateQuiz(parts, amount, undefined, (error) =>
+    const makers = makersOf(tricks, name, canDraw, isElementary ? await loadLevelRows(name) : []);
+    const problems = generateQuiz(makers, amount, undefined, (error) =>
       console.warn(`${name}: skipped one attempt`, error));
     return reply({ problems });
   } catch (error) {

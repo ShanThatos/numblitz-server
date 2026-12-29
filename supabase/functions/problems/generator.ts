@@ -645,22 +645,31 @@ export const partsOf = <T extends Trick>(
 /** A problem of a quiz. With a drawing, its text alone doesn't have the numbers that its solution needs. */
 export type QuizProblem = Problem & { made?: Made };
 
+/** Tricks with a `chance` come as often as it says, and all others equally often. */
+const pickGenerator = <T extends { chance: number }>(makers: T[], random: RandomInt) => {
+  let left = random(makers.reduce((sum, { chance }) => sum + chance, 0));
+  return makers.find(({ chance }) => (left -= chance) < 0)!;
+};
+
 /** Avoids repeats within a quiz. As a trick runs out of new problems, repeats are allowed further apart. */
 export const generateQuiz = (
-  tricks: Trick[],
+  tricks: (Trick & { chance?: number })[],
   amount: number,
   random: RandomInt = secureRandomInt,
   onError?: (error: unknown) => void,
 ): QuizProblem[] => {
   if (!tricks.length) throw new Error("no tricks to generate from");
-  const generators = tricks.map((trick) => new Generator(trick, random, onError));
+  const makers = tricks.map((trick) => ({
+    generator: new Generator(trick, random, onError),
+    chance: trick.chance ?? 1,
+  }));
   const problems: QuizProblem[] = [];
   const keys: (Value[] | null)[] = [];
   let failures = 0;
-  let generator = generators[0];
+  let { generator } = makers[0];
 
   while (problems.length < amount) {
-    if (failures === 0 || failures > 10) generator = generators[random(generators.length)];
+    if (failures === 0 || failures > 10) ({ generator } = pickGenerator(makers, random));
     const { problem, key: ownKey, made } = generator.generate();
     const { name, question, figure } = problem;
     const key = ownKey ?? (figure ? [name, question, figure.about] : null);

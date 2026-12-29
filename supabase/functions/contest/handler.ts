@@ -29,8 +29,9 @@
 //                                        worksheet, "lessons"
 //   POST /contest/prints/files { id, files }  stores the PDFs, which the browser draws
 //   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too
-//   POST /contest/prints     { topics, shuffled }  makes a worksheet with problems of these topics:
-//                                        [{ name, count }], at most 5 with 50 problems
+//   POST /contest/prints     { topics, shuffled, level }  makes a worksheet with problems of these
+//                                        topics: [{ name, count }], at most 5 with 50 problems. For the
+//                                        level "elementary" only those that its tests could ask
 //   POST /contest/prints/delete { id }   deletes one, with its files
 //
 // A client that can show drawings says so with `figures: 1` in the body or `&figures=1` in the address of
@@ -42,6 +43,7 @@
 
 import { FIGURES } from "../problems/figure.ts";
 import { hasFigure, type Trick } from "../problems/generator.ts";
+import type { LevelRow } from "../problems/level.ts";
 import { secureRandomInt } from "../problems/random.ts";
 import {
   buildTest,
@@ -374,6 +376,8 @@ export interface Store {
   trickNames(): Promise<string[]>;
   /** All tricks, also the hidden ones. */
   tricks(): Promise<Map<string, Trick & { hidden: boolean }>>;
+  /** How hard the problems of these tricks are for elementary school. */
+  levelRows(tricks: string[]): Promise<LevelRow[]>;
   /** What the account made to print, newest first. */
   printsOf(user: string): Promise<PrintSummary[]>;
   print(id: string): Promise<Print | null>;
@@ -1212,12 +1216,16 @@ export const createHandler = (
   const worksheetFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
     const topics = readTopics(body.topics);
     if (!topics) throw new Refusal(422, `Pick 1 to ${MOST_TOPICS} topics, and at most ${MOST_PROBLEMS} problems`);
-    const tricks = await store.tricks();
+    const isElementary = body.level === "elementary";
+    const [tricks, levelRows] = await Promise.all([
+      store.tricks(),
+      isElementary ? store.levelRows(topics.map(({ name }) => name)) : null,
+    ]);
     // Hidden tricks are unfinished, or parts of a group.
     if (topics.some(({ name }) => tricks.get(name)?.hidden !== false))
       throw new Refusal(422, "One of these topics is gone. Please pick again");
     const shuffled = body.shuffled === true;
-    const questions = makeWorksheet(tricks, topics, shuffled, canDraw(body.figures));
+    const questions = makeWorksheet(tricks, topics, shuffled, canDraw(body.figures), levelRows);
     return { account_id: user, subject: "worksheet", level: null, topics, shuffled, questions };
   };
 
