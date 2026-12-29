@@ -1872,9 +1872,9 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
   const { entry } = (await start("ann")).body;
   await call("ann", "/finish", { entry, answers: ["$1.5$"] });
 
-  same((await call("ann", "/progress")).body, { member: false });
+  same((await call("ann", "/progress")).body, { member: false, needs_student: false });
   join();
-  same((await call("cat", "/progress")).body, { member: false });
+  same((await call("cat", "/progress")).body, { member: false, needs_student: false });
   same((await call("ann", "/progress")).body, {
     member: true,
     name: "Maya Patel",
@@ -2469,6 +2469,7 @@ Deno.test("members need no registration, only a parent's yes and a student", asy
     const { status, body: answer } = await call("cat", path, body);
     same([status, answer.detail], [403, "First we need a parent's permission, and the student's name and grade"]);
   }
+  same((await call("cat", "/progress")).body, { member: false, needs_student: true });
   // Before the yes, a new account can't save a child's name and grade.
   parents.waiting.add("cat");
   same((await call("cat", "/student", { name: "Zoe", grade: 4 })).status, 403);

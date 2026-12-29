@@ -1459,7 +1459,9 @@ export const createHandler = (
 
   const progress = async (user: string, app: string | null) => {
     const student = await memberOf(user, app);
-    return student ? await progressOf(student) : { member: false };
+    if (student) return await progressOf(student);
+    // The website then leads a member to the parent's permission, not to the membership.
+    return { member: false, needs_student: isMember(await store.membership(user), app) };
   };
 
   return async (request: Request): Promise<Response> => {
