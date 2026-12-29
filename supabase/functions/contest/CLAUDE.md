@@ -37,7 +37,7 @@
 - To test them, use a hidden contest, which reaches only its testers, with accounts at Resend's test addresses (`…@resend.dev`). Settle a competition's hours two days before it: a reminder isn't corrected.
 - Each goes out once, at most 40 a day (`most_a_day` in the switch), so that codes always have at least 60. That is enough to remind about 80 families. With more, those who signed up last get none, unless the owner pays for Resend.
 - `POST /contest/mail` sends what is due, and the hourly job `competition-mail` calls it. "Stop these emails" uses `mail_token`, which can't delete anything, unlike `token`.
-- Resend's free plan sends 100 emails a day, until midnight UTC, and 10 a second. The second emails stop at 60 a day, so that codes can still go out.
+- Resend's free plan sends 100 emails a day, until midnight UTC, and 10 a second. The second emails stop at 60 a day, so that codes can still go out. Its limit for a month is 3,000. Each email logs how many we sent that day and month (`quota.ts`, also for `tutor` and `tell-owner`), and the daily check reads it.
 - One internet connection can sign in 30 times at once, then once every 10 seconds (Supabase's `/auth/v1/verify`). The app waits for its turn by itself (`lib/patientFetch.ts`). Don't raise that limit: it also keeps people from guessing codes.
 - A code and the name with it are deleted after a day, whenever the function is asked for the list, which `contest-chores` does.
 - Members get their access from the function `membership`. `contest` only asks the database function `membership_of`.

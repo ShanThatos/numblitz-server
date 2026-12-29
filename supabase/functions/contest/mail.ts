@@ -4,6 +4,7 @@
 import { retry } from "../problems/retry.ts";
 import type { News, Student, Subject } from "./handler.ts";
 import { publicName } from "./names.ts";
+import { logQuota } from "./quota.ts";
 
 export interface Mail {
   to: string;
@@ -222,6 +223,7 @@ export const createMailer = (apiKey: string, send = fetch, waits = WAITS): Maile
       });
       const answer = (await response.json().catch(() => ({}))) as { id: string; name?: string };
       if (response.ok) {
+        logQuota(response);
         // Only the free plan has a limit for each day, and tells how much of it is used.
         return { id: answer.id, today: Number(response.headers.get("x-resend-daily-quota") ?? 0) };
       }
