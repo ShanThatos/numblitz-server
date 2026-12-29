@@ -24,6 +24,8 @@ import type {
   Store,
   Student,
 } from "./handler.ts";
+import type { ParentsYes } from "./parent.ts";
+import { DAYS_TO_ANSWER } from "./parent_mail.ts";
 import type { Quiz } from "./progress.ts";
 import { createRest, RequestError } from "./rest.ts";
 
@@ -60,6 +62,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     return ((await response.json()) as Row[])[0];
   };
 
+  const rpcOne = async <Row>(name: string, body: unknown) =>
+    ((await (await retry(() => send(`rpc/${name}`, { method: "POST", body }))).json()) as Row[])[0];
+  const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 3_600_000).toISOString();
+
   return {
     userId,
     contest: (id) => readOne<Contest>(`contests?select=${CONTEST}&id=eq.${id}`),
@@ -80,6 +86,43 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       retry(async () =>
         void (await send("rpc/save_student", { method: "POST", body: { account: user, name, grade } }))
       ),
+    parentsYes: (account, marks) => rpcOne<ParentsYes>("parents_yes_of", { account, marks }),
+    addRequest: async (body) => void (await send("parent_requests", { method: "POST", body })),
+    forgetRequest: (id) => remove(`parent_requests?id=eq.${id}`),
+    requestsSent: async (account, email, since) =>
+      (await read<{ sent_at: string }>(
+        `parent_requests?select=sent_at&or=(account_id.eq.${account},email.eq."${encodeURIComponent(email)}")` +
+          `&sent_at=gt.${since}&order=sent_at.desc`,
+      )).map(({ sent_at }) => sent_at),
+    tryRequest: async (account, request) =>
+      (await (await send("rpc/try_parent_request", { method: "POST", body: { account, request } })).json())[0] ?? null,
+    requestWith: (token) =>
+      readOne(`parent_requests?select=id,account_id&token=eq.${token}&sent_at=gt.${daysAgo(DAYS_TO_ANSWER)}`),
+    agree: async (request) => await (await send("rpc/agree_to_all", { method: "POST", body: { request } })).json(),
+    unconfirmedParents: async (most) =>
+      await (await send("rpc/unconfirmed_parents", { method: "POST", body: { most } })).json(),
+    parentConfirmed: (account, confirm_mail) =>
+      change(`parent_permissions?account_id=eq.${account}`, { confirm_mail }),
+    addLink: async (body) => void (await send("parent_links", { method: "POST", body })),
+    forgetLink: (token) => remove(`parent_links?token=eq.${token}`),
+    linkWith: (token) => readOne(`parent_links?select=email,made_at&token=eq.${token}`),
+    linksSent: async (email, since) =>
+      (await read<{ made_at: string }>(
+        `parent_links?select=made_at&email=eq.${encodeURIComponent(email)}&made_at=gt.${since}&order=made_at.desc`,
+      )).map(({ made_at }) => made_at),
+    parentsPage: async (email) =>
+      await (await retry(() => send("rpc/parents_page_of", { method: "POST", body: { email } }))).json(),
+    setTutor: async (account, is_on) =>
+      void (await retry(() => send("rpc/set_tutor", { method: "POST", body: { account, is_on } }))),
+    setMails: (account, isOn) =>
+      change(`tournament_students?account_id=eq.${account}`, {
+        mail_stopped_at: isOn ? null : new Date().toISOString(),
+      }),
+    async clearTutor(account) {
+      // The note last, because an answer on its way saves one only while its conversation is there.
+      await remove(`tutor_chats?account_id=eq.${account}`);
+      await remove(`tutor_notes?account_id=eq.${account}`);
+    },
     async forget({ account_id, parent_email }) {
       await remove(`tournament_codes?email=eq.${encodeURIComponent(parent_email)}`);
       // The database deletes all that belongs to the account with it: the profile, the scores,

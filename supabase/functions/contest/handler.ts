@@ -1,10 +1,12 @@
 // The contest API. The server keeps the clock and the answers, so a browser can't cheat with either.
 //
 //   GET  /contest                        the tournaments, and the account's student and tests
-//   POST /contest/code   { name, grade, email }   emails the parent a code that signs a student up
+//   POST /contest/code   { name, grade, email }   only for iPhone apps up to 1.4.0: emails the parent a code that
+//                                        registers a student for competitions. Nobody else registers any more
 //   POST /contest/code   { email }                emails a code that signs in, also for the first time
 //   POST /contest/enter  { id, code }             takes the code: the parent's yes, or a sign-in
-//   POST /contest/student { name, grade }         saves who uses the account
+//   POST /contest/student { name, grade }         saves who uses the account, once a parent said yes
+//   /contest/parent …                    a parent's yes to everything, and the parent's page: see parent.ts
 //   GET  /contest/permission?token=      whom the parent's email is about
 //   POST /contest/access { code }        gives the account the membership for free, until a date
 //   POST /contest/forget     { token }   the parent deletes the student and the account
@@ -77,6 +79,7 @@ import {
   signInMail,
 } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
+import { createParents, type ParentStore } from "./parent.ts";
 import { type Methods, sendSolutions } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
 import { FORGET_MS, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
@@ -100,6 +103,7 @@ const CONFIRMS_AT_ONCE = 10;
 const NEWS_AT_ONCE = 50;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
+const NO_STUDENT = "First we need a parent's permission, and the student's name and grade";
 const CODE_REFUSALS: Record<Exclude<CodeUse, "used">, [status: number, message: string]> = {
   wrong: [422, "This code doesn't work. Check the letters and numbers"],
   ended: [410, "This code has expired"],
@@ -144,7 +148,7 @@ export interface Contest {
   members_only: boolean;
 }
 
-/** Each account has one student. There is none before the parent says yes. */
+/** Each account has one student, from the parent's yes and a name and grade on. That is all it takes to compete. */
 export interface Student {
   id: string;
   account_id: string;
@@ -327,7 +331,7 @@ export interface RankedEntry {
   student: Pick<Student, "account_id" | "name" | "grade">;
 }
 
-export interface Store {
+export interface Store extends ParentStore {
   /** The account that sent the request, or null when it isn't signed in. */
   userId(request: Request): Promise<string | null>;
   contest(id: string): Promise<Contest | null>;
@@ -340,7 +344,7 @@ export interface Store {
   /** Saves the name and grade of whoever uses the account, for competitions too. */
   saveStudent(user: string, student: Pick<Student, "name" | "grade">): Promise<void>;
   /** Deletes the student's whole account with all its scores, and the codes sent to the parent. */
-  forget(student: Student): Promise<void>;
+  forget(student: Pick<Student, "account_id" | "parent_email">): Promise<void>;
   /** The account that signs in with this email address. */
   accountWith(email: string): Promise<string | null>;
   /** What the account of this parent's child signs in with. Null unless there is exactly one. */
@@ -775,6 +779,7 @@ export const createHandler = (
   const list = async (user: string | null, app: string | null) => {
     await forgetCodes().catch(console.error);
     await sendConfirms().catch(console.error);
+    await parents.sendConfirms().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
     const entries = student ? await testsOf(student, contests) : [];
@@ -838,6 +843,8 @@ export const createHandler = (
       throw new Refusal(429, `We can't send more emails today. Try again after ${hour} Central Time`);
     }
   };
+
+  const parents = createParents(store, mailer, sendMail, readId, now);
 
   const sendCode = async (request: Request, user: string | null) => {
     const body = await readBody(request);
@@ -924,6 +931,8 @@ export const createHandler = (
 
   const saveStudent = async (request: Request, user: string) => {
     const student = readStudent(await readBody(request));
+    if ((await store.parentsYes(user, false)).waits)
+      throw new Refusal(403, "First a parent has to give permission");
     await store.saveStudent(user, student);
     return student;
   };
@@ -957,7 +966,8 @@ export const createHandler = (
     const body = await readBody(request);
     const contest = await contestFor(readId(body.contest), user);
     const student = await store.studentOf(user);
-    if (!student) throw new Refusal(403, "Register for the competition first");
+    // iPhone apps up to 1.4.0 register at this point, and never ask to start without it.
+    if (!student) throw new Refusal(403, NO_STUDENT);
     if (!canTake(student, contest)) throw new Refusal(403, "This test is for other grades");
 
     let entry = await store.entryOf(contest.id, student.id);
@@ -1146,17 +1156,25 @@ export const createHandler = (
     };
   };
 
+  /** Nothing else is asked of a member: no registering (the owner's wish, December 29, 2026). */
   const memberOf = async (user: string, app: string | null) => {
     const student = await store.studentOf(user);
     return student && isMember(await store.membership(user), app) ? student : null;
+  };
+
+  /** `what` is for members. A member without a student hears what is missing. */
+  const refuseStranger = async (user: string, app: string | null, what: string): Promise<Student> => {
+    const student = await memberOf(user, app);
+    if (student) return student;
+    if (isMember(await store.membership(user), app)) throw new Refusal(403, NO_STUDENT);
+    throw new Refusal(402, `${what} are for members`);
   };
 
   const practice = async (request: Request, user: string, app: string | null) => {
     const { subject = "number_sense", figures } = await readBody(request);
     if (subject !== "number_sense" && subject !== "math")
       throw new Refusal(422, "There is no practice test for this");
-    const student = await memberOf(user, app);
-    if (!student) throw new Refusal(402, "Practice tests are for members");
+    const student = await refuseStranger(user, app, "Practice tests");
     const isMath = subject === "math";
     const rules = PRACTICE[subject];
     const tests = await store.practicesOf(student.id, subject);
@@ -1352,7 +1370,7 @@ export const createHandler = (
 
   const saveQuiz = async (request: Request, user: string, app: string | null) => {
     const body = await readBody(request);
-    if (!(await memberOf(user, app))) throw new Refusal(402, "Custom quizzes are for members");
+    await refuseStranger(user, app, "Custom quizzes");
     const { topics, level, shuffled } = await readPick(body, MOST_QUIZ_PROBLEMS);
     if ((await store.customQuizzesOf(user)).length >= MOST_SAVED_QUIZZES)
       throw new Refusal(409, `You have ${MOST_SAVED_QUIZZES} custom quizzes. Delete one to save another`);
@@ -1371,8 +1389,7 @@ export const createHandler = (
     const student = await store.studentOf(user);
     let entry = student && (await store.openQuizEntry(quiz.id, student.id));
     if (!entry) {
-      const member = await memberOf(user, app);
-      if (!member) throw new Refusal(402, "Custom quizzes are for members");
+      const member = await refuseStranger(user, app, "Custom quizzes");
       const dayAgo = now() - DAY_MS;
       const today = (await store.customQuizzesOf(user)).flatMap(({ entries }) => entries)
         .filter(({ started_at }) => Date.parse(started_at) > dayAgo);
@@ -1442,7 +1459,9 @@ export const createHandler = (
 
   const progress = async (user: string, app: string | null) => {
     const student = await memberOf(user, app);
-    return student ? await progressOf(student) : { member: false };
+    if (student) return await progressOf(student);
+    // The website then leads a member to the parent's permission, not to the membership.
+    return { member: false, needs_student: isMember(await store.membership(user), app) };
   };
 
   return async (request: Request): Promise<Response> => {
@@ -1453,6 +1472,11 @@ export const createHandler = (
     try {
       if (route === "GET /permission") return reply(await permission(url));
       if (route === "POST /forget") return reply(await forget(request));
+      if (route === "GET /parent/allow") return reply(await parents.asking(url));
+      if (route === "POST /parent/allow") return reply(await parents.allow(request));
+      if (route === "GET /parent/page") return reply(await parents.page(url));
+      if (route === "POST /parent/link") return reply(await parents.sendLink(request));
+      if (route === "POST /parent/change") return reply(await parents.change(request));
       if (route === "POST /mail") {
         await sendNews();
         return reply({ done: true });
@@ -1467,6 +1491,9 @@ export const createHandler = (
       if (route === "POST /code") return reply(await sendCode(request, user));
       if (route === "POST /enter") return reply(await enter(request, user));
       if (!user) throw new Refusal(401, "Sign in first");
+      if (route === "GET /parent") return reply(await parents.state(user));
+      if (route === "POST /parent/ask") return reply(await parents.ask(request, user));
+      if (route === "POST /parent/enter") return reply(await parents.enter(request, user));
       if (route === "POST /student") return reply(await saveStudent(request, user));
       if (route === "POST /access") return reply(await useAccessCode(request, user));
       if (route === "POST /start") return reply(await start(request, user, app));

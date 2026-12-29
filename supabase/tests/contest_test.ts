@@ -47,6 +47,7 @@ import {
   type Store,
   type Student,
 } from "../functions/contest/handler.ts";
+import { createParentStore } from "./parent_store.ts";
 import { learnFrom } from "../functions/contest/alike.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName, readName } from "../functions/contest/names.ts";
@@ -889,7 +890,9 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     if (entry) Object.assign(entry, values);
     return Promise.resolve();
   };
+  const parents = createParentStore(() => time);
   const store: Store = {
+    ...parents.store,
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     contest: (id) => find([contest, ...others], id),
     contests: () => Promise.resolve([contest, ...others]),
@@ -913,8 +916,8 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       const [email] = [...accounts].find(([, account]) => account === children[0]?.account_id) ?? [];
       return Promise.resolve(children.length === 1 && email ? email : null);
     },
-    forget: ({ id, account_id, parent_email }) => {
-      students.splice(students.findIndex((x) => x.id === id), 1);
+    forget: ({ account_id, parent_email }) => {
+      students.splice(students.findIndex((x) => x.account_id === account_id), 1);
       if (accounts.get(parent_email) === account_id) accounts.delete(parent_email);
       return Promise.resolve();
     },
@@ -1159,6 +1162,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   return {
     access,
     accounts,
+    parents,
     call,
     codes,
     contest,
@@ -1868,9 +1872,9 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
   const { entry } = (await start("ann")).body;
   await call("ann", "/finish", { entry, answers: ["$1.5$"] });
 
-  same((await call("ann", "/progress")).body, { member: false });
+  same((await call("ann", "/progress")).body, { member: false, needs_student: false });
   join();
-  same((await call("cat", "/progress")).body, { member: false });
+  same((await call("cat", "/progress")).body, { member: false, needs_student: false });
   same((await call("ann", "/progress")).body, {
     member: true,
     name: "Maya Patel",
@@ -2451,4 +2455,27 @@ Deno.test("opens contests only at the right time, to the right people", async ()
   same((await members.start("ann")).status, 402);
   members.join();
   same((await members.start("ann")).status, 200);
+});
+
+Deno.test("members need no registration, only a parent's yes and a student", async () => {
+  const { call, free, contest, parents, contest: { results_at } } = setUp({ members_only: true });
+  await call(null, "/make", {});
+  free.set("cat", results_at);
+  for (const [path, body] of [
+    ["/start", { contest: contest.id }],
+    ["/practice", {}],
+    ["/quizzes", { topics: [{ name: "times_5", count: 5 }] }],
+  ] as const) {
+    const { status, body: answer } = await call("cat", path, body);
+    same([status, answer.detail], [403, "First we need a parent's permission, and the student's name and grade"]);
+  }
+  same((await call("cat", "/progress")).body, { member: false, needs_student: true });
+  // Before the yes, a new account can't save a child's name and grade.
+  parents.waiting.add("cat");
+  same((await call("cat", "/student", { name: "Zoe", grade: 4 })).status, 403);
+  parents.waiting.clear();
+  same((await call("cat", "/student", { name: "Zoe", grade: 4 })).status, 200);
+  same((await call("cat", "/parent")).body, { state: "none", email: null, waits: false });
+  same((await call(null, "/parent")).status, 401);
+  same((await call(null, "/parent/page?link=00000000-0000-4000-8000-000000000001")).status, 404);
 });
