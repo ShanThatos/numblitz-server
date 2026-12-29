@@ -59,10 +59,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         return ok;
       }),
     async payerEmail(user) {
-      const student = await readOne<{ parent_email: string }>(
-        `tournament_students?select=parent_email&account_id=eq.${user}`,
-      );
-      if (student) return student.parent_email;
+      const parent: string | null = await (await retry(() =>
+        send("rpc/parent_email_of", { method: "POST", body: { account: user } })
+      )).json();
+      if (parent) return parent;
       return retry(async () => {
         const answer = await auth(`admin/users/${user}`);
         if (!answer.ok) throw new Error(`looking up an account: ${answer.status}`);
