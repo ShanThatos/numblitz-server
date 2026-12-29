@@ -41,6 +41,8 @@ export interface ParentsYes {
   /** The latest email that nobody answered yet, and whom it went to. */
   request: string | null;
   asked: string | null;
+  /** Whether that email or the yes is from an adult who uses the account alone. */
+  is_adult: boolean;
 }
 
 export interface ParentsStudent {
@@ -53,6 +55,8 @@ export interface ParentsStudent {
   tutor: { is_on: boolean; has_data: boolean };
   /** Null before there is a student who could compete. */
   mails: boolean | null;
+  /** Whether they are an adult who uses the account alone. */
+  is_adult: boolean;
 }
 
 export interface ParentStore {
@@ -64,6 +68,7 @@ export interface ParentStore {
     email: string;
     hash: string;
     token: string;
+    is_adult: boolean;
     sent_at: string;
   }): Promise<void>;
   forgetRequest(id: string): Promise<void>;
@@ -76,7 +81,7 @@ export interface ParentStore {
   /** Saves the yes. False if the request is gone. */
   agree(request: string): Promise<boolean>;
   /** Yeses from a day ago or more without a second email, oldest first. */
-  unconfirmedParents(count: number): Promise<{ account_id: string; email: string; name: string | null }[]>;
+  unconfirmedParents(count: number): Promise<{ account_id: string; email: string; name: string | null; is_adult: boolean }[]>;
   parentConfirmed(account: string, mail: string): Promise<void>;
   addLink(link: { token: string; email: string; made_at: string }): Promise<void>;
   forgetLink(token: string): Promise<void>;
@@ -103,9 +108,12 @@ export const createParents = (
 ) => {
   const ago = (ms: number) => new Date(now() - ms).toISOString();
 
-  /** Whoever just signed in to a new account with this address has shown that it is theirs. */
-  const needsNoCode = ({ is_new, account_email }: ParentsYes, email: string) =>
-    is_new && account_email === email;
+  /**
+   * Whoever just signed in to a new account with this address has shown that it is theirs. Who says to be an
+   * adult always needs a code, or two taps would be all it takes for a child.
+   */
+  const needsNoCode = ({ is_new, account_email }: ParentsYes, email: string, isAdult: boolean) =>
+    is_new && account_email === email && !isAdult;
 
   const refuseTooMany = (sent: string[]) => {
     if (sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS)
@@ -150,10 +158,10 @@ export const createParents = (
   return {
     async state(account: string) {
       const yes = await store.parentsYes(account, true);
-      const { agreed, parent_email, waits, request, asked } = yes;
-      if (agreed) return { state: "agreed", email: parent_email, waits };
+      const { agreed, parent_email, waits, request, asked, is_adult } = yes;
+      if (agreed) return { state: "agreed", email: parent_email, waits, is_adult };
       if (request && asked)
-        return { state: "asked", email: asked, waits, id: request, needs_code: !needsNoCode(yes, asked) };
+        return { state: "asked", email: asked, waits, is_adult, id: request, needs_code: !needsNoCode(yes, asked, is_adult) };
       return { state: "none", email: parent_email, waits };
     },
 
@@ -161,7 +169,9 @@ export const createParents = (
       const yes = await store.parentsYes(account, true);
       if (yes.agreed) throw new Refusal(409, "A parent already gave permission");
       // Or else a student could make someone else the parent. A parent changes it with a code: /profile/parent.
-      const email = yes.parent_email?.toLowerCase() ?? readEmail((await readBody(request)).email);
+      const body = await readBody(request);
+      const email = yes.parent_email?.toLowerCase() ?? readEmail(body.email);
+      const is_adult = body.is_adult === true && !yes.parent_email;
       if (!email) throw new Refusal(422, "Check the email address");
       refuseTooMany(await store.requestsSent(account, email, ago(24 * HOUR_MS)));
       const [id, token] = [crypto.randomUUID(), crypto.randomUUID()];
@@ -172,17 +182,18 @@ export const createParents = (
         email,
         hash: await hashOf(id, code),
         token,
+        is_adult,
         sent_at: new Date(now()).toISOString(),
       });
       try {
-        const about = { account: yes.account_email ?? "A student", email, isWaiting: yes.waits };
+        const about = { account: yes.account_email ?? "A student", email, isWaiting: yes.waits, isAdult: is_adult };
         await send(askParentMail(about, { id, code, token }));
       } catch (error) {
         // Or else asking again would have to wait for a code that never comes.
         await store.forgetRequest(id).catch(console.error);
         throw error;
       }
-      return { id, needs_code: !needsNoCode(yes, email) };
+      return { id, needs_code: !needsNoCode(yes, email, is_adult) };
     },
 
     async enter(request: Request, account: string) {
@@ -192,7 +203,7 @@ export const createParents = (
       // The same code can come twice, when the first answer got lost.
       if (yes.agreed) return { agreed: true };
       if (yes.request !== id || !yes.asked) throw new Refusal(410, "This code no longer works. Ask for a new one");
-      if (!needsNoCode(yes, yes.asked)) {
+      if (!needsNoCode(yes, yes.asked, yes.is_adult)) {
         const found = await store.tryRequest(account, id);
         if (!found) throw new Refusal(429, "Too many tries. Ask for a new code");
         if (typeof body.code !== "string" || (await hashOf(id, body.code)) !== found.hash)
@@ -252,10 +263,10 @@ export const createParents = (
     /** The law wants a second email some time after the yes. This one has the link to the parent's page. */
     async sendConfirms() {
       if (!mailer) return;
-      for (const { account_id, email, name } of await store.unconfirmedParents(CONFIRMS_AT_ONCE)) {
+      for (const { account_id, email, name, is_adult } of await store.unconfirmedParents(CONFIRMS_AT_ONCE)) {
         const link = await newLink(email);
         try {
-          const { id, today } = await mailer.send(confirmParentMail({ name, email }, link));
+          const { id, today } = await mailer.send(confirmParentMail({ name, email, isAdult: is_adult }, link));
           await store.parentConfirmed(account_id, id);
           if (today >= BUSY_MAIL_DAY) return;
         } catch (error) {

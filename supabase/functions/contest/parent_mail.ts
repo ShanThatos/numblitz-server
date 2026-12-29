@@ -13,60 +13,77 @@ export const HOURS_OF_LINK = 48;
 
 /** Everything the law wants a parent to know before the yes, so check it before making it shorter. */
 export const askParentMail = (
-  { account, email, isWaiting }: {
+  { account, email, isWaiting, isAdult }: {
     /** The address that the student signs in with. */
     account: string;
     email: string;
     /** Whether the account is new. It is then deleted without a yes. */
     isWaiting: boolean;
+    /** Someone who said to be 18 or older. They get the same facts, in case that isn't true. */
+    isAdult: boolean;
   },
   { id, code, token }: { id: string; code: string; token: string },
 ): Mail =>
   write({
     key: `parent-${id}`,
     to: email,
-    subject: `Can your student use NumBlitz? Your code is ${code}`,
+    subject: `${isAdult ? "Confirm your NumBlitz account." : "Can your student use NumBlitz?"} Your code is ${code}`,
     code,
     paragraphs: [
-      (account === email
-        ? "You signed up a student for NumBlitz, a competition math website for grades 3 to 8. "
-        : `${account} signed up for NumBlitz, a competition math website for grades 3 to 8, and gave us your ` +
-          "email as their parent’s. ") +
-      `We need a parent’s permission first. To give it, enter the code in NumBlitz, or use the link below.`,
-      "We save the student’s name, grade, sign-in email and work: answers, scores, and what they send the AI " +
-      "math tutor. We use it, with your email, only to run and improve NumBlitz.",
+      isAdult
+        ? `${account} signed up for NumBlitz, a competition math website for grades 3 to 8, as an adult who uses it ` +
+          "alone. If that’s you, enter the code in NumBlitz. If a child did this, don’t share the code."
+        : (account === email
+          ? "You signed up a student for NumBlitz, a competition math website for grades 3 to 8. "
+          : `${account} signed up for NumBlitz, a competition math website for grades 3 to 8, and gave us your ` +
+            "email as their parent’s. ") +
+          "We need a parent’s permission first. To give it, enter the code in NumBlitz, or use the link below.",
+      isAdult
+        ? "We save your name, grade, email and work: answers, scores, and what you send the AI math tutor. We use " +
+          "it only to run and improve NumBlitz."
+        : "We save the student’s name, grade, sign-in email and work: answers, scores, and what they send the AI " +
+          "math tutor. We use it, with your email, only to run and improve NumBlitz.",
       "In competitions, others see a first name and initial, the grade and the score.",
-      "The tutor is Claude, an AI by Anthropic. Anthropic gets the chats, photos and the tutor’s notes on how the " +
-      "student learns, but no name or email, and doesn’t train its AI with them. You can turn the tutor off and " +
-      "keep everything else.",
-      "Tomorrow we’ll email you a link to your parent page. There you can see their progress, change these " +
-      "choices, or delete everything, at any time.",
+      "The tutor is Claude, an AI by Anthropic. Anthropic gets the chats, photos and the tutor’s notes on how " +
+      `${isAdult ? "you learn" : "the student learns"}, but no name or email, and doesn’t train its AI with them. ` +
+      "You can turn the tutor off and keep everything else.",
+      "Tomorrow we’ll email you a link to " +
+      `${isAdult ? "a page where you can see your" : "your parent page. There you can see their"} progress, ` +
+      "change these choices, or delete everything, at any time.",
       isWaiting
         ? `If you don’t agree, do nothing. We’ll save nothing more, and delete both email addresses within ${DAYS_TO_ANSWER} days.`
         : `If you don’t agree, do nothing. We’ll delete this request within ${DAYS_TO_ANSWER} days. To have the account ` +
           "deleted too, reply to this email.",
     ],
-    links: [["Give permission", `${SITE}/parent/allow?token=${token}`], PRIVACY],
+    links: isAdult ? [PRIVACY] : [["Give permission", `${SITE}/parent/allow?token=${token}`], PRIVACY],
   });
 
 /** The confirming email, a day after the yes. */
 export const confirmParentMail = (
-  { name, email }: { name: string | null; email: string },
+  { name, email, isAdult }: { name: string | null; email: string; isAdult: boolean },
   link: string,
 ): Mail => {
   const [who] = (name ?? "Your student").split(" ");
   return write({
     key: `parent-yes-${link}`,
     to: email,
-    subject: "Your NumBlitz parent page",
-    paragraphs: [
+    subject: isAdult ? "Your NumBlitz account" : "Your NumBlitz parent page",
+    paragraphs: isAdult
+      ? [
+        "You confirmed that you’re an adult who uses NumBlitz and its AI math tutor. You don’t need to do anything.",
+        "With the link below, you can see your progress, turn the tutor or our emails off, and delete the tutor " +
+        "chats or the whole account.",
+        `It works for ${HOURS_OF_LINK} hours. After that, open it again and we’ll email you a new one.`,
+        "If this wasn’t you, delete the account there, or reply to this email.",
+      ]
+      : [
       `You gave permission for ${name ? who : "your student"} to use NumBlitz and its AI math tutor. You don’t need to do anything.`,
       "On your parent page, you can see their progress, turn the tutor or our emails off, and delete the tutor " +
       "chats or the whole account.",
       `The link works for ${HOURS_OF_LINK} hours. After that, open it again and we’ll email you a new one.`,
       "If this wasn’t you, delete the account there, or reply to this email.",
     ],
-    links: [["Open your parent page", `${SITE}/parent?link=${link}`], PRIVACY],
+    links: [[isAdult ? "Open your page" : "Open your parent page", `${SITE}/parent?link=${link}`], PRIVACY],
   });
 };
 

@@ -56,7 +56,7 @@ Deno.test("a new account waits until the parent's code comes", async () => {
   const { id, needs_code } = await ask();
   same(needs_code, true);
   same(mails[0].to, "mom@example.com");
-  same(await parents.state(ID), { state: "asked", email: "mom@example.com", waits: true, id, needs_code: true });
+  same(await parents.state(ID), { state: "asked", email: "mom@example.com", waits: true, is_adult: false, id, needs_code: true });
   const code = codeOf(mails[0]);
   same(await refused(parents.enter(post({ id, code: code === "000000" ? "111111" : "000000" }), ID)), 422);
   same(await refused(parents.enter(post({ id, code }), "someone else")), 410);
@@ -65,7 +65,7 @@ Deno.test("a new account waits until the parent's code comes", async () => {
   // The same code again, when the first answer got lost.
   same(await parents.enter(post({ id, code }), ID), { agreed: true });
   same([waiting.has(ID), requests.length], [false, 0]);
-  same(await parents.state(ID), { state: "agreed", email: "mom@example.com", waits: false });
+  same(await parents.state(ID), { state: "agreed", email: "mom@example.com", waits: false, is_adult: false });
   same(await refused(ask()), 409);
 });
 
@@ -170,4 +170,21 @@ Deno.test("a parent decides on the page, only about their own students", async (
   same(await refused(parents.change(post({ link, student: "another", tutor: true }))), 404);
   same(await change({ delete_account: true }), undefined);
   same(yeses.size, 0);
+});
+
+Deno.test("an adult gets the same facts, and a code even for the address they signed in with", async () => {
+  const { parents, post, mails, codeOf, refused, wait } = setUp();
+  await parents.state(ID);
+  const { id, needs_code } = await parents.ask(post({ email: "maya@example.com", is_adult: true }), ID);
+  same(needs_code, true);
+  match(mails[0].text, /as an adult who uses it alone/);
+  match(mails[0].text, /Anthropic gets the chats/);
+  ok(!mails[0].text.includes("/parent/allow"));
+  same(await refused(parents.enter(post({ id }), ID)), 422);
+  await parents.enter(post({ id, code: codeOf(mails[0]) }), ID);
+  same((await parents.state(ID)).is_adult, true);
+  wait(25 * HOUR);
+  await parents.sendConfirms();
+  match(mails[1].text, /delete the tutor chats or the whole account/);
+  ok(!mails[1].text.includes("your student"));
 });

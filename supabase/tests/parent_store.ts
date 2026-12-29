@@ -9,7 +9,7 @@ export const createParentStore = (now: () => number) => {
   const accounts = new Map<string, { email: string; made: number }>();
   const waiting = new Set<string>();
   const requests: (Parameters<ParentStore["addRequest"]>[0] & { tries: number })[] = [];
-  const yeses = new Map<string, { email: string; at: number; mail: string | null }>();
+  const yeses = new Map<string, { email: string; at: number; mail: string | null; is_adult: boolean }>();
   const links: Parameters<ParentStore["addLink"]>[0][] = [];
   const students = new Map<string, ParentsStudent>();
   const isYoung = ({ sent_at }: { sent_at: string }) => now() < Date.parse(sent_at) + 7 * DAY;
@@ -30,6 +30,7 @@ export const createParentStore = (now: () => number) => {
         waits: waiting.has(account),
         request: latest?.id ?? null,
         asked: latest?.email ?? null,
+        is_adult: yes?.is_adult ?? latest?.is_adult ?? false,
       };
     },
     addRequest: async (request) => void requests.push({ ...request, tries: 0 }),
@@ -46,7 +47,7 @@ export const createParentStore = (now: () => number) => {
     agree: async (id) => {
       const found = requests.find((x) => x.id === id);
       if (!found) return false;
-      yeses.set(found.account_id, { email: found.email, at: now(), mail: null });
+      yeses.set(found.account_id, { email: found.email, at: now(), mail: null, is_adult: found.is_adult });
       waiting.delete(found.account_id);
       requests.splice(0, requests.length, ...requests.filter((x) => x.account_id !== found.account_id));
       students.set(found.account_id, {
@@ -57,12 +58,13 @@ export const createParentStore = (now: () => number) => {
         tests: [],
         tutor: { is_on: true, has_data: true },
         mails: true,
+        is_adult: found.is_adult,
       });
       return true;
     },
     unconfirmedParents: async (count) =>
       [...yeses].filter(([, { at, mail }]) => !mail && at < now() - DAY).slice(0, count)
-        .map(([account_id, { email }]) => ({ account_id, email, name: "Maya Patel" })),
+        .map(([account_id, { email, is_adult }]) => ({ account_id, email, is_adult, name: "Maya Patel" })),
     parentConfirmed: async (account, mail) => void (yeses.get(account)!.mail = mail),
     addLink: async (link) => void links.push(link),
     forgetLink: async (token) => remove(links, (x) => x.token === token),
