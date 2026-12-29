@@ -86,7 +86,7 @@ export const solve = (
   test: Test = "number sense",
 ): Solution[] | null => {
   const answer = answerOf(problem);
-  const { made } = problem;
+  const { made, question } = problem;
   const maker = made && parts.find(({ name }) => name === made.by);
   const text = textOf(problem);
   const reading = readQuestion(withUnits(problem));
@@ -104,8 +104,13 @@ export const solve = (
   }
   // Several parts may read the same text, so go on until one of them has a way for it.
   for (const part of parts) {
-    const solutions = solveFrom(part, readingsOf(part), answer, test, title);
-    if (solutions) return solutions;
+    try {
+      const solutions = solveFrom(part, readingsOf(part), answer, test, title);
+      if (solutions) return solutions;
+    } catch (error) {
+      // Its way isn't meant for this problem, such as pencils in a gross for a table of feet and miles.
+      console.warn(`${part.name}: no steps for ${question}`, error);
+    }
   }
   return null;
 };

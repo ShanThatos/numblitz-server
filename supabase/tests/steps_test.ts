@@ -351,6 +351,7 @@ Deno.test("another part goes on where one can't read or has no way for a text", 
     trick("@read times(a, b) with c = numbers[4]\n@answer {a * b}\n@way\n@step No.", "far"),
     trick("@read times(a, b)\n@answer {a * b / (a - a)}\n@way\n@step No.", "broken"),
     trick("@read times(a, b)\n@answer {a * b}\n@way a > 100\n@step No.", "large"),
+    trick("@read times(a, b)\n@answer {a * b}\n@way\n@step {next(x for x in [1] if x > a)}", "wrong table"),
     trick("@read times(a, 9)\n@answer {a * 9}\n@way\n@step Ten times, less one.", "nine"),
   ];
   same(solve({ parts }, problem("$6 \\times 9$", "$54$"))![0].do, "Ten times, less one.");
