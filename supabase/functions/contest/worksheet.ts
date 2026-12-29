@@ -1,7 +1,7 @@
 // Puts together a worksheet to print: problems of the topics that someone picked, as many of each as
 // they want. The problems are those of each topic's own quiz.
 
-import { generateQuiz, partsOf, type Trick } from "../problems/generator.ts";
+import { generateQuiz, hasFigure, partsOf, type Trick } from "../problems/generator.ts";
 import { type RandomInt, secureRandomInt } from "../problems/random.ts";
 import type { Question } from "./build.ts";
 import { makeEstimateQuiz } from "./estimate.ts";
@@ -29,10 +29,16 @@ export const readTopics = (value: unknown): Topic[] | null => {
   return isFine && isOnce && total <= MOST_PROBLEMS ? topics : null;
 };
 
-const problemsOf = (tricks: Map<string, Trick>, { name, count }: Topic, random: RandomInt): Question[] =>
+const problemsOf = (
+  tricks: Map<string, Trick>,
+  { name, count }: Topic,
+  canDraw: boolean,
+  random: RandomInt,
+): Question[] =>
   tricks.get(name)!.format === "estimate"
     ? makeEstimateQuiz(name, count, random)
-    : generateQuiz(partsOf(tricks, name), count, random).map((problem) => ({ ...problem, name }));
+    : generateQuiz(partsOf(tricks, name).filter((part) => canDraw || !hasFigure(part)), count, random)
+      .map((problem) => ({ ...problem, name }));
 
 const shuffle = <T>(items: T[], random: RandomInt) => {
   for (let i = items.length - 1; i > 0; i--) {
@@ -47,8 +53,9 @@ export const makeWorksheet = (
   tricks: Map<string, Trick>,
   topics: Topic[],
   isShuffled: boolean,
+  canDraw: boolean,
   random: RandomInt = secureRandomInt,
 ): Question[] => {
-  const questions = topics.flatMap((topic) => problemsOf(tricks, topic, random));
+  const questions = topics.flatMap((topic) => problemsOf(tricks, topic, canDraw, random));
   return isShuffled ? shuffle(questions, random) : questions;
 };
