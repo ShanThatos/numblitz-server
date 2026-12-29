@@ -9,6 +9,7 @@ import type {
   Code,
   CodeUse,
   Contest,
+  CustomQuiz,
   Entry,
   EntrySummary,
   Membership,
@@ -17,6 +18,8 @@ import type {
   PracticeScore,
   Print,
   PrintSummary,
+  QuizEntry,
+  QuizSummary,
   RankedEntry,
   Store,
   Student,
@@ -36,6 +39,11 @@ const MOST_PRINTED = 10;
 const CONTEST =
   "id,title,subject:event,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
 
+const QUIZ = "id,account_id,topics,level,shuffled";
+const QUIZ_ENTRY = `custom_quiz_entries?select=id,questions,answers,finished_at,quiz:custom_quizzes(${QUIZ})`;
+/** More than a student can take in a month. */
+const MOST_QUIZ_ENTRIES = 1000;
+
 type VersionRow = Pick<Version, "trick" | "version" | "kind"> & {
   /** The names of the tricks that make the problems. Without any, `rules` is all of the code. */
   parts: string[];
@@ -46,6 +54,11 @@ type VersionRow = Pick<Version, "trick" | "version" | "kind"> & {
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   const { send, read, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
+  /** Gives the new row. */
+  const add = async <Row>(table: string, body: unknown) => {
+    const response = await send(table, { method: "POST", body, prefer: "return=representation" });
+    return ((await response.json()) as Row[])[0];
+  };
 
   return {
     userId,
@@ -310,15 +323,43 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           prefer: "resolution=ignore-duplicates",
         }))
       ),
-    async addPrint(print) {
-      const response = await send("printed_tests", {
-        method: "POST",
-        body: print,
-        prefer: "return=representation",
-      });
-      return ((await response.json()) as Print[])[0];
-    },
+    addPrint: (print) => add<Print>("printed_tests", print),
     // The database deletes its files with it.
     forgetPrint: (id) => remove(`printed_tests?id=eq.${id}`),
+    addQuiz: (quiz) => add<CustomQuiz>("custom_quizzes", quiz),
+    quiz: (id) => readOne<CustomQuiz>(`custom_quizzes?select=${QUIZ}&id=eq.${id}`),
+    customQuizzesOf: (user) =>
+      read<QuizSummary>(
+        `custom_quizzes?select=${QUIZ},created_at,entries:custom_quiz_entries(id,started_at,finished_at,correct,length)` +
+          `&account_id=eq.${user}&order=created_at.desc&entries.order=started_at.desc`,
+      ),
+    // The database deletes what was taken of it with it.
+    forgetQuiz: (id) => remove(`custom_quizzes?id=eq.${id}`),
+    async addQuizEntry(entry) {
+      try {
+        return await add<QuizEntry>("custom_quiz_entries", entry);
+      } catch (error) {
+        // A second one at the same time.
+        if (error instanceof RequestError && error.status === 409) return null;
+        throw error;
+      }
+    },
+    quizEntry: (id) => readOne<QuizEntry>(`${QUIZ_ENTRY}&id=eq.${id}`),
+    openQuizEntry: (quiz, student) =>
+      readOne<QuizEntry>(`${QUIZ_ENTRY}&quiz_id=eq.${quiz}&student_id=eq.${student}&finished_at=is.null`),
+    finishedQuizzes: (student, since) =>
+      read<QuizEntry>(
+        `${QUIZ_ENTRY}&student_id=eq.${student}&finished_at=gt.${since}&order=finished_at.desc&limit=${MOST_QUIZ_ENTRIES}`,
+      ),
+    async saveQuizAnswers(entry, before, answers) {
+      const old = encodeURIComponent(JSON.stringify(before));
+      const response = await send(
+        `custom_quiz_entries?id=eq.${entry}&finished_at=is.null&answers=eq.${old}&select=id`,
+        { method: "PATCH", body: { answers }, prefer: "return=representation" },
+      );
+      return ((await response.json()) as unknown[]).length > 0;
+    },
+    finishQuiz: (entry, result) =>
+      change(`custom_quiz_entries?id=eq.${entry}&finished_at=is.null`, result),
   };
 };

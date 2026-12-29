@@ -34,11 +34,16 @@ import {
   type Contest,
   createHandler,
   type Entry,
+  type CustomQuiz,
   KEPT_PRACTICES,
   type PracticeScore,
   MOST_PRINTS_A_DAY,
+  MOST_QUIZZES_A_DAY,
+  MOST_SAVED_QUIZZES,
   type News,
   type Print,
+  type QuizEntry,
+  type QuizSummary,
   type Store,
   type Student,
 } from "../functions/contest/handler.ts";
@@ -53,6 +58,7 @@ import {
   MOST_TRICKS,
   type Quiz,
   readContest,
+  readCustomQuiz,
   readQuiz,
   type Round,
   tricksToFix,
@@ -854,6 +860,8 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const news: News[] = [];
   const prints: Print[] = [];
   let madePrints = 0;
+  const customQuizzes: (CustomQuiz & { created_at: string })[] = [];
+  const quizEntries: (QuizEntry & QuizSummary["entries"][number] & { quiz_id: string; student_id: string })[] = [];
   const tricks = new Map(
     [
       ...["times_5", "times_6"].map((name) => ({ name, code: WORKSHEET_CODE, format: "number", hidden: false })),
@@ -1076,6 +1084,54 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       prints.unshift(row);
       return Promise.resolve(structuredClone(row));
     },
+    addQuiz: (quiz) => {
+      const row = { ...quiz, id: id(700 + customQuizzes.length), created_at: new Date(time).toISOString() };
+      customQuizzes.unshift(row);
+      return Promise.resolve(row);
+    },
+    quiz: (id) => find(customQuizzes, id),
+    customQuizzesOf: (user) =>
+      Promise.resolve(
+        customQuizzes.filter((x) => x.account_id === user)
+          .map((quiz) => ({ ...quiz, entries: quizEntries.filter((x) => x.quiz_id === quiz.id) })),
+      ),
+    forgetQuiz: (id) => {
+      customQuizzes.splice(customQuizzes.findIndex((x) => x.id === id), 1);
+      quizEntries.splice(0, quizEntries.length, ...quizEntries.filter((x) => x.quiz_id !== id));
+      return Promise.resolve();
+    },
+    addQuizEntry: (entry) => {
+      const row = {
+        ...entry,
+        id: id(800 + quizEntries.length),
+        quiz: customQuizzes.find((x) => x.id === entry.quiz_id)!,
+        answers: [],
+        started_at: new Date(time).toISOString(),
+        finished_at: null,
+        correct: null,
+        length: entry.questions.length,
+      };
+      quizEntries.unshift(row);
+      return Promise.resolve(row);
+    },
+    quizEntry: (id) => find(quizEntries, id),
+    openQuizEntry: (quiz, student) =>
+      Promise.resolve(
+        structuredClone(
+          quizEntries.find((x) => x.quiz_id === quiz && x.student_id === student && !x.finished_at) ?? null,
+        ),
+      ),
+    finishedQuizzes: (student, since) =>
+      Promise.resolve(
+        quizEntries.filter((x) => x.student_id === student && x.finished_at && x.finished_at > since),
+      ),
+    saveQuizAnswers: (id, before, answers) => {
+      const entry = quizEntries.find((x) => x.id === id)!;
+      const isOld = !!entry.finished_at || JSON.stringify(entry.answers) !== JSON.stringify(before);
+      if (!isOld) entry.answers = answers;
+      return Promise.resolve(!isOld);
+    },
+    finishQuiz: (id, result) => Promise.resolve(void Object.assign(quizEntries.find((x) => x.id === id)!, result)),
   };
   const handle = createHandler(
     store,
@@ -1105,6 +1161,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     call,
     codes,
     contest,
+    quizEntries,
     entries,
     free,
     kinds,
@@ -2093,6 +2150,104 @@ Deno.test("deletes a test to print, but nobody else's", async () => {
   same((await call("ann", "/prints/delete", { id })).status, 200);
   same((await call("ann", `/prints?id=${id}`)).status, 404);
   same((await call("ann", "/prints")).body.tests, []);
+});
+
+Deno.test("gives members custom quizzes on screen, with new questions each time", async () => {
+  const { call, free, prints, quizEntries, wait } = setUp();
+  const topics = [{ name: "times_5", count: 4 }, { name: "estimating_sums", count: 2 }];
+  const add = (user: string, body: object = { topics }) => call(user, "/quizzes", body);
+  const list = async (user = "ann") => (await call(user, "/quizzes")).body.quizzes;
+  same((await add("ann")).status, 402);
+  free.set("ann", new Date(OPENS + 999 * HOUR).toISOString());
+  for (const [name, count] of [["secret_part", 5], ["times_5", 21]])
+    same((await add("ann", { topics: [{ name, count }] })).status, 422);
+  const { id: quiz } = (await add("ann")).body;
+  same([prints, await list("bob")], [[], []]);
+  same(await list(), [{ id: quiz, topics, level: "middle", shuffled: false, taken: [] }]);
+
+  const start = (user = "ann") => call(user, "/quizzes/start", { id: quiz });
+  same((await start("bob")).status, 404);
+  const { body: running } = await start();
+  const { entry } = running;
+  same(running.questions.map((x: { estimate: boolean }) => x.estimate), [false, false, false, false, true, true]);
+  ok(running.questions.every((x: object) => !("answer" in x) && !("name" in x) && !("exact" in x)));
+
+  const right = quizEntries[0].questions.map(({ answer }) => answer);
+  const save = (changes: object, user = "ann") => call(user, "/quizzes/save", { entry, changes });
+  same((await save({ 0: "$1$" }, "bob")).status, 404);
+  await save({ 0: "$1$", 2: right[2] });
+  // Unlike in number sense, an answer can change.
+  await save({ 0: right[0] });
+  const { body: again } = await start();
+  same(again, { ...running, answers: [right[0], "", right[2]] });
+  const review = (user = "ann") => call(user, `/quizzes/review?entry=${entry}`);
+  same((await review()).status, 409);
+  same((await list())[0].taken[0].finished, false);
+
+  // However long it takes.
+  wait(100 * HOUR);
+  same((await call("ann", "/quizzes/finish", { entry, changes: { 1: right[1], 4: right[4] } })).status, 200);
+  same((await save({ 3: right[3] })).status, 409);
+  const { body: results } = await review();
+  same(results.marks, ["right", "right", "right", "skipped", "right", "skipped"]);
+  same([results.right, results.missed, results.topics, results.quiz], [4, 2, topics, quiz]);
+  ok(results.questions.every((x: Question) => x.answer && !x.made));
+  same(results.solutions.length, 6);
+  same((await review("bob")).status, 404);
+  const [{ started_at: _, ...taken }] = (await list())[0].taken;
+  same(taken, { entry, finished: true, correct: 4, length: 6 });
+
+  const { body: next } = await start();
+  ok(next.entry !== entry && !next.answers.length);
+  ok(JSON.stringify(next.questions) !== JSON.stringify(running.questions));
+
+  // What was started or taken stays open.
+  free.delete("ann");
+  same([(await start()).status, (await review()).status], [200, 200]);
+  await call("ann", "/quizzes/finish", { entry: next.entry, changes: {} });
+  same((await start()).status, 402);
+
+  same((await call("bob", "/quizzes/delete", { id: quiz })).status, 404);
+  same((await call("ann", "/quizzes/delete", { id: quiz })).status, 200);
+  same([await list(), (await review()).status], [[], 404]);
+});
+
+Deno.test("keeps the school of a custom quiz for each time it is taken", async () => {
+  const { call, free } = setUp();
+  free.set("ann", new Date(OPENS + 999 * HOUR).toISOString());
+  const topics = [{ name: "times_5", count: 20 }];
+  const { id } = (await call("ann", "/quizzes", { topics, level: "elementary" })).body;
+  const { questions } = (await call("ann", "/quizzes/start", { id })).body;
+  same(questions.length, 20);
+  ok(questions.every((x: Question) => parseInt(x.question.replace("$", "")) < 100));
+});
+
+Deno.test("limits custom quizzes against abuse", async () => {
+  const { call, free, wait } = setUp();
+  free.set("ann", new Date(OPENS + 999 * HOUR).toISOString());
+  const add = () => call("ann", "/quizzes", { topics: [{ name: "times_5", count: 1 }] });
+  const { id } = (await add()).body;
+  for (let i = 1; i < MOST_SAVED_QUIZZES; i++) same((await add()).status, 200);
+  same((await add()).status, 409);
+  // The oldest one comes first once it is taken.
+  wait(HOUR);
+  const start = () => call("ann", "/quizzes/start", { id });
+  await start();
+  same((await call("ann", "/quizzes")).body.quizzes[0].id, id);
+  for (let i = 0; i < MOST_QUIZZES_A_DAY; i++)
+    await call("ann", "/quizzes/finish", { entry: (await start()).body.entry, changes: {} });
+  same((await start()).status, 429);
+  wait(25 * HOUR);
+  same((await start()).status, 200);
+});
+
+Deno.test("counts a custom quiz as a round of each topic that was tried", () => {
+  const questions = ["a", "a", "b", "b", "c"].map((name) => ({ ...question("$1$"), name }));
+  const rounds = readCustomQuiz("2027-01-01", questions, ["$1$", "$1$", "$1$", "$2$"]);
+  same(rounds, [
+    { at: "2027-01-01", trick: "a", misses: 0 },
+    { at: "2027-01-01", trick: "b", misses: 1 },
+  ]);
 });
 
 Deno.test("makes worksheets with problems of the topics that someone picked", async () => {

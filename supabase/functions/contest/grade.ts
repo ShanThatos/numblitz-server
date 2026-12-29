@@ -93,3 +93,13 @@ export const gradeTest = (
   const score = right * points.right + wrong * points.wrong + skipped * points.skipped;
   return { score, right, missed: wrong + skipped, reached, marks };
 };
+
+/** A custom quiz has no points. Every question counts, so one that was never reached is skipped too. */
+export const gradeQuiz = (questions: Question[], answers: string[]) => {
+  const { right, marks } = gradeTest(questions, answers);
+  return {
+    right,
+    missed: questions.length - right,
+    marks: marks.map((mark) => mark === "not reached" ? "skipped" : mark),
+  };
+};
