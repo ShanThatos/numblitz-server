@@ -2,6 +2,8 @@
 // name another. A request gives the id of an email that is already in the private table `owner_mail`.
 // Nobody without access to the database can write one or guess its random id, so this needs no login.
 
+import { logQuota } from "../contest/quota.ts";
+
 interface Keys {
   supabaseUrl: string;
   serviceKey: string;
@@ -64,6 +66,7 @@ export const createHandler = ({ supabaseUrl, serviceKey, mailKey }: Keys, send =
       });
       // Only the status: the answer could repeat the address.
       if (!sent.ok) throw new Error(`the mail service answered ${sent.status}`);
+      logQuota(sent);
       await sent.body?.cancel();
       await database("PATCH", `owner_mail?id=eq.${id}`, { sent_at: new Date().toISOString() });
       return answer(200, "sent");

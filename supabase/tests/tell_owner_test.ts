@@ -1,4 +1,5 @@
 import { deepStrictEqual as same } from "node:assert/strict";
+import { logQuota } from "../functions/contest/quota.ts";
 import { createHandler } from "../functions/tell-owner/handler.ts";
 
 const ID = "0b8f8f0e-5d0c-4c39-9f0a-3f1f6c1d2e3f";
@@ -49,4 +50,17 @@ Deno.test("an email that fails is not marked sent, and the answer hides the addr
   same(response.status, 502);
   same((await response.text()).includes(MAIL.address), false);
   same(calls.length, 2);
+});
+
+Deno.test("logs how many emails were sent, for the daily check", () => {
+  const lines: string[] = [];
+  const { info } = console;
+  console.info = (line: string) => lines.push(line);
+  try {
+    logQuota(new Response("", { headers: { "x-resend-daily-quota": "7", "x-resend-monthly-quota": "120" } }));
+    logQuota(new Response(""));
+  } finally {
+    console.info = info;
+  }
+  same(lines, ["emails sent: 7 today, 120 this month", "emails sent: ? today, ? this month"]);
 });
