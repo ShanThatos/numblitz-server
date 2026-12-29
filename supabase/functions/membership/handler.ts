@@ -21,7 +21,7 @@
 // at all is in the database: see the migration `add_memberships` in numblitz-app.
 
 import type { Membership } from "../contest/handler.ts";
-import { HEADERS, readBody, Refusal, reply } from "../contest/http.ts";
+import { HEADERS, readBody, readEmail, Refusal, reply } from "../contest/http.ts";
 import { secureRandomInt } from "../problems/random.ts";
 import { type Apple, isTransaction, type Purchase, readNotice } from "./apple.ts";
 import { isSigned, type Plan, PLANS, type Setup, type Stripe, type Subscription } from "./stripe.ts";
@@ -131,10 +131,9 @@ export interface Store {
   stopCode(code: string, now: string): Promise<void>;
 }
 
-const readEmail = (value: unknown) => {
-  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
-  if (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-    throw new Refusal(422, "Check the email address");
+const needEmail = (value: unknown) => {
+  const email = readEmail(value);
+  if (!email) throw new Refusal(422, "Check the email address");
   return email;
 };
 
@@ -443,7 +442,7 @@ export const createHandler = (
     const { email, note, places, months } = await readBody(request);
     const free_until = inMonths(readNumber(months, MOST_MONTHS, "months"));
     if (email !== undefined) {
-      await store.give({ email: readEmail(email), free_until });
+      await store.give({ email: needEmail(email), free_until });
       return given();
     }
     const name = typeof note === "string" ? note.trim().slice(0, 100) : "";
@@ -459,7 +458,7 @@ export const createHandler = (
   const stop = async (request: Request) => {
     const { email, code } = await readBody(request);
     if (typeof code === "string" && /^[A-Z0-9]{8}$/.test(code)) await store.stopCode(code, iso());
-    else await store.stopGift(readEmail(email));
+    else await store.stopGift(needEmail(email));
     return given();
   };
 

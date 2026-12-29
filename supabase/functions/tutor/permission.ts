@@ -21,6 +21,7 @@
 //   POST /tutor/delete/enter { id, code }     takes it. The app can then delete the account for some minutes
 //   POST /tutor/chores                        sends the second emails that are due
 
+import { hashOf, readEmail } from "../contest/http.ts";
 import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, RefusedMail, write } from "../contest/mail.ts";
 import { secureRandomInt } from "../problems/random.ts";
 
@@ -212,17 +213,6 @@ export const confirmPermissionMail = ({ name, parent_email, token }: Permission)
     ],
     links: [["Close the tutor", `${SITE}/tutor/permission?token=${token}`], PRIVACY],
   });
-};
-
-/** The same as in contest/handler.ts, which is too much to load for this. */
-const readEmail = (value: unknown) => {
-  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return email.length <= 200 && /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(email) ? email : null;
-};
-
-const hashOf = async (id: string, code: string) => {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${id} ${code}`));
-  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
 };
 
 export const createPermission = (

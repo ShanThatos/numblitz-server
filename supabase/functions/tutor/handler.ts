@@ -110,7 +110,7 @@ export interface Store extends PermissionStore {
 }
 
 const MODEL_WORDS = {
-  busy: "The AI model is busy or its free limit is used up. Try again in a minute, or tomorrow",
+  busy: "The AI model is busy. Try again in a minute",
   refused: "The AI model refused the request. Check the key, its credits and the model’s name",
   failed: "The AI model didn’t answer. Send it again",
 };

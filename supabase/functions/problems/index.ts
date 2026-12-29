@@ -117,12 +117,6 @@ const isMember = async (request: Request) => {
   return !!(membership?.free_until || membership?.paid_until);
 };
 
-const loadWays = cachedRows(
-  "trick_steps?select=code,trick:mathgen_models!inner(name)&trick.hidden=is.false",
-  (rows: { code: string; trick: { name: string } }[]) =>
-    new Map(rows.map(({ code, trick }) => [trick.name, code])),
-);
-
 const isMade = (x: unknown): x is Made => {
   const { by, numbers } = (x ?? {}) as Record<string, unknown>;
   return typeof by === "string" && typeof numbers === "object" && numbers !== null &&
@@ -154,11 +148,7 @@ const steps = async (request: Request) => {
     problems.length <= MAX_AMOUNT && problems.every(isSolved);
   if (!isFine) return reply({ detail: "The problems can't be read" }, 422);
   try {
-    const [tricks, ways, titles] = await Promise.all([
-      loadTricks(),
-      loadWays(),
-      loadTitles(),
-    ]);
+    const [tricks, titles] = await Promise.all([loadTricks(), loadTitles()]);
     // Hidden tricks are unfinished, or parts of a group.
     const shown = tricks.get(trick);
     const isShown = shown?.hidden === false;
@@ -166,9 +156,7 @@ const steps = async (request: Request) => {
       const title = titles.get(trick);
       return reply(sendSolutions(problems.map((problem) => solveQuizEstimate(problem, title))));
     }
-    const methods = isShown
-      ? methodsOf(tricks, ways.get(trick), trick, titles.get(trick))
-      : undefined;
+    const methods = isShown ? methodsOf(tricks, trick, titles.get(trick)) : undefined;
     return reply(sendSolutions(problems.map((problem) => trySolve(methods, onlyShown(problem, tricks)))));
   } catch (error) {
     console.error("steps", error);

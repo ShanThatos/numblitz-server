@@ -64,7 +64,7 @@ import {
   withoutNumbers,
 } from "./build.ts";
 import { gradeQuiz, gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
-import { HEADERS, readBody, Refusal, reply } from "./http.ts";
+import { hashOf, HEADERS, readBody, readEmail, Refusal, reply } from "./http.ts";
 import {
   codeMail,
   confirmMail,
@@ -609,11 +609,6 @@ const kindOf = (subject: Subject, level: Level): TestKind =>
 const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
   !hidden || (user !== null && testers.includes(user));
 
-const readEmail = (value: unknown) =>
-  typeof value === "string" && value.length <= 200 && /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(value.trim())
-    ? value.trim().toLowerCase()
-    : null;
-
 /**
  * Never asks what is secret, and nothing that is better avoided either, unless that leaves too few
  * problems: some versions have only a handful.
@@ -633,13 +628,6 @@ export const buildClear = (
     console.error(error);
     return build(secret);
   }
-};
-
-const encodeBase64 = (bytes: ArrayBuffer) =>
-  btoa(String.fromCharCode(...new Uint8Array(bytes)));
-const hashOf = async (id: string, code: string) => {
-  const bytes = new TextEncoder().encode(`${id} ${code}`);
-  return encodeBase64(await crypto.subtle.digest("SHA-256", bytes));
 };
 
 /** Without a way to send mail, nobody can register or sign in with a code. */
@@ -749,10 +737,9 @@ export const createHandler = (
   };
 
   /**
-   * Makes the test of each new contest once, so that everyone gets the same questions. A contest
-   * must stay hidden until someone has read them.
+   * Makes the test of a new contest once, so that everyone gets the same questions. One at a time, because
+   * several are more work than Supabase allows for a request. A contest stays hidden until someone has read them.
    */
-  /** One at a time, because several are more work than Supabase allows for a request. */
   const makeTest = async () => {
     const contest = await store.unmade();
     if (!contest) return { made: false };

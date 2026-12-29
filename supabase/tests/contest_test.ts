@@ -304,10 +304,11 @@ Deno.test("gives plain schoolwork only its answer", () => {
   ok(solvePlain(estimate("349^2", 349 ** 2)));
 
   // The ways of a trick can tell the tests apart. The wrong choices come from the first way.
-  const codes = new Map([["sum", { parts: [], ways: [
-    "@match plus(a, b)\n@condition test == \"choices\"\n@answer {a + b}\n@step Hidden.\n@math ${a} + {b} = {a + b}$",
-    "@match plus(a, b)\n@condition test == \"general math\"\n@answer {a + b}\n@step Add.\n@math ${a} + {b} = {a + b}$",
-  ].join("\n\n") }]]);
+  const codes = new Map([["sum", { parts: [maker("sum", [
+    "@read plus(a, b)\n@answer {a + b}",
+    "@way test == \"choices\"\n@step Hidden.\n@math ${a} + {b} = {a + b}$",
+    "@way test == \"general math\"\n@step Add.\n@math ${a} + {b} = {a + b}$",
+  ].join("\n"))] }]]);
   const sum = { ...question("$5$"), name: "sum", question: "$2 + 3$" };
   same(stepsFor(codes, sum), undefined);
   same(stepsFor(codes, { ...sum, written: "$5$" })?.[0].do, "Add.");
@@ -351,7 +352,7 @@ Deno.test("never makes a question multiple choice", () => {
 });
 
 Deno.test("gives every general math question five choices", () => {
-  const steps = new Map(VERSIONS.map(({ trick }) => [trick, { parts: [], ways: STEPS }]));
+  const steps = new Map(VERSIONS.map(({ trick }) => [trick, { parts: [maker(trick, STEPS)] }]));
   const recent: Question[][] = [];
   for (let run = 0; run < 20; run++) {
     const questions = buildTest(MATH_VERSIONS, "math", recent, [], secureRandomInt, steps);
@@ -375,7 +376,7 @@ Deno.test("gives every general math question five choices", () => {
 });
 
 Deno.test("makes elementary general math tests of their own", () => {
-  const steps = new Map(VERSIONS.map(({ trick }) => [trick, { parts: [], ways: STEPS }]));
+  const steps = new Map(VERSIONS.map(({ trick }) => [trick, { parts: [maker(trick, STEPS)] }]));
   const warmupsOf = (kind: TestKind) =>
     buildTest(MATH_VERSIONS, kind, [], [], secureRandomInt, steps).flatMap(({ name, choices }, i) => {
       same(choices!.length, 5);
@@ -814,7 +815,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const HOUR = 3_600_000;
 const OPENS = Date.parse("2027-02-20T13:00:00Z");
 
-const STEPS = "@match plus(a, b)\n@answer {a + b}\n@step Add {a} and {b}.\n@math ${a} + {b} = {a + b}$";
+const STEPS = "@read plus(a, b)\n@answer {a + b}\n@way\n@step Add {a} and {b}.\n@math ${a} + {b} = {a + b}$";
 
 const WORKSHEET_CODE = "@var a = rand(11, 999)\n@question {a} - 3\n@read minus(a, 3)\n@answer {a - 3}";
 
@@ -1044,7 +1045,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     methods: () =>
       stepsFail
         ? Promise.reject(new Error("the database is down"))
-        : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, { parts: [], ways: STEPS }]))),
+        : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, { parts: [maker(trick, STEPS)] }]))),
     trickNames: () =>
       Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
     printsOf: (user) =>

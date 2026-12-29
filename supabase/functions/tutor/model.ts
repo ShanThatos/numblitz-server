@@ -1,4 +1,4 @@
-// What the tutor needs from an AI model. Another company's model is one more file like anthropic.ts.
+// What the tutor and its AI model (anthropic.ts) share.
 
 export interface Photo {
   type: string;

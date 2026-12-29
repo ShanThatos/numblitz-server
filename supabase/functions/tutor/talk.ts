@@ -21,7 +21,7 @@ export interface Message {
   who: "student" | "tutor";
   text: string;
   has_photo?: boolean;
-  /** The id of its small copy. Older photos have none. */
+  /** Its id. The oldest photos were not kept. */
   photo?: string;
   figure?: Figure;
   /** The name of a trick whose page is linked. */

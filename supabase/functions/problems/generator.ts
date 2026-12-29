@@ -47,8 +47,6 @@
 //   math. Without it, choices.ts takes them from the work and from small slips, and some of those can
 //   be easy to rule out, such as 40 ducks among 30 animals. It stands below the ways. The numbers of
 //   the first @wrong are taken first, and the right answer may be among them.
-//
-// Tricks without a @read still have their ways in the table `trick_steps`: see steps.ts.
 
 import {
   compileExpression,
