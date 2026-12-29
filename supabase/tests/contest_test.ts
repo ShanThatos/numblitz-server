@@ -1045,6 +1045,15 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
           .map(({ account_id: _, questions, ...print }) => ({ ...print, length: questions.length })),
       ),
     tricks: () => Promise.resolve(tricks),
+    levelRows: (names) =>
+      Promise.resolve(names.filter((name) => name === "times_5").map((name) => ({
+        trick: name,
+        parts: [name],
+        rules: "@condition a < 100",
+        elementary: [10, 20],
+        elementary_math: null,
+        elementary_quiz: null,
+      }))),
     forgetPrint: (id) => {
       prints.splice(prints.findIndex((x) => x.id === id), 1);
       return Promise.resolve();
@@ -2105,6 +2114,11 @@ Deno.test("makes worksheets with problems of the topics that someone picked", as
   const mixed = (await make(topics, true)).body.questions.map(({ name }: Question) => name);
   same(mixed.toSorted(), names.toSorted());
   ok(mixed.join() !== names.join());
+
+  const easy = [{ name: "times_5", count: 30 }, { name: "estimating_sums", count: 5 }];
+  const { body } = await call("ann", "/prints", { topics: easy, level: "elementary" });
+  same([body.level, body.questions.length], [null, 35]);
+  ok(body.questions.slice(0, 30).every((x: Question) => parseInt(x.question.replace("$", "")) < 100));
 
   const wrong = [
     [],

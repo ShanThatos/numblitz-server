@@ -1,6 +1,7 @@
 // Reads and writes contests in Supabase, with the service key. handler.ts checks who may do what.
 
 import type { Trick } from "../problems/generator.ts";
+import { LEVEL_ROWS, type LevelRow } from "../problems/level.ts";
 import { retry } from "../problems/retry.ts";
 import { methodsOf } from "../problems/steps.ts";
 import type { Question, Version } from "./build.ts";
@@ -288,6 +289,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         (await read<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden"))
           .map((trick) => [trick.name, trick]),
       ),
+    levelRows: (tricks) => read<LevelRow>(`${LEVEL_ROWS}&trick=in.(${tricks.join()})`),
     print: (id) => readOne<Print>(`printed_tests?select=id,account_id,subject,level,created_at,topics,shuffled,questions&id=eq.${id}`),
     recentPrints: async (user, { subject, level }, count) =>
       (await read<{ questions: Question[] }>(
