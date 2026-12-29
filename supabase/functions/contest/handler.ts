@@ -32,9 +32,16 @@
 //   POST /contest/prints     { topics, shuffled }  makes a worksheet with problems of these topics:
 //                                        [{ name, count }], at most 5 with 50 problems
 //   POST /contest/prints/delete { id }   deletes one, with its files
+//   GET  /contest/quizzes                the custom quizzes that the account saved, and each time one was taken
+//   POST /contest/quizzes    { topics, shuffled }  for members: saves one, with at most 20 problems
+//   POST /contest/quizzes/start  { id }   takes one with new questions, or goes on with it
+//   POST /contest/quizzes/save   { entry, changes }  keeps new and changed answers. Any can change
+//   POST /contest/quizzes/finish { entry, changes }  ends and grades it
+//   GET  /contest/quizzes/review?entry=  every question with its answer and solution
+//   POST /contest/quizzes/delete { id }   deletes one, with its results
 //
 // A client that can show drawings says so with `figures: 1` in the body or `&figures=1` in the address of
-// `start`, `practice` and `prints`. Others get no question that needs one.
+// `start`, `practice`, `prints` and `quizzes`. Others get no question that needs one.
 //
 // The first four and those with `mail` need no sign-in: only the parent's emails have the code and
 // the tokens, and `mail` sends nothing that isn't due, however often it is asked. `make` needs none
@@ -54,7 +61,7 @@ import {
   type Version,
   withoutNumbers,
 } from "./build.ts";
-import { gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
+import { gradeQuiz, gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
 import { HEADERS, readBody, Refusal, reply } from "./http.ts";
 import {
   codeMail,
@@ -70,7 +77,7 @@ import {
 import { publicName, readName } from "./names.ts";
 import { type Methods, sendSolutions } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
-import { type Quiz, readContest, readQuiz, tricksToFix } from "./progress.ts";
+import { FORGET_MS, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
 import { makeWorksheet, MOST_PROBLEMS, MOST_TOPICS, readTopics, type Topic } from "./worksheet.ts";
 
 /** For answers that were sent in time but took a while to arrive. */
@@ -110,6 +117,11 @@ const GRADES: Record<Level, [number, number]> = { elementary: [3, 5], middle: [6
 export const KEPT_PRACTICES = 10;
 /** Of each account, against abuse. People only hear of it when they reach it. */
 export const MOST_PRINTS_A_DAY = 30;
+/** Custom quizzes on screen: how many problems each has, and how many an account keeps, so that the list stays short (both the owner's wishes). */
+export const MOST_QUIZ_PROBLEMS = 20;
+export const MOST_SAVED_QUIZZES = 20;
+/** Taken, against abuse. */
+export const MOST_QUIZZES_A_DAY = 30;
 /** For this long, printed tests don't repeat a contest that is over, nor a new contest a printed test. */
 const PRINT_REST_MS = 30 * DAY_MS;
 
@@ -273,6 +285,36 @@ export type PrintSummary = (Omit<PrintedTest, "account_id" | "questions"> | Omit
   length: number;
 };
 
+/**
+ * What someone picked for a quiz on screen. Only the plan is saved, and each time it is taken it has
+ * new questions (the owner's wish, December 29, 2026).
+ */
+export interface CustomQuiz {
+  id: string;
+  account_id: string;
+  topics: Topic[];
+  shuffled: boolean;
+}
+
+/** One time that a student took a custom quiz. There is no clock. */
+export interface QuizEntry {
+  id: string;
+  quiz: CustomQuiz;
+  questions: Question[];
+  answers: string[];
+  finished_at: string | null;
+}
+
+export type QuizSummary = CustomQuiz & {
+  created_at: string;
+  /** Newest first. `length` is the number of questions. */
+  entries: (Pick<QuizEntry, "id" | "finished_at"> & {
+    started_at: string;
+    correct: number | null;
+    length: number;
+  })[];
+};
+
 export interface RankedEntry {
   score: number;
   missed: number;
@@ -387,6 +429,23 @@ export interface Store {
   addPrint(print: NewPrint): Promise<Print>;
   /** With its files. */
   forgetPrint(id: string): Promise<void>;
+  addQuiz(quiz: Omit<CustomQuiz, "id">): Promise<CustomQuiz>;
+  quiz(id: string): Promise<CustomQuiz | null>;
+  /** Of an account, newest first. */
+  customQuizzesOf(user: string): Promise<QuizSummary[]>;
+  /** With what was taken of it. */
+  forgetQuiz(id: string): Promise<void>;
+  /** Null if the student is in the middle of this quiz. */
+  addQuizEntry(entry: { quiz_id: string; student_id: string; questions: Question[] }): Promise<Pick<QuizEntry, "id"> | null>;
+  quizEntry(id: string): Promise<QuizEntry | null>;
+  /** The one that isn't finished. */
+  openQuizEntry(quiz: string, student: string): Promise<QuizEntry | null>;
+  /** The ones that a student finished after this time. */
+  finishedQuizzes(student: string, since: string): Promise<QuizEntry[]>;
+  /** As `saveAnswers`. */
+  saveQuizAnswers(entry: string, before: string[], answers: string[]): Promise<boolean>;
+  /** Changes nothing once the entry is finished. */
+  finishQuiz(entry: string, result: { answers: string[]; correct: number; finished_at: string }): Promise<void>;
 }
 
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -416,11 +475,11 @@ const readChanges = ({ changes, answers }: Record<string, unknown>): Changes => 
 };
 
 /**
- * Number sense is written with a pen, so an answer that was entered stays. In general math any
- * answer can change. The app has the same rule (lib/tournament/paper.ts).
+ * Number sense is written with a pen, so an answer that was entered stays. In general math and custom
+ * quizzes any answer can change. The app has the same rule (lib/tournament/paper.ts).
  */
 const withChanges = (
-  { answers, questions, subject }: Pick<Entry, "answers" | "questions" | "subject">,
+  { answers, questions, subject }: Pick<Entry, "answers" | "questions"> & { subject: Subject | "quiz" },
   changes: Changes,
 ) => {
   const next = [...answers];
@@ -474,6 +533,22 @@ const refuseUndrawn = (questions: Question[], figures: unknown, app: string | nu
       : "This test has drawings, so this page needs to be newer. Reload it, then open the test again",
   );
 };
+
+/**
+ * What the browser may know while someone answers. Named one by one, so that nothing new gets out by
+ * itself.
+ */
+const withoutAnswers = (questions: Question[]) =>
+  questions.map(({ question, choices, format, units, rtl, any_form, exact, figure }) => ({
+    question,
+    ...(figure && { figure }),
+    choices,
+    format,
+    units,
+    rtl,
+    any_form,
+    estimate: exact !== undefined,
+  }));
 
 const withoutFigures = (versions: Version[]) =>
   versions.filter(({ makers }) => !makers.some(hasFigure));
@@ -605,17 +680,7 @@ export const createHandler = (
     answers: entry.answers,
     seconds: entry.seconds,
     points: POINTS[entry.subject],
-    // Named one by one, so that nothing new gets out by itself.
-    questions: entry.questions.map(({ question, choices, format, units, rtl, any_form, exact, figure }) => ({
-      question,
-      ...(figure && { figure }),
-      choices,
-      format,
-      units,
-      rtl,
-      any_form,
-      estimate: exact !== undefined,
-    })),
+    questions: withoutAnswers(entry.questions),
   });
 
   const visibleContests = async (user: string | null) =>
@@ -1031,11 +1096,12 @@ export const createHandler = (
   };
 
   const progressOf = async (student: Student) => {
-    const [tests, quizzes, names, older] = await Promise.all([
+    const [tests, quizzes, names, older, custom] = await Promise.all([
       store.testsOf(student.id),
       store.quizzesOf(student.account_id),
       store.trickNames(),
       store.practiceScores(student.id),
+      store.finishedQuizzes(student.id, new Date(now() - FORGET_MS).toISOString()),
     ]);
     // Until the results are out, a list of mistakes would tell others the questions.
     const past = tests.flatMap(({ contest, ...test }) =>
@@ -1074,6 +1140,9 @@ export const createHandler = (
             readContest(test.finished_at ?? test.started_at, test.questions, test.answers)
           ),
           ...quizzes.map(readQuiz),
+          ...custom.flatMap(({ finished_at, questions, answers }) =>
+            readCustomQuiz(finished_at!, questions, answers)
+          ),
         ],
         (name) => names.includes(name),
         now(),
@@ -1209,14 +1278,19 @@ export const createHandler = (
     };
   };
 
-  const worksheetFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
-    const topics = readTopics(body.topics);
-    if (!topics) throw new Refusal(422, `Pick 1 to ${MOST_TOPICS} topics, and at most ${MOST_PROBLEMS} problems`);
+  /** Problems of the topics that someone picked, on paper or on screen. */
+  const readPick = async (body: Record<string, unknown>, most: number) => {
+    const topics = readTopics(body.topics, most);
+    if (!topics) throw new Refusal(422, `Pick 1 to ${MOST_TOPICS} topics, and at most ${most} problems`);
     const tricks = await store.tricks();
     // Hidden tricks are unfinished, or parts of a group.
     if (topics.some(({ name }) => tricks.get(name)?.hidden !== false))
       throw new Refusal(422, "One of these topics is gone. Please pick again");
-    const shuffled = body.shuffled === true;
+    return { topics, shuffled: body.shuffled === true, tricks };
+  };
+
+  const worksheetFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
+    const { topics, shuffled, tricks } = await readPick(body, MOST_PROBLEMS);
     const questions = makeWorksheet(tricks, topics, shuffled, canDraw(body.figures));
     return { account_id: user, subject: "worksheet", level: null, topics, shuffled, questions };
   };
@@ -1253,6 +1327,115 @@ export const createHandler = (
   const deletePrint = async (request: Request, user: string) => {
     const { id } = await readBody(request);
     await store.forgetPrint((await printOf(id, user)).id);
+    return { done: true };
+  };
+
+  const lastUse = ({ created_at, entries }: QuizSummary) => Date.parse(entries.at(0)?.started_at ?? created_at);
+
+  /** The one that was made or taken last comes first. */
+  const quizzes = async (user: string) => ({
+    quizzes: (await store.customQuizzesOf(user)).sort((a, b) => lastUse(b) - lastUse(a)).map(({ id, topics, shuffled, entries }) => ({
+      id,
+      topics,
+      shuffled,
+      taken: entries.map(({ id, started_at, finished_at, correct, length }) => ({
+        entry: id,
+        started_at,
+        finished: !!finished_at,
+        correct,
+        length,
+      })),
+    })),
+  });
+
+  const saveQuiz = async (request: Request, user: string, app: string | null) => {
+    const body = await readBody(request);
+    if (!(await memberOf(user, app))) throw new Refusal(402, "Custom quizzes are for members");
+    const { topics, shuffled } = await readPick(body, MOST_QUIZ_PROBLEMS);
+    if ((await store.customQuizzesOf(user)).length >= MOST_SAVED_QUIZZES)
+      throw new Refusal(409, `You have ${MOST_SAVED_QUIZZES} custom quizzes. Delete one to save another`);
+    return { id: (await store.addQuiz({ account_id: user, topics, shuffled })).id };
+  };
+
+  const quizFor = async (id: unknown, user: string) => {
+    const quiz = await store.quiz(readId(id));
+    if (quiz?.account_id !== user) throw new Refusal(404, "We can't find this quiz");
+    return quiz;
+  };
+
+  const startQuiz = async (request: Request, user: string, app: string | null) => {
+    const { id, figures } = await readBody(request);
+    const quiz = await quizFor(id, user);
+    const student = await store.studentOf(user);
+    let entry = student && (await store.openQuizEntry(quiz.id, student.id));
+    if (!entry) {
+      const member = await memberOf(user, app);
+      if (!member) throw new Refusal(402, "Custom quizzes are for members");
+      const dayAgo = now() - DAY_MS;
+      const today = (await store.customQuizzesOf(user)).flatMap(({ entries }) => entries)
+        .filter(({ started_at }) => Date.parse(started_at) > dayAgo);
+      if (today.length >= MOST_QUIZZES_A_DAY)
+        throw new Refusal(429, `You took ${MOST_QUIZZES_A_DAY} custom quizzes since yesterday. Come back tomorrow`);
+      const { topics, shuffled, tricks } = await readPick({ ...quiz }, MOST_QUIZ_PROBLEMS);
+      const questions = makeWorksheet(tricks, topics, shuffled, canDraw(figures));
+      await store.addQuizEntry({ quiz_id: quiz.id, student_id: member.id, questions });
+      // Also after two taps at once, when the first one made it.
+      entry = await store.openQuizEntry(quiz.id, member.id);
+      if (!entry) throw new Error("the new quiz is missing");
+    }
+    refuseUndrawn(entry.questions, figures, app);
+    return { entry: entry.id, answers: entry.answers, questions: withoutAnswers(entry.questions) };
+  };
+
+  const quizEntryFor = async (id: unknown, user: string) => {
+    const entry = await store.quizEntry(readId(id));
+    if (entry?.quiz.account_id !== user) throw new Refusal(404, "We can't find this quiz");
+    return entry;
+  };
+
+  const saveQuizAnswers = async (request: Request, user: string) => {
+    const body = await readBody(request);
+    const changes = readChanges(body);
+    for (let tries = 0; tries < MOST_SAVES; tries++) {
+      const entry = await quizEntryFor(body.entry, user);
+      if (entry.finished_at) throw new Refusal(409, "This quiz is over");
+      const answers = withChanges({ ...entry, subject: "quiz" }, changes);
+      if (await store.saveQuizAnswers(entry.id, entry.answers, answers)) return { saved: true };
+      // A second device saved something in between.
+    }
+    throw new Error("the answers keep changing");
+  };
+
+  const endQuiz = async (request: Request, user: string) => {
+    const body = await readBody(request);
+    const entry = await quizEntryFor(body.entry, user);
+    const changes = readChanges(body);
+    if (!entry.finished_at) {
+      const answers = withChanges({ ...entry, subject: "quiz" }, changes);
+      const { right } = gradeQuiz(entry.questions, answers);
+      await store.finishQuiz(entry.id, { answers, correct: right, finished_at: new Date(now()).toISOString() });
+    }
+    return { finished: true };
+  };
+
+  const reviewQuiz = async (url: URL, user: string) => {
+    const { finished_at, answers, quiz, questions } = await quizEntryFor(url.searchParams.get("entry"), user);
+    if (!finished_at) throw new Refusal(409, "This quiz isn't finished yet");
+    const known = await methods();
+    return {
+      quiz: quiz.id,
+      topics: quiz.topics,
+      ...gradeQuiz(questions, answers),
+      tricks: questions.map(({ name }) => name),
+      questions: questions.map(withoutNumbers),
+      answers,
+      solutions: questions.map((question) => solutionsFor(known, question)),
+    };
+  };
+
+  const deleteQuiz = async (request: Request, user: string) => {
+    const { id } = await readBody(request);
+    await store.forgetQuiz((await quizFor(id, user)).id);
     return { done: true };
   };
 
@@ -1296,6 +1479,13 @@ export const createHandler = (
       if (route === "POST /prints/delete") return reply(await deletePrint(request, user));
       if (route === "POST /prints/files") return reply(await savePrintFiles(request, user));
       if (route === "POST /prints") return reply(await makePrint(request, user));
+      if (route === "GET /quizzes") return reply(await quizzes(user));
+      if (route === "POST /quizzes") return reply(await saveQuiz(request, user, app));
+      if (route === "POST /quizzes/start") return reply(await startQuiz(request, user, app));
+      if (route === "POST /quizzes/save") return reply(await saveQuizAnswers(request, user));
+      if (route === "POST /quizzes/delete") return reply(await deleteQuiz(request, user));
+      if (route === "POST /quizzes/finish") return reply(await endQuiz(request, user));
+      if (route === "GET /quizzes/review") return reply(await reviewQuiz(url, user));
       throw new Refusal(404, "Not Found");
     } catch (error) {
       if (error instanceof Refusal) return reply({ detail: error.message }, error.status);

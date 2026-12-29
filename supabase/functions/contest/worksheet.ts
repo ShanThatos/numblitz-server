@@ -1,4 +1,4 @@
-// Puts together a worksheet to print: problems of the topics that someone picked, as many of each as
+// Puts together a worksheet to print, or a custom quiz on screen: problems of the topics that someone picked, as many of each as
 // they want. The problems are those of each topic's own quiz.
 
 import { generateQuiz, hasFigure, partsOf, type Trick } from "../problems/generator.ts";
@@ -18,7 +18,7 @@ export interface Topic {
 }
 
 /** The topics as they were sent, or null if they make no worksheet. */
-export const readTopics = (value: unknown): Topic[] | null => {
+export const readTopics = (value: unknown, most = MOST_PROBLEMS): Topic[] | null => {
   if (!Array.isArray(value) || !value.length || value.length > MOST_TOPICS) return null;
   const topics = value.map((x): Topic => ({ name: x?.name, count: x?.count }));
   const isFine = topics.every(({ name, count }) =>
@@ -26,7 +26,7 @@ export const readTopics = (value: unknown): Topic[] | null => {
   );
   const total = topics.reduce((sum, { count }) => sum + count, 0);
   const isOnce = new Set(topics.map(({ name }) => name)).size === topics.length;
-  return isFine && isOnce && total <= MOST_PROBLEMS ? topics : null;
+  return isFine && isOnce && total <= most ? topics : null;
 };
 
 const problemsOf = (
