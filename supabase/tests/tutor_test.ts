@@ -1,7 +1,7 @@
 // The tutor, with a store in memory and a stand-in for the AI model.
 
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
-import { givesAway, isSameAnswer, withoutChoices } from "../functions/tutor/answer.ts";
+import { givesAway, isSameAnswer, withoutChoices, withoutStepNumbers } from "../functions/tutor/answer.ts";
 import { draw, labelsIn, overlapsIn, wordsIn } from "../functions/tutor/drawing.ts";
 import { askOnce, type Claude, costOf, createClaude } from "../functions/tutor/anthropic.ts";
 import { toSvg } from "../functions/tutor/see.ts";
@@ -547,6 +547,12 @@ Deno.test("notices an answer that is given away", () => {
   // The student or the problem said it first.
   ok(!givesAway("Yes, 384/5", "384/5", "76.8"));
   ok(!givesAway("Yes, 47", "$47$", "is it 47?"));
+  // The number of a step is no answer.
+  const steps = "This is about **Divisors**:\n1. Find the primes.\n2. Multiply.";
+  ok(givesAway(steps, "2", ""));
+  ok(!givesAway(withoutStepNumbers(steps), "2", ""));
+  ok(givesAway(withoutStepNumbers(`${steps}\nSo it is 2.`), "2", ""));
+  same(withoutStepNumbers("1.5 is the half\n$2.$"), "1.5 is the half\n$2.$");
 });
 
 const drawn = (...lines: string[]) => draw({ about: "x", lines }).items;
