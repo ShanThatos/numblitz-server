@@ -195,6 +195,19 @@ Deno.test("asks one part of a trick at most twice in number sense, and once in g
   }
 });
 
+Deno.test("keeps the tricks of one idea as far apart as one trick", () => {
+  // Three of the tricks are about two squares, each with a page of its own.
+  const versions = VERSIONS.map((x) => x.kind === "kind_0" ? { ...x, kind: "two squares", chance: 1000 } : x);
+  let most = 0;
+  for (let run = 0; run < 50; run++) {
+    const plan = planTest(versions, new Set())!;
+    const places = plan.flatMap((x, i) => x?.kind === "two squares" ? [i] : []);
+    ok(places.every((x, i) => i === 0 || x - places[i - 1] > TRICK_GAP), "the idea came back too soon");
+    most = Math.max(most, new Set(places.map((x) => plan[x]!.trick)).size);
+  }
+  ok(most > 1, "only one of the tricks came");
+});
+
 Deno.test("asks only a few questions about a narrow idea", () => {
   // Half of the tricks are about bases, and asked more often than the others.
   const bases = VERSIONS.map((x) => ({ ...x, trick: `bases_${x.trick}`, kind: "bases", chance: 3000 }));

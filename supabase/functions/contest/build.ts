@@ -8,7 +8,8 @@
 //   chance, which was fitted to them.
 // - A trick comes at most MOST_USES times, each time in a harder version, and with at least TRICK_GAP
 //   questions between (MATH_TRICK_GAP in general math, which has fewer questions). Tricks that feel
-//   alike, such as times 25 and times 75, aren't close together either.
+//   alike, such as times 25 and times 75, aren't close together either. Tricks that share one idea
+//   (SHARED_KINDS) keep the distance of a single trick.
 // - One part of a trick comes at most once in general math, and in number sense twice, far apart.
 // - Each question of a kind makes another one of that kind less likely, and the narrow kinds, such as
 //   bases, have a limit.
@@ -86,6 +87,11 @@ const NEAR = 5;
 const SAME_KIND = 2;
 /** The kinds about a single idea, where a few questions are plenty. */
 const NARROW_KINDS = ["bases", "roman_numerals", "gcf_lcm"];
+/**
+ * One idea that several pages teach, so its tricks count as one: 47 × 53 and 24² - 16² are both
+ * (a - b)(a + b). Each page alone would bring its own questions, side by side.
+ */
+const SHARED_KINDS = ["two squares"];
 const PLAN_TRIES = 500;
 const QUESTION_TRIES = 200;
 /** Most versions ask in few ways, so another one has to come soon. */
@@ -192,6 +198,7 @@ const planOnce = (
     const near = (gap: number) => plan.slice(-gap).filter((x) => x !== null);
     const nearTricks = near(trickGap).map(({ trick }) => trick);
     const nearKinds = near(KIND_GAP).map(({ kind }) => kind);
+    const nearShared = near(trickGap).map(({ kind }) => kind).filter((kind) => SHARED_KINDS.includes(kind));
     const usesOf = (name: string) => uses.get(name)?.length ?? 0;
     const canComeBack = (part: string) => {
       const before = parts.get(part);
@@ -202,6 +209,7 @@ const planOnce = (
     const kindUses = (kind: string) => kinds.get(kind) ?? 0;
     const free = place.suited.filter((x) =>
       !nearTricks.includes(x.trick) && !nearKinds.includes(x.kind) &&
+      !nearShared.includes(x.kind) &&
       usesOf(x.trick) < mostUses &&
       (canDraw || !withDrawing.has(x)) &&
       (kindUses(x.kind) < mostNarrow || !NARROW_KINDS.includes(x.kind)) &&
@@ -210,10 +218,12 @@ const planOnce = (
     );
     if (!free.length) return null;
     const rested = free.filter(({ trick }) => !resting.has(trick));
+    const isNew = (x: Version) =>
+      !usesOf(x.trick) && !(SHARED_KINDS.includes(x.kind) && kindUses(x.kind));
     const chanceOf = (x: Version) =>
       (x.chance ?? USUAL_CHANCE) / SAME_KIND ** kindUses(x.kind) *
       (isLate && withDrawing.has(x) ? DRAWN_LATE : 1) *
-      (usesOf(x.trick) ? 1 : NEW_HERE) *
+      (isNew(x) ? NEW_HERE : 1) *
       (lastTricks.has(x.trick) ? 1 : NOT_IN_LAST) *
       (place.recentTricks.has(x.trick) ? 1 : NOT_NEAR);
     const version = pickByChance(rested.length ? rested : free, chanceOf, random);
