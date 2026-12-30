@@ -5,6 +5,7 @@
 //   GET  /contest/parent                      whether the account has the yes, or whom we asked
 //   POST /contest/parent/ask { email }        emails the parent a code, and a link that does the same. Once we know
 //                                             the parent's address, it goes there, whatever is sent
+//        or { is_adult }                    the same to the account's own address, for an adult who uses it alone
 //   POST /contest/parent/enter { id, code }   takes the code. None is needed where the email went to the address
 //                                             that a new account just signed in with
 //   GET  /contest/parent/allow?token=         which account asks. Says no yes, because mail programs open links
@@ -185,8 +186,10 @@ export const createParents = (
       if (yes.agreed) throw new Refusal(409, "A parent already gave permission");
       // Or else a student could make someone else the parent. A parent changes it with a code: /profile/parent.
       const body = await readBody(request);
-      const email = yes.parent_email?.toLowerCase() ?? readEmail(body.email);
       const is_adult = body.is_adult === true && !yes.parent_email;
+      // An adult confirms the account's own address, whatever is sent (the owner's wish, December 30, 2026).
+      const typed = is_adult ? yes.account_email?.toLowerCase() : readEmail(body.email);
+      const email = yes.parent_email?.toLowerCase() ?? typed;
       if (!email) throw new Refusal(422, "Check the email address");
       refuseTooMany(await store.requestsSent(account, email, ago(24 * HOUR_MS)));
       const [id, token] = [crypto.randomUUID(), crypto.randomUUID()];
