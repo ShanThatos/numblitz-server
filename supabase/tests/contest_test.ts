@@ -330,6 +330,7 @@ Deno.test("never makes a question multiple choice", () => {
   // The question alone doesn't say what to choose from.
   same(withoutChoices({ ...made, question: "Which is prime?", choices: ["$9$", "$7$"], answer: "B" }), null);
   same(withoutChoices(question("$4$")), question("$4$"));
+  same(withoutChoices(question("$.\\overline{135}$")), null);
 
   // A whole test, from tricks that are multiple choice in quizzes.
   const compare = "@var a = rand(2, 90)\n@textquestion Which is larger, $\\frac{{{a}}}{{97}}$ or $\\frac{{{a + 1}}}{{97}}$?\n" +

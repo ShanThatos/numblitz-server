@@ -201,6 +201,7 @@ export const CONCEPTS: Strategy[] = [
   [/sum of the (\d+)[a-z]{2} (?:triangular number )?and the (\d+)[a-z]{2} (triangular|square|pentagonal|hexagonal) number/, (_, m) =>
     ["polygon_sum", [m[1], m[2], String(["triangular", "square", "pentagonal", "hexagonal"].indexOf(m[3]) + 3)], `triangular number ${m[1]} + ${m[3]} number ${m[2]}`]],
   said("nth triangular number is NUM\\b", "polygon_which", (t) => `which triangular number is ${t}`),
+  [make("^first three digits after the decimal point in ANY"), (_, m) => ["first_digits", [m[1], "3"], `the first three digits of {${m[1]}} as a decimal`]],
   [make("^write ANY as a decimal\\. stop after four decimal places"), (_, m) => ["first_decimals", [m[1], "4"], `the first decimal places of {${m[1]}}`]],
   // Trades, plots and parallel lines
   [/^(one|\d+) [a-z]+ trades? for (\d+) [a-z]+, and (one|\d+) [a-z]+ trades? for (\d+) [a-z]+\..* for (\d+) [a-z]+/, (_, m) =>

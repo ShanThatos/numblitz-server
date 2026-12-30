@@ -11,6 +11,7 @@ Deno.test("reads the problems of the concept pages", () => {
   const cases: [string, string][] = [
     ["Write $\\frac{42}{70}$ in lowest terms.", "lowest_terms(42, 70)"],
     ["reduce 42/70", "lowest_terms(42, 70)"],
+    ["What are the first three digits after the decimal point in $\\frac{5}{37}$?", "first_digits(\\frac{5}{37}, 3)"],
     ["Write $\\frac{2}{7}$ with the denominator $63$. What is the numerator?", "with_denominator(2, 7, 63)"],
     ["Write $\\frac{4}{9}$ with the numerator $28$. What is the denominator?", "with_numerator(4, 9, 28)"],
     ["$18$ is what percent less than $24$?", "percent_less(18, 24)"],
