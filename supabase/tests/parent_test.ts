@@ -182,8 +182,9 @@ Deno.test("a parent decides on the page, only about their own students", async (
 Deno.test("an adult gets the same facts, and a code even for the address they signed in with", async () => {
   const { parents, post, mails, codeOf, refused, wait } = setUp();
   await parents.state(ID);
-  const { id, needs_code } = await parents.ask(post({ email: "maya@example.com", is_adult: true }), ID);
-  same(needs_code, true);
+  // Whatever address is sent, the code goes to the one that the account signs in with.
+  const { id, needs_code } = await parents.ask(post({ email: "friend@example.com", is_adult: true }), ID);
+  same([needs_code, mails[0].to], [true, "maya@example.com"]);
   match(mails[0].text, /as an adult who uses it alone/);
   match(mails[0].text, /Anthropic gets the chats/);
   ok(!mails[0].text.includes("/parent/allow"));
@@ -194,6 +195,7 @@ Deno.test("an adult gets the same facts, and a code even for the address they si
   await parents.sendConfirms();
   match(mails[1].text, /delete the tutor chats or the whole account/);
   ok(!mails[1].text.includes("your student"));
+  match(mails[1].text, /We save your name.*\n\nIn competitions.*\n\nThe tutor is Claude/);
 });
 
 Deno.test("an older yes gets the same second email, which claims no more than the parent said", async () => {
@@ -205,6 +207,7 @@ Deno.test("an older yes gets the same second email, which claims no more than th
   match(mails[0].text, /for Maya to take part in NumBlitz virtual competitions in number sense and general math\./);
   match(mails[1].text, /for Maya to use the AI math tutor on NumBlitz\./);
   for (const { text } of mails) match(text, /numblitz\.app\/parent\?link=/);
+  same(mails.map(({ text }) => [/others see/.test(text), /Anthropic/.test(text)]), [[true, false], [false, true]]);
 });
 
 Deno.test("sends the second emails a few at a time, and leaves emails for codes", async () => {

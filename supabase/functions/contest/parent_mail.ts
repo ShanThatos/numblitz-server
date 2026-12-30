@@ -3,7 +3,7 @@
 // one confirms the yes and says how to take it back.
 
 import { type Mail, write } from "./mail.ts";
-import type { Unconfirmed } from "./parent.ts";
+import type { AgreedTo, Unconfirmed } from "./parent.ts";
 
 const SITE = "https://numblitz.app";
 const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
@@ -11,6 +11,30 @@ const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
 /** How long the parent has to answer. A new account waits as long, and the database then deletes it. */
 export const DAYS_TO_ANSWER = 7;
 export const HOURS_OF_LINK = 48;
+
+/**
+ * What we save, who sees it and who gets it. In both emails: an iPhone that fills in the code can delete the
+ * first one (the owner saw it, December 30, 2026), and the FTC wants the second to have all of it again (COPPA
+ * FAQ, I.4). So nothing that a parent needs later may stand only in an email with a code.
+ */
+const factsOf = (isAdult: boolean, about: AgreedTo = "everything") => {
+  const work = {
+    everything: `answers, scores, and what ${isAdult ? "you" : "they"} send the AI math tutor`,
+    competitions: "answers and scores",
+    tutor: "what they send the AI math tutor",
+  }[about];
+  return [
+    isAdult
+      ? `We save your name, grade, email and work: ${work}. We use it only to run and improve NumBlitz.`
+      : `We save the student’s name, grade, sign-in email and work: ${work}. We use it, with your email, only to ` +
+        "run and improve NumBlitz.",
+    ...(about === "tutor" ? [] : ["In competitions, others see a first name and initial, the grade and the score."]),
+    ...(about === "competitions" ? [] : [
+      "The tutor is Claude, an AI by Anthropic. Anthropic gets the chats, photos and the tutor’s notes on how " +
+      `${isAdult ? "you learn" : "the student learns"}, but no name or email, and doesn’t train its AI with them.`,
+    ]),
+  ];
+};
 
 /** Everything the law wants a parent to know before the yes, so check it before making it shorter. */
 export const askParentMail = (
@@ -39,16 +63,8 @@ export const askParentMail = (
           : `${account} signed up for NumBlitz, a competition math website for grades 3 to 8, and gave us your ` +
             "email as their parent’s. ") +
           "We need a parent’s permission first. To give it, enter the code in NumBlitz, or use the link below.",
-      isAdult
-        ? "We save your name, grade, email and work: answers, scores, and what you send the AI math tutor. We use " +
-          "it only to run and improve NumBlitz."
-        : "We save the student’s name, grade, sign-in email and work: answers, scores, and what they send the AI " +
-          "math tutor. We use it, with your email, only to run and improve NumBlitz.",
-      "In competitions, others see a first name and initial, the grade and the score.",
-      "The tutor is Claude, an AI by Anthropic. Anthropic gets the chats, photos and the tutor’s notes on how " +
-      `${isAdult ? "you learn" : "the student learns"}, but no name or email, and doesn’t train its AI with them. ` +
-      "You can turn the tutor off and keep everything else.",
-      "Tomorrow we’ll email you a link to " +
+      ...factsOf(isAdult),
+      `You can turn the tutor off and keep everything else. Tomorrow we’ll email you all this again, with a link to ` +
       `${isAdult ? "a page where you can see your" : "your parent page. There you can see their"} progress, ` +
       "change these choices, or delete everything, at any time.",
       isWaiting
@@ -66,7 +82,7 @@ const AGREED_TO = {
   tutor: "use the AI math tutor on NumBlitz",
 };
 
-/** The confirming email, a day after the yes. */
+/** The confirming email, a day after the yes, with everything worth keeping. */
 export const confirmParentMail = (
   { name, email, is_adult: isAdult, agreed_to }: Omit<Unconfirmed, "account_id">,
   link: string,
@@ -82,6 +98,7 @@ export const confirmParentMail = (
         "With the link below, you can see your progress, turn the tutor or our emails off, and delete the tutor " +
         "chats or the whole account.",
         `It works for ${HOURS_OF_LINK} hours. After that, open it again and we’ll email you a new one.`,
+        ...factsOf(true),
         "If this wasn’t you, delete the account there, or reply to this email.",
       ]
       : [
@@ -89,6 +106,7 @@ export const confirmParentMail = (
       "On your parent page, you can see their progress, turn the tutor or our emails off, and delete the tutor " +
       "chats or the whole account.",
       `The link works for ${HOURS_OF_LINK} hours. After that, open it again and we’ll email you a new one.`,
+      ...factsOf(false, agreed_to),
       "If this wasn’t you, delete the account there, or reply to this email.",
     ],
     links: [[isAdult ? "Open your page" : "Open your parent page", `${SITE}/parent?link=${link}`], PRIVACY],
