@@ -46,6 +46,9 @@ export const names = (text: string, answer: string) => {
 /** A problem without its choices, (A) to (E). One of them is the answer, but naming it there says nothing. */
 export const withoutChoices = (problem: string) => problem.replace(/\(?\bA\)[^]*\bB\)[^]*\b[B-H]\)\s*\S+/, "");
 
+/** The tutor's words without the "1." before each step of a topic, which would look like the answer 1. */
+export const withoutStepNumbers = (said: string) => said.replace(/^\s*\d\.\s+/gm, "");
+
 /** Whether the student said it, in any form: 76.8 for 384/5. */
 export const says = (text: string, answer: string) =>
   names(text, answer) ||

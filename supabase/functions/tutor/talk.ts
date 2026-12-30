@@ -7,7 +7,7 @@
 // own thoughts belong to exactly those words, and it would cost much more.
 
 import type Anthropic from "npm:@anthropic-ai/sdk@1.25.0";
-import { givesAway, withoutChoices } from "./answer.ts";
+import { givesAway, withoutChoices, withoutStepNumbers } from "./answer.ts";
 import { type Claude, imageOf, jsonIn } from "./anthropic.ts";
 import { draw, type Figure, HOW_TO_DRAW, labelsIn, overlapsIn, readSketch, type Sketch, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
 import { askEngine, type Library, listOf } from "./library.ts";
@@ -336,7 +336,7 @@ export const converse = async (
     };
     // The student says the answer first. The model looks once more, because the same number can stand for something else.
     const known = talk.filter((x) => x.role === "user").map(textOf).filter((x) => !x.startsWith(UNSENT)).map(withoutChoices).join("\n");
-    const shown = [said.text, shows && labelsIn(shows)].filter(Boolean).join("\n");
+    const shown = [withoutStepNumbers(said.text), shows && labelsIn(shows)].filter(Boolean).join("\n");
     if (!isWarned && word("answer") && givesAway(shown, word("answer"), known)) {
       isWarned = true;
       console.log("the draft has the answer in it");
