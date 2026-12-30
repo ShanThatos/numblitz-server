@@ -298,10 +298,13 @@ const sentenceOf = (question: string) => {
 
 const LETTERS = "ABCDEFG";
 
-/** The same question with an answer to write, or null if it makes no sense without its choices. */
+/**
+ * How a number sense test asks a problem, or null if it can't: when it makes no sense without its
+ * choices, or when its answer is a repeating decimal, which nobody can type.
+ */
 export const withoutChoices = (problem: Problem): Problem | null => {
   const { question, choices, answer } = problem;
-  if (!choices) return problem;
+  if (!choices) return answer.includes("\\overline") ? null : problem;
   const right = choices[LETTERS.indexOf(answer)];
   if (!/^\$\\frac\{\d+\}\{\d+\}\$$/.test(right) || !choices.every((x) => question.includes(x)))
     return null;
