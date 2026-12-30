@@ -24,6 +24,7 @@ const MOST_MAILS_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
 /** Above this, codes come first: the free plan of our mail service sends 100 emails a day. */
 const BUSY_MAIL_DAY = 60;
+/** So that whoever opens the competitions doesn't wait long. */
 const CONFIRMS_AT_ONCE = 10;
 const HOUR_MS = 3_600_000;
 
@@ -45,6 +46,17 @@ export interface ParentsYes {
   is_adult: boolean;
 }
 
+/** The two older yeses, each to only one thing, come from iPhone apps up to 1.3.0. */
+export type AgreedTo = "everything" | "competitions" | "tutor";
+
+export interface Unconfirmed {
+  account_id: string;
+  email: string;
+  name: string | null;
+  is_adult: boolean;
+  agreed_to: AgreedTo;
+}
+
 export interface ParentsStudent {
   /** Of the account. */
   id: string;
@@ -52,11 +64,14 @@ export interface ParentsStudent {
   grade: number | null;
   topics: { done: number; all: number };
   tests: { title: string; taken_at: string; score: number }[];
-  tutor: { is_on: boolean; has_data: boolean };
+  /** `needs_yes` where a parent agreed only to competitions, so that the switch can't open it. */
+  tutor: { is_on: boolean; needs_yes: boolean; has_data: boolean };
   /** Null before there is a student who could compete. */
   mails: boolean | null;
   /** Whether they are an adult who uses the account alone. */
   is_adult: boolean;
+  /** Only the buyer can end that, at Apple. */
+  pays_apple: boolean;
 }
 
 export interface ParentStore {
@@ -81,8 +96,8 @@ export interface ParentStore {
   /** Saves the yes. False if the request is gone. */
   agree(request: string): Promise<boolean>;
   /** Yeses from a day ago or more without a second email, oldest first. */
-  unconfirmedParents(count: number): Promise<{ account_id: string; email: string; name: string | null; is_adult: boolean }[]>;
-  parentConfirmed(account: string, mail: string): Promise<void>;
+  parentsToConfirm(count: number): Promise<Unconfirmed[]>;
+  parentConfirmed(yes: Unconfirmed, mail: string): Promise<void>;
   addLink(link: { token: string; email: string; made_at: string }): Promise<void>;
   forgetLink(token: string): Promise<void>;
   linkWith(token: string): Promise<{ email: string; made_at: string } | null>;
@@ -260,14 +275,17 @@ export const createParents = (
       return await show(opened);
     },
 
-    /** The law wants a second email some time after the yes. This one has the link to the parent's page. */
+    /**
+     * The law wants a second email some time after the yes, also after an older one. This one has the link to
+     * the parent's page.
+     */
     async sendConfirms() {
       if (!mailer) return;
-      for (const { account_id, email, name, is_adult } of await store.unconfirmedParents(CONFIRMS_AT_ONCE)) {
-        const link = await newLink(email);
+      for (const yes of await store.parentsToConfirm(CONFIRMS_AT_ONCE)) {
+        const link = await newLink(yes.email);
         try {
-          const { id, today } = await mailer.send(confirmParentMail({ name, email, isAdult: is_adult }, link));
-          await store.parentConfirmed(account_id, id);
+          const { id, today } = await mailer.send(confirmParentMail(yes, link));
+          await store.parentConfirmed(yes, id);
           if (today >= BUSY_MAIL_DAY) return;
         } catch (error) {
           // One address that doesn't work must not hold up the others.

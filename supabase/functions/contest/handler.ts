@@ -7,9 +7,7 @@
 //   POST /contest/enter  { id, code }             takes the code: the parent's yes, or a sign-in
 //   POST /contest/student { name, grade }         saves who uses the account, once a parent said yes
 //   /contest/parent …                    a parent's yes to everything, and the parent's page: see parent.ts
-//   GET  /contest/permission?token=      whom the parent's email is about
 //   POST /contest/access { code }        gives the account the membership for free, until a date
-//   POST /contest/forget     { token }   the parent deletes the student and the account
 //   POST /contest/mail                   sends the reminders and results emails that are due
 //   POST /contest/make                   makes the questions of one contest that has none yet
 //   POST /contest/mail-stop?token=       the parent stops those two emails, and nothing else
@@ -69,7 +67,6 @@ import { gradeQuiz, gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, typ
 import { hashOf, HEADERS, readBody, readEmail, Refusal, reply } from "./http.ts";
 import {
   codeMail,
-  confirmMail,
   type Mail,
   type Mailer,
   MINUTES_TO_ENTER,
@@ -97,8 +94,6 @@ const MOST_CODES_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
 /** The free plan of our mail service sends 100 emails a day. Above this, the codes come first. */
 const BUSY_MAIL_DAY = 60;
-/** So that whoever opens the page doesn't wait long. */
-const CONFIRMS_AT_ONCE = 10;
 /** More than a day's worth on the free plan. The job that asks for them waits a minute at most. */
 const NEWS_AT_ONCE = 50;
 /** So that nobody can guess a code. */
@@ -155,17 +150,13 @@ export interface Student {
   name: string;
   grade: number;
   parent_email: string;
-  /** Sent to the parent only: whoever has it may delete the student and the account. */
-  token: string;
   /** When the parent said yes. */
   agreed_at: string;
-  /** The id of the second email, which goes out a day after the yes. */
-  confirm_mail: string | null;
 }
 
 export type NewStudent = Pick<
   Student,
-  "account_id" | "name" | "grade" | "parent_email" | "token" | "agreed_at"
+  "account_id" | "name" | "grade" | "parent_email" | "agreed_at"
 >;
 
 /** An email about a competition that is due: a reminder before it, or a note once results are out. */
@@ -338,7 +329,6 @@ export interface Store extends ParentStore {
   /** The newest ones, newest first. */
   contests(): Promise<Contest[]>;
   studentOf(user: string): Promise<Student | null>;
-  studentWith(token: string): Promise<Student | null>;
   /** Null if the account has a student already. */
   addStudent(student: NewStudent): Promise<Student | null>;
   /** Saves the name and grade of whoever uses the account, for competitions too. */
@@ -361,8 +351,6 @@ export interface Store extends ParentStore {
   forgetCode(id: string): Promise<void>;
   /** Deletes the codes sent before this time, with the names in them. */
   forgetCodes(before: string): Promise<void>;
-  /** Students whose parent agreed before this time and has no second email yet, oldest first. */
-  unconfirmed(before: string, count: number): Promise<Student[]>;
   /**
    * The next email that is due, marked as sent. The database decides, and has the switch that keeps
    * these emails off: see the migration `add_competition_mail` in numblitz-app.
@@ -378,10 +366,6 @@ export interface Store extends ParentStore {
   entryOf(contest: string, student: string): Promise<Entry | null>;
   membership(user: string): Promise<Membership>;
   useAccessCode(user: string, code: string): Promise<CodeUse>;
-  changeStudent(
-    id: string,
-    values: Pick<Student, "confirm_mail">,
-  ): Promise<void>;
   /** The next contest without questions. */
   unmade(): Promise<Pick<Contest, "id" | "subject" | "level"> | null>;
   versions(kind: TestKind): Promise<Version[]>;
@@ -695,26 +679,6 @@ export const createHandler = (
    */
   const forgetCodes = () => store.forgetCodes(new Date(now() - DAY_MS).toISOString());
 
-  /**
-   * The law wants a second email to the parent, some time after the yes. An hourly job asks for the
-   * list, so that these go out even when nobody opens the page.
-   */
-  const sendConfirms = async () => {
-    if (!mailer) return;
-    const before = new Date(now() - DAY_MS).toISOString();
-    for (const student of await store.unconfirmed(before, CONFIRMS_AT_ONCE)) {
-      try {
-        const { id, today } = await mailer.send(confirmMail(student));
-        await store.changeStudent(student.id, { confirm_mail: id });
-        if (today >= BUSY_MAIL_DAY) return;
-      } catch (error) {
-        // One address that doesn't work must not hold up the others.
-        console.error(error);
-        if (error instanceof OutOfMail) return;
-      }
-    }
-  };
-
   /** Few enough that codes can still go out: the database counts them, and `BUSY_MAIL_DAY` helps. */
   const sendNews = async () => {
     if (!mailer) return;
@@ -778,7 +742,7 @@ export const createHandler = (
   /** Works without signing in too, so that anyone can see what is coming. */
   const list = async (user: string | null, app: string | null) => {
     await forgetCodes().catch(console.error);
-    await sendConfirms().catch(console.error);
+    // An hourly job asks for the list, so that these go out even when nobody opens the page.
     await parents.sendConfirms().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
@@ -920,7 +884,6 @@ export const createHandler = (
         name: code.name,
         grade: code.grade,
         parent_email: code.email,
-        token: crypto.randomUUID(),
         agreed_at: new Date(now()).toISOString(),
       });
       student = added ?? (await store.studentOf(account));
@@ -935,23 +898,6 @@ export const createHandler = (
       throw new Refusal(403, "First a parent has to give permission");
     await store.saveStudent(user, student);
     return student;
-  };
-
-  const studentWith = async (token: unknown) => {
-    const student = await store.studentWith(readId(token));
-    if (!student) throw new Refusal(404, "This link no longer works");
-    return student;
-  };
-
-  const permission = async (url: URL) => {
-    const { name, grade } = await studentWith(url.searchParams.get("token"));
-    return { name, grade };
-  };
-
-  const forget = async (request: Request) => {
-    const student = await studentWith((await readBody(request)).token);
-    await store.forget(student);
-    return { forgotten: true };
   };
 
   const useAccessCode = async (request: Request, user: string) => {
@@ -1470,8 +1416,6 @@ export const createHandler = (
     const path = url.pathname.replace(/^\/(functions\/v1\/)?contest/, "").replace(/\/$/, "");
     const route = `${request.method} ${path}`;
     try {
-      if (route === "GET /permission") return reply(await permission(url));
-      if (route === "POST /forget") return reply(await forget(request));
       if (route === "GET /parent/allow") return reply(await parents.asking(url));
       if (route === "POST /parent/allow") return reply(await parents.allow(request));
       if (route === "GET /parent/page") return reply(await parents.page(url));

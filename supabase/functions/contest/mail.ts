@@ -1,8 +1,8 @@
-// The emails to parents. US law (COPPA) wants a parent's yes before a child takes part: the code in
-// the first email, typed on the website, and a second email later that says how to take it back.
+// The emails with codes and about competitions. Those about a parent's yes to everything are in
+// parent_mail.ts, with the second email that follows every yes.
 
 import { retry } from "../problems/retry.ts";
-import type { News, Student, Subject } from "./handler.ts";
+import type { News, Subject } from "./handler.ts";
 import { publicName } from "./names.ts";
 import { logQuota } from "./quota.ts";
 
@@ -118,26 +118,6 @@ export const signInMail = (email: string, { id, code }: SentCode): Mail =>
       "makes your account. Not you? Do nothing.",
     ],
     links: [["Privacy policy", PRIVACY]],
-  });
-
-export const confirmMail = (
-  { name, parent_email, token }: Pick<Student, "name" | "parent_email" | "token">,
-): Mail =>
-  write({
-    key: `confirm-${token}`,
-    to: parent_email,
-    subject: `${name} can compete on NumBlitz`,
-    paragraphs: [
-      `You gave permission for ${name} to take part in ${COMPETITIONS}. ` +
-      "You don't need to do anything.",
-      kept(name),
-      "If this wasn't you, or you changed your mind, you can take back your permission at any time by " +
-      "deleting the account. That deletes everything in it, quiz scores too.",
-    ],
-    links: [
-      [`Delete ${name.split(" ")[0]}'s account`, `${SITE}/tournament/permission?token=${token}`],
-      ["Privacy policy", PRIVACY],
-    ],
   });
 
 const inCentral = (iso: string, options: Intl.DateTimeFormatOptions) =>

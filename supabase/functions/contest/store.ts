@@ -30,6 +30,12 @@ import type { Quiz } from "./progress.ts";
 import { createRest, RequestError } from "./rest.ts";
 
 const STUDENTS = "tournament_students?select=*";
+/** Where each kind of a parent's yes is. */
+const YESES = {
+  everything: "parent_permissions",
+  competitions: "tournament_students",
+  tutor: "tutor_permissions",
+};
 
 const MOST_SETS = 500;
 /** Enough for the page. It must stay above the number that an account can make in a day. */
@@ -72,7 +78,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     contests: () =>
       read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),
-    studentWith: (token) => readOne<Student>(`${STUDENTS}&token=eq.${token}`),
     async addStudent(student) {
       const response = await send("tournament_students?on_conflict=account_id", {
         method: "POST",
@@ -99,10 +104,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     requestWith: (token) =>
       readOne(`parent_requests?select=id,account_id&token=eq.${token}&sent_at=gt.${daysAgo(DAYS_TO_ANSWER)}`),
     agree: async (request) => await (await send("rpc/agree_to_all", { method: "POST", body: { request } })).json(),
-    unconfirmedParents: async (most) =>
-      await (await send("rpc/unconfirmed_parents", { method: "POST", body: { most } })).json(),
-    parentConfirmed: (account, confirm_mail) =>
-      change(`parent_permissions?account_id=eq.${account}`, { confirm_mail }),
+    parentsToConfirm: async (most) =>
+      await (await send("rpc/parents_to_confirm", { method: "POST", body: { most } })).json(),
+    parentConfirmed: ({ account_id, agreed_to }, confirm_mail) =>
+      change(`${YESES[agreed_to]}?account_id=eq.${account_id}`, { confirm_mail }),
     addLink: async (body) => void (await send("parent_links", { method: "POST", body })),
     forgetLink: (token) => remove(`parent_links?token=eq.${token}`),
     linkWith: (token) => readOne(`parent_links?select=email,made_at&token=eq.${token}`),
@@ -181,10 +186,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     forgetCode: (id) => remove(`tournament_codes?id=eq.${id}`),
     forgetCodes: (before) => remove(`tournament_codes?sent_at=lt.${before}`),
-    unconfirmed: (before, count) =>
-      read<Student>(
-        `${STUDENTS}&confirm_mail=is.null&agreed_at=lt.${before}&order=agreed_at&limit=${count}`,
-      ),
     // Not tried again when the answer gets lost: an email that never goes out is better than two.
     claimNews: async () => {
       const response = await send("rpc/claim_competition_mail", { method: "POST", body: {} });
@@ -225,7 +226,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       });
       return (await response.json()) as CodeUse;
     },
-    changeStudent: (id, values) => change(`tournament_students?id=eq.${id}`, values),
     unmade: () =>
       readOne<Pick<Contest, "id" | "subject" | "level">>(
         "contests?select=id,subject:event,level&questions=is.null&order=opens_at,id&limit=1",

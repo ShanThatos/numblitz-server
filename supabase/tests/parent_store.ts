@@ -1,6 +1,6 @@
 // What parent.ts saves, in memory.
 
-import type { ParentsStudent, ParentStore } from "../functions/contest/parent.ts";
+import type { ParentsStudent, ParentStore, Unconfirmed } from "../functions/contest/parent.ts";
 
 const DAY = 24 * 3_600_000;
 
@@ -10,6 +10,8 @@ export const createParentStore = (now: () => number) => {
   const waiting = new Set<string>();
   const requests: (Parameters<ParentStore["addRequest"]>[0] & { tries: number })[] = [];
   const yeses = new Map<string, { email: string; at: number; mail: string | null; is_adult: boolean }>();
+  /** The older yeses, to only competitions or only the tutor, without their second email. */
+  const older: Unconfirmed[] = [];
   const links: Parameters<ParentStore["addLink"]>[0][] = [];
   const students = new Map<string, ParentsStudent>();
   const isYoung = ({ sent_at }: { sent_at: string }) => now() < Date.parse(sent_at) + 7 * DAY;
@@ -56,16 +58,24 @@ export const createParentStore = (now: () => number) => {
         grade: 5,
         topics: { done: 0, all: 90 },
         tests: [],
-        tutor: { is_on: true, has_data: true },
+        tutor: { is_on: true, needs_yes: false, has_data: true },
         mails: true,
         is_adult: found.is_adult,
+        pays_apple: false,
       });
       return true;
     },
-    unconfirmedParents: async (count) =>
-      [...yeses].filter(([, { at, mail }]) => !mail && at < now() - DAY).slice(0, count)
-        .map(([account_id, { email, is_adult }]) => ({ account_id, email, is_adult, name: "Maya Patel" })),
-    parentConfirmed: async (account, mail) => void (yeses.get(account)!.mail = mail),
+    parentsToConfirm: async (count) => [
+      ...older,
+      ...[...yeses].filter(([, { at, mail }]) => !mail && at < now() - DAY)
+        .map(([account_id, { email, is_adult }]) =>
+          ({ account_id, email, is_adult, name: "Maya Patel", agreed_to: "everything" }) as const
+        ),
+    ].slice(0, count),
+    parentConfirmed: async (yes, mail) => {
+      if (yes.agreed_to === "everything") yeses.get(yes.account_id)!.mail = mail;
+      else older.splice(older.indexOf(yes), 1);
+    },
     addLink: async (link) => void links.push(link),
     forgetLink: async (token) => remove(links, (x) => x.token === token),
     linkWith: async (token) => links.find((x) => x.token === token) ?? null,
@@ -78,5 +88,5 @@ export const createParentStore = (now: () => number) => {
     clearTutor: async (account) => void (students.get(account)!.tutor.has_data = false),
     forget: async ({ account_id }) => void (students.delete(account_id), yeses.delete(account_id)),
   };
-  return { store, accounts, waiting, requests, yeses, links };
+  return { store, accounts, waiting, requests, yeses, older, links };
 };
