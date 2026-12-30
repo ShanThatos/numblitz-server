@@ -1033,6 +1033,12 @@ const readSpread = (text: string): Reading | null => {
   };
 };
 
+/** x³ + y³ or x³ − y³, from x + y or x − y and the product xy. */
+const readCubes = (x: string, sign: string, y: string, known: string, product: string): Reading => ({
+  question: ask(sign === "+" ? "cubes_from_sum" : "cubes_from_difference", whole(known), whole(product)),
+  shown: minus(`${x} ${sign} ${y} = ${known}, ${x}${y} = ${product}, so ${x}^3 ${sign} ${y}^3 = ?`),
+});
+
 const READERS: Reader[] = [
   // Distances
   [/^(?:sum of the solutions|(?:larger|smaller) solution|solutions?)? ?(?:of|to)? ?\|([^|]*x[^|]*)\| ?(=) ?(\d+)$/, (m) => readAbsolute(m[1], m[2], m[3])],
@@ -1093,6 +1099,8 @@ const READERS: Reader[] = [
     question: ask(m[2] === "+" ? "squares_from_sum" : "squares_from_difference", whole(m[4]), whole(m[5])),
     shown: minus(`${m[1]} ${m[2]} ${m[3]} = ${m[4]}, ${m[1]}${m[3]} = ${m[5]}, so ${m[1]}^2 + ${m[3]}^2 = ?`),
   })],
+  [/([a-z]) ?([-+]) ?([a-z]) ?= ?(\d+)(?:,| and)+ \1\3 ?= ?(\d+)\b.*?\1 ?\^ ?3 ?\2 ?\3 ?\^ ?3/, (m) => readCubes(m[1], m[2], m[3], m[4], m[5])],
+  [/([a-z])([a-z]) ?= ?(\d+)(?:,| and)+ \1 ?([-+]) ?\2 ?= ?(\d+)\b.*?\1 ?\^ ?3 ?\4 ?\2 ?\^ ?3/, (m) => readCubes(m[1], m[4], m[2], m[5], m[3])],
   [/([a-z]) ?\^ ?2 ?- ?([a-z]) ?\^ ?2 ?= ?(\d+)(?:,| and)+ \1 ?([-+]) ?\2 ?= ?(\d+)/, (m) =>
     +m[5] ? {
       question: ask("other_factor", whole(m[3]), whole(m[5])),

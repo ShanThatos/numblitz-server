@@ -177,6 +177,8 @@ Deno.test("tells what is asked", () => {
     ["Two numbers add up to $15$. One is $7$ more than the other. What is the smaller number?",
       "sum_and_difference(15, 7, -1)"],
     ["If $a + b = 13$ and $ab = 40$, what is $a^2 + b^2$?", "squares_from_sum(13, 40)"],
+    ["If $x + y = 7$ and $xy = 5$, what is $x^3 + y^3$?", "cubes_from_sum(7, 5)"],
+    ["If $xy = 3$ and $x - y = 4$, what is $x^3 - y^3$?", "cubes_from_difference(4, 3)"],
     ["If $x^2 - y^2 = 63$ and $x + y = 21$, what is $x - y$?", "other_factor(63, 21)"],
     ["$2x^2 + kx - 15 = (2x + 3)(x - 5)$. What is $k$?", "expand(2, 3, 1, -5)"],
     ["(x+4)(x-9)", "expand(1, 4, 1, -9)"],
