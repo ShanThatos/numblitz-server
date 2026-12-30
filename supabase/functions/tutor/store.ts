@@ -48,19 +48,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       void (await retry(() => send("rpc/change_parent_email", { method: "POST", body: { account, email } }))),
     allowDeletion: async (account) =>
       void (await retry(() => send("rpc/allow_account_deletion", { method: "POST", body: { account } }))),
-    permissionWith: async (token) =>
-      (await (await retry(() => send("rpc/tutor_permission_with", { method: "POST", body: { token } }))).json())[0] ??
-        null,
-    async stop({ account_id }) {
-      // The permission last, so that the link still works if something goes wrong before.
-      await remove(`tutor_chats?account_id=eq.${account_id}`);
-      await remove(`tutor_notes?account_id=eq.${account_id}`);
-      await remove(`tutor_permissions?account_id=eq.${account_id}`);
-    },
-    unconfirmed: async (most) =>
-      (await send("rpc/unconfirmed_tutor_permissions", { method: "POST", body: { most } })).json(),
-    confirmed: (account, confirm_mail) =>
-      change(`tutor_permissions?account_id=eq.${account}`, { confirm_mail }),
     count: async (account) =>
       (await (await send("rpc/count_tutor_message", { method: "POST", body: { account } })).json())[0],
     mayTest: async () => await (await send("rpc/may_test_tutor", { method: "POST", body: {} })).json(),

@@ -1,13 +1,10 @@
-// A parent's yes to the tutor, which US law (COPPA) wants before a child uses it. It works like the
-// sign-up for competitions: a code by email, typed on the website or in the iPhone app, and a second email a day later that
-// says how to take the yes back. The yes to competitions doesn't cover the tutor, because it saves more
-// about a child and sends it to another company.
+// What a parent decides with a code by email, typed on the website or in the iPhone app: deleting the tutor's
+// data or the account, and changing the parent's address. Also the older yes to only the tutor, for iPhone apps
+// that don't know the one yes to everything (parent.ts of `contest`, which sends the second email for both).
 //
 //   POST /tutor/permission/code { email }     emails the code. A parent who signed up a student needs no
 //                                             address: the code goes to the one they gave us
 //   POST /tutor/permission/enter { id, code }
-//   GET  /tutor/permission?token=…            whose permission it is, for the link in the second email
-//   POST /tutor/permission/stop { token }     takes it back, and deletes the conversations, photos and note
 //   POST /tutor/clear/code                    emails that parent a code to delete all that the tutor has, so that
 //                                             no student can hide a chat alone (the owner's wish, December 2026)
 //   POST /tutor/clear/enter { id, code }      deletes it: all conversations, photos and the tutor's note
@@ -19,15 +16,14 @@
 //   POST /tutor/delete/code                   emails the parent a code to delete the account, so that no student does
 //                                             it alone (the owner's wish, December 2026)
 //   POST /tutor/delete/enter { id, code }     takes it. The app can then delete the account for some minutes
-//   POST /tutor/chores                        sends the second emails that are due
 
 import { hashOf, readEmail } from "../contest/http.ts";
 import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, RefusedMail, write } from "../contest/mail.ts";
 import { secureRandomInt } from "../problems/random.ts";
 
 /**
- * What a parent agreed to. When the tutor saves or shares more, or keeps it longer, raise this number here
- * and in `tutor_access_of`, which then asks every parent again.
+ * What a parent agreed to with this older yes. Raising it asks nobody again who gave the one yes to everything:
+ * see "Asking parents again" in contest/CLAUDE.md.
  */
 export const TERMS = 2;
 /** The database deletes older ones: see the migration `open_tutor_to_members` in numblitz-app. */
@@ -38,17 +34,12 @@ const SUPPORT = "support@numblitz.app";
 const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
 const MOST_CODES_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
-/** More than 60 emails in a day leave too little room for codes. */
-const BUSY_MAIL_DAY = 60;
-const CONFIRMS_AT_ONCE = 10;
 
 export interface Permission {
   account_id: string;
   parent_email: string;
-  /** Sent to the parent only: whoever has it may take the permission back. */
-  token: string;
-  /** The student's first name, or null when nobody told us. */
-  name: string | null;
+  terms: number;
+  agreed_at: string;
 }
 
 interface Parent {
@@ -65,7 +56,7 @@ export interface PermissionStore {
   /** Counts one more try. Null if the code is of another account, too old or tried too often. */
   tryCode(account: string, id: string): Promise<{ hash: string; email: string } | null>;
   /** Takes the place of an earlier one. */
-  addPermission(permission: Omit<Permission, "name"> & { terms: number; agreed_at: string }): Promise<void>;
+  addPermission(permission: Permission): Promise<void>;
   /** The address that gave the permission of this account. */
   parentOf(account: string): Promise<string | null>;
   /** For the tutor and competitions, whichever this account has. */
@@ -74,12 +65,6 @@ export interface PermissionStore {
   allowDeletion(account: string): Promise<void>;
   /** Deletes all conversations with their photos, and the note. What was used today still counts. */
   clear(account: string): Promise<void>;
-  permissionWith(token: string): Promise<Permission | null>;
-  /** With all conversations and photos of the account, and the note. */
-  stop(permission: Permission): Promise<void>;
-  /** Permissions from a day ago or more without a second email, oldest first. */
-  unconfirmed(count: number): Promise<Permission[]>;
-  confirmed(account: string, mail: string): Promise<void>;
 }
 
 const kept = (who: string) => [
@@ -198,23 +183,6 @@ export const newAddressMail = (email: string, { id, code }: { id: string; code: 
     links: [PRIVACY],
   });
 
-export const confirmPermissionMail = ({ name, parent_email, token }: Permission): Mail => {
-  const who = name ?? "your student";
-  return write({
-    key: `confirm-tutor-${token}`,
-    to: parent_email,
-    subject: `${name ?? "Your student"} can use the NumBlitz tutor`,
-    paragraphs: [
-      `You gave permission for ${who} to use the math tutor on NumBlitz, which is an AI. You don't need to do ` +
-      "anything.",
-      ...kept(who),
-      "If this wasn't you, or you changed your mind, you can take back your permission at any time. That " +
-      "closes the tutor and deletes its chats, photos and note.",
-    ],
-    links: [["Close the tutor", `${SITE}/tutor/permission?token=${token}`], PRIVACY],
-  });
-};
-
 export const createPermission = (
   store: PermissionStore,
   /** Null without a key for the mail service. */
@@ -293,7 +261,6 @@ export const createPermission = (
       await store.addPermission({
         account_id: account,
         parent_email,
-        token: crypto.randomUUID(),
         terms: TERMS,
         agreed_at: new Date(now()).toISOString(),
       });
@@ -351,34 +318,6 @@ export const createPermission = (
       await store.changeParent(account, email);
       await store.forgetCode(id).catch(console.error);
       return { email };
-    },
-
-    async show(token: string) {
-      const permission = await store.permissionWith(token);
-      if (!permission) throw refuse(404, "This link no longer works");
-      return { name: permission.name };
-    },
-
-    async stop(token: string) {
-      const permission = await store.permissionWith(token);
-      if (!permission) throw refuse(404, "This link no longer works");
-      await store.stop(permission);
-      return { stopped: true };
-    },
-
-    async sendConfirms() {
-      if (!mailer) return;
-      for (const permission of await store.unconfirmed(CONFIRMS_AT_ONCE)) {
-        try {
-          const { id, today } = await mailer.send(confirmPermissionMail(permission));
-          await store.confirmed(permission.account_id, id);
-          if (today >= BUSY_MAIL_DAY) return;
-        } catch (error) {
-          // One address that doesn't work must not hold up the others.
-          console.error(error);
-          if (error instanceof OutOfMail) return;
-        }
-      }
     },
   };
 };

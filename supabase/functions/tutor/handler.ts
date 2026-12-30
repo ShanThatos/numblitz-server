@@ -15,7 +15,7 @@
 // brings isn't answered there, and the answer has `new_chat` with what to ask in a new conversation.
 //
 // With a code from an email to the parent, all of it can be cleared at once, never one conversation (the owner's wish, December 2026). Deleting
-// the account does the same, and so does a parent who takes the permission back.
+// the account does the same, and so can a parent on their page (parent.ts of `contest`).
 //
 // Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
 // private.tutor_passes, which only someone who can write to the database can make, good for a day.
@@ -371,15 +371,6 @@ export const createHandler = (
         return answer ? reply(answer) : nothing();
       }
       const route = `${request.method} ${path}`;
-      if (route === "POST /chores") {
-        await permission.sendConfirms();
-        return reply({ done: true });
-      }
-      if (route === "GET /permission" || route === "POST /permission/stop") {
-        const token = request.method === "GET" ? url.searchParams.get("token") : (await readBody(request)).token;
-        if (!isId(token)) throw new Refusal(404, "This link no longer works");
-        return reply(await (request.method === "GET" ? permission.show(token) : permission.stop(token)));
-      }
       const user = await store.userId(request);
       // iPhone apps that sell the membership say "ios-store". In others, what was paid elsewhere may not
       // open anything (App Review Guideline 3.1.3(b)). `isMember` in contest/handler.ts has the same rule.

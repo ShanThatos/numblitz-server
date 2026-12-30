@@ -49,7 +49,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   let asked = 0;
   const mails: Mail[] = [];
   const codes = new Map<string, { id: string; account_id: string; email: string; hash: string; sent_at: string; tries: number }>();
-  const permissions = new Map<string, Permission & { confirm_mail?: string }>();
+  const permissions = new Map<string, Permission>();
   const changed: [account: string, email: string][] = [];
   const deletable: string[] = [];
   const SETUP = { teacher: "strong", instructions: "Teach." };
@@ -62,7 +62,7 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       const code = codes.get(id);
       return Promise.resolve(code?.account_id === account && code.tries++ < 5 ? code : null);
     },
-    addPermission: (given) => Promise.resolve(void permissions.set(given.account_id, { ...given, name: "Maya" })),
+    addPermission: (given) => Promise.resolve(void permissions.set(given.account_id, given)),
     parentOf: (account) => Promise.resolve(permissions.get(account)?.parent_email ?? null),
     changeParent: (account, parent_email) => {
       const found = permissions.get(account);
@@ -70,13 +70,6 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       return Promise.resolve(void changed.push([account, parent_email]));
     },
     allowDeletion: (account) => Promise.resolve(void deletable.push(account)),
-    permissionWith: (token) => Promise.resolve([...permissions.values()].find((x) => x.token === token) ?? null),
-    stop: ({ account_id }) => {
-      for (const [id, { user }] of chats) if (user === account_id) chats.delete(id);
-      return Promise.resolve(void permissions.delete(account_id));
-    },
-    unconfirmed: () => Promise.resolve([...permissions.values()].filter((x) => !x.confirm_mail)),
-    confirmed: (account, id) => Promise.resolve(void (permissions.get(account)!.confirm_mail = id)),
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     access: (user, countsPayment) => {
       if (user === PAID) return Promise.resolve({ ...NOBODY_YET, access: countsPayment ? "permission" as const : "member" as const });
@@ -287,7 +280,7 @@ Deno.test("clears everything at once, also while an answer is on its way", async
   let done = () => {};
   const until = new Promise<void>((resolve) => done = resolve);
   const { send, chats, notes, mails, permissions } = start([{ ...SAID, note: "Knows squares." }], { until, access: { [OWNER]: { name: "Maya" } } });
-  const sayYes = { account_id: OWNER, parent_email: "parent@x.test", token: "t", name: "Maya" };
+  const sayYes = { account_id: OWNER, parent_email: "parent@x.test", terms: 2, agreed_at: "2027-01-01T00:00:00Z" };
   notes.set(OWNER, "Knows cubes.");
   chats.set(CHILD, { id: CHILD, title: "Someone else's", messages: [], user: "other" });
   same((await send("/clear/code", {}, null)).status, 401);
@@ -721,9 +714,9 @@ Deno.test("a payment counts only where the membership is sold", async () => {
   same((await send("/say", { text: "12 x 12" }, PAID, undefined, "ios")).status, 402);
 });
 
-Deno.test("a member gets in with a parent's yes, and out when it is taken back", async () => {
+Deno.test("a member gets in with a parent's yes", async () => {
   const parent = { access: "permission" as const, parent_email: "parent@x.test", name: "Maya" };
-  const { send, mails, permissions, chats } = start([SAID], { access: { [CHILD]: parent } });
+  const { send, mails } = start([SAID], { access: { [CHILD]: parent } });
   same((await send("", undefined, CHILD)).body, parent);
   same((await send("/say", { text: "12 x 12" }, CHILD)).status, 403);
   // The parent's address is known, so the student can't name another.
@@ -739,17 +732,6 @@ Deno.test("a member gets in with a parent's yes, and out when it is taken back",
   // When the first answer got lost.
   same((await send("/permission/enter", { id, code }, CHILD)).body, { agreed: true });
   same((await send("/say", { text: "12 x 12" }, CHILD)).status, 200);
-
-  await send("/chores", {}, null);
-  await send("/chores", {}, null);
-  same([mails.length, mails[1].to], [2, "parent@x.test"]);
-  const { token } = permissions.get(CHILD)!;
-  ok(mails[1].text.includes(`/tutor/permission?token=${token}`));
-  same((await send(`/permission?token=${token}`, undefined, null)).body, { name: "Maya" });
-  same((await send("/permission/stop", { token }, null)).body, { stopped: true });
-  same(chats.size, 0);
-  same((await send("", undefined, CHILD)).body.access, "permission");
-  same((await send("/permission/stop", { token }, null)).status, 404);
 });
 
 Deno.test("no code opens a tutor that a parent had turned off", async () => {

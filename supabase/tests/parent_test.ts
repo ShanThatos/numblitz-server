@@ -3,6 +3,7 @@
 import { deepStrictEqual as same, match, ok } from "node:assert/strict";
 import { Refusal } from "../functions/contest/http.ts";
 import type { Mail } from "../functions/contest/mail.ts";
+import { OutOfMail } from "../functions/contest/mail.ts";
 import { createParents } from "../functions/contest/parent.ts";
 import { createParentStore } from "./parent_store.ts";
 
@@ -16,7 +17,13 @@ const setUp = () => {
   const kept = createParentStore(now);
   kept.accounts.set(ID, { email: "maya@example.com", made: time });
   const mails: Mail[] = [];
-  const mailer = { send: (mail: Mail) => Promise.resolve({ id: `mail ${mails.push(mail)}`, today: mails.length }) };
+  const mailbox = { isFull: false, today: 0 };
+  const mailer = {
+    send: (mail: Mail) =>
+      mailbox.isFull
+        ? Promise.reject(new OutOfMail("daily_quota_exceeded"))
+        : Promise.resolve({ id: `mail ${mails.push(mail)}`, today: ++mailbox.today }),
+  };
   const readId = (value: unknown) => {
     if (typeof value !== "string") throw new Refusal(422, "An id is missing");
     return value;
@@ -36,7 +43,7 @@ const setUp = () => {
   const codeOf = (mail: Mail) => /Your code is (\d{6})/.exec(mail.text)![1];
   const linkOf = (mail: Mail) => /\?(?:link|token)=(\S+)/.exec(mail.text)![1];
   return {
-    ...kept, parents, mails, post, at, refused, codeOf, linkOf,
+    ...kept, parents, mails, mailbox, post, at, refused, codeOf, linkOf,
     wait: (ms: number) => void (time += ms),
     ask: (email = "mom@example.com") => parents.ask(post({ email }), ID),
     /** A parent who agreed, and the link to their page from the email a day later. */
@@ -163,8 +170,8 @@ Deno.test("a parent decides on the page, only about their own students", async (
   const { agree, parents, post, refused, yeses } = setUp();
   const link = await agree();
   const change = async (what: object) => (await parents.change(post({ link, student: ID, ...what }))).students[0];
-  same((await change({ tutor: false })).tutor, { is_on: false, has_data: true });
-  same((await change({ clear_tutor: true })).tutor, { is_on: false, has_data: false });
+  same((await change({ tutor: false })).tutor, { is_on: false, needs_yes: false, has_data: true });
+  same((await change({ clear_tutor: true })).tutor, { is_on: false, needs_yes: false, has_data: false });
   same((await change({ mails: false })).mails, false);
   same(await refused(change({})), 422);
   same(await refused(parents.change(post({ link, student: "another", tutor: true }))), 404);
@@ -187,4 +194,33 @@ Deno.test("an adult gets the same facts, and a code even for the address they si
   await parents.sendConfirms();
   match(mails[1].text, /delete the tutor chats or the whole account/);
   ok(!mails[1].text.includes("your student"));
+});
+
+Deno.test("an older yes gets the same second email, which claims no more than the parent said", async () => {
+  const { parents, mails, older } = setUp();
+  const yes = { account_id: ID, email: "mom@example.com", name: "Maya Patel", is_adult: false };
+  older.push({ ...yes, agreed_to: "competitions" }, { ...yes, agreed_to: "tutor" });
+  for (let i = 0; i < 2; i++) await parents.sendConfirms();
+  same([mails.length, older.length], [2, 0]);
+  match(mails[0].text, /for Maya to take part in NumBlitz virtual competitions in number sense and general math\./);
+  match(mails[1].text, /for Maya to use the AI math tutor on NumBlitz\./);
+  for (const { text } of mails) match(text, /numblitz\.app\/parent\?link=/);
+});
+
+Deno.test("sends the second emails a few at a time, and leaves emails for codes", async () => {
+  const { parents, mails, mailbox, older, links } = setUp();
+  for (let i = 0; i < 25; i++)
+    older.push({ account_id: `x${i}`, email: `x${i}@b.co`, name: null, is_adult: false, agreed_to: "competitions" });
+  await parents.sendConfirms();
+  same(mails.length, 10);
+  mailbox.today = 57;
+  await parents.sendConfirms();
+  same(mails.length, 13);
+  mailbox.isFull = true;
+  await parents.sendConfirms();
+  // A link that no email brought is forgotten.
+  same([mails.length, links.length], [13, 13]);
+  Object.assign(mailbox, { isFull: false, today: 0 });
+  for (let i = 0; i < 3; i++) await parents.sendConfirms();
+  same([mails.length, older.length], [25, 0]);
 });

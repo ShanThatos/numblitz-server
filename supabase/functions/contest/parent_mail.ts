@@ -3,6 +3,7 @@
 // one confirms the yes and says how to take it back.
 
 import { type Mail, write } from "./mail.ts";
+import type { Unconfirmed } from "./parent.ts";
 
 const SITE = "https://numblitz.app";
 const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
@@ -58,9 +59,16 @@ export const askParentMail = (
     links: isAdult ? [PRIVACY] : [["Give permission", `${SITE}/parent/allow?token=${token}`], PRIVACY],
   });
 
+/** What each yes was for. This email may not claim more. */
+const AGREED_TO = {
+  everything: "use NumBlitz and its AI math tutor",
+  competitions: "take part in NumBlitz virtual competitions in number sense and general math",
+  tutor: "use the AI math tutor on NumBlitz",
+};
+
 /** The confirming email, a day after the yes. */
 export const confirmParentMail = (
-  { name, email, isAdult }: { name: string | null; email: string; isAdult: boolean },
+  { name, email, is_adult: isAdult, agreed_to }: Omit<Unconfirmed, "account_id">,
   link: string,
 ): Mail => {
   const [who] = (name ?? "Your student").split(" ");
@@ -77,7 +85,7 @@ export const confirmParentMail = (
         "If this wasn’t you, delete the account there, or reply to this email.",
       ]
       : [
-      `You gave permission for ${name ? who : "your student"} to use NumBlitz and its AI math tutor. You don’t need to do anything.`,
+      `You gave permission for ${name ? who : "your student"} to ${AGREED_TO[agreed_to]}. You don’t need to do anything.`,
       "On your parent page, you can see their progress, turn the tutor or our emails off, and delete the tutor " +
       "chats or the whole account.",
       `The link works for ${HOURS_OF_LINK} hours. After that, open it again and we’ll email you a new one.`,

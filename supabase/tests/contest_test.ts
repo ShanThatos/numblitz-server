@@ -846,9 +846,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     name,
     grade: 5,
     parent_email: `${account_id}@example.com`,
-    token: id(n + 50),
     agreed_at: contest.opens_at,
-    confirm_mail: "mail 0",
   });
   const students = [student(11, "ann", "Maya Patel"), student(12, "bob", "Leo")];
   const accounts = new Map([["ann@example.com", "ann"], ["bob@example.com", "bob"]]);
@@ -898,11 +896,9 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     contests: () => Promise.resolve([contest, ...others]),
     studentOf: (user) =>
       Promise.resolve(structuredClone(students.find((x) => x.account_id === user) ?? null)),
-    studentWith: (token) =>
-      Promise.resolve(structuredClone(students.find((x) => x.token === token) ?? null)),
     addStudent: (values) => {
       if (students.some((x) => x.account_id === values.account_id)) return Promise.resolve(null);
-      const added = { ...values, confirm_mail: null, id: id(20 + students.length) };
+      const added = { ...values, id: id(20 + students.length) };
       students.push(added);
       return Promise.resolve(added);
     },
@@ -935,10 +931,6 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       return Promise.resolve(true);
     },
     forgetCode: (id) => Promise.resolve(void codes.splice(codes.findIndex((x) => x.id === id), 1)),
-    unconfirmed: (before, count) =>
-      Promise.resolve(
-        structuredClone(students.filter((x) => !x.confirm_mail && x.agreed_at < before).slice(0, count)),
-      ),
     forgetCodes: (before) => {
       const kept = codes.filter((x) => x.sent_at >= before);
       return Promise.resolve(void codes.splice(0, codes.length, ...kept));
@@ -969,8 +961,6 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       if (access.use === "used") free.set(user, contest.results_at);
       return Promise.resolve(access.use);
     },
-    changeStudent: (id, values) =>
-      Promise.resolve(void Object.assign(students.find((x) => x.id === id)!, values)),
     recentTests: () => Promise.resolve([]),
     unmade: () => Promise.resolve(made ? null : contest),
     versions: (kind) => {
@@ -1439,18 +1429,6 @@ Deno.test("signs a student up with a code from the parent's email", async () => 
   same(names.get("dana"), { name: "Mary Ann Smith", grade: 4 });
   same((await start("dana")).status, 200);
   same((await call("dana", "/code", signUp)).status, 409);
-
-  // The second email goes out a day later, once.
-  same(mails.length, 1);
-  wait(24 * HOUR + 1);
-  for (let i = 0; i < 2; i++) await call(null, "");
-  same([mails.length, mails[1].to], [2, "dana@example.com"]);
-  ok(mails[1].text.includes("Delete Mary's account: "));
-  const token = /token=([\w-]+)/.exec(mails[1].text)![1];
-  same((await call(null, `/permission?token=${token}`)).body, { name: "Mary Ann Smith", grade: 4 });
-  same((await call(null, "/forget", { token })).status, 200);
-  same([students.length, accounts.has("dana@example.com")], [2, false]);
-  same((await call(null, `/permission?token=${token}`)).status, 404);
 });
 
 Deno.test("keeps the account of someone who signed in before signing up", async () => {
@@ -1572,27 +1550,6 @@ Deno.test("says when no more emails can go out today, and doesn't count that cod
   same(codes, []);
   mailbox.isFull = false;
   same([(await send()).status, mails.length], [200, 1]);
-});
-
-Deno.test("sends the second emails a few at a time, and leaves emails for codes", async () => {
-  const { call, mailbox, mails, students, wait } = setUp();
-  for (let i = 0; i < 25; i++) {
-    students.push({ ...students[0], id: id(200 + i), account_id: `x${i}`, confirm_mail: null });
-  }
-  await call(null, "");
-  same(mails.length, 0);
-  wait(24 * HOUR + 1);
-  await call(null, "");
-  same(mails.length, 10);
-  mailbox.today = 57;
-  await call(null, "");
-  same(mails.length, 13);
-  mailbox.isFull = true;
-  await call(null, "");
-  mailbox.isFull = false;
-  mailbox.today = 0;
-  for (let i = 0; i < 3; i++) await call(null, "");
-  same([mails.length, students.filter((x) => !x.confirm_mail).length], [25, 0]);
 });
 
 Deno.test("sends an email again when too many go out at once, but not when it is refused", async () => {
