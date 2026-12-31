@@ -451,7 +451,7 @@ const readId = (value: unknown) => {
 type Changes = Map<number, string>;
 
 const readChanges = ({ changes, answers }: Record<string, unknown>): Changes => {
-  // Pages opened before January 2027 send all answers in order, and "" or "$$" for a skipped one.
+  // Pages opened before January 2027 and the iPhone app 1.2.0 send all answers in order, and "" or "$$" for a skipped one.
   const entries: [string, unknown][] = Array.isArray(answers)
     ? answers.map((x, i): [string, unknown] => [i.toString(), x])
       .filter(([, x]) => typeof x !== "string" || isAnswered(x))
@@ -504,8 +504,8 @@ const withSeconds = (
 
 /**
  * What people paid for doesn't count in iPhone apps that say "ios": Apple allows that only if the app
- * sells it too (App Review Guideline 3.1.3(b)), and those don't. The first version that sells it must
- * say "ios-store". Free access counts everywhere.
+ * sells it too (App Review Guideline 3.1.3(b)), and those don't. Versions that can sell it, from 1.4.0
+ * on, say "ios-store". Free access counts everywhere.
  */
 const isMember = ({ free_until, paid_until }: Membership, app: string | null) =>
   !!free_until || (!!paid_until && app !== "ios");
@@ -800,6 +800,7 @@ export const createHandler = (
     try {
       await to.send(mail);
     } catch (error) {
+      if (error instanceof RefusedMail) throw new Refusal(422, "We can't email this address. Check it");
       if (!(error instanceof OutOfMail)) throw error;
       console.error(error.message);
       const midnight = new Date(Math.ceil(now() / DAY_MS) * DAY_MS);

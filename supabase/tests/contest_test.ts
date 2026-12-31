@@ -1648,6 +1648,13 @@ Deno.test("names the day once when a competition is on one day", async () => {
   ok(mails[0].text.includes("from Friday, February 19, 9 AM to 4:20 PM Central Time. It takes"));
 });
 
+Deno.test("says at sign-in when an address can't get mail", async () => {
+  const { call, mailbox } = setUp();
+  mailbox.refuses = "a@b.co";
+  const { status, body } = await call(null, "/code", { email: "a@b.co" });
+  same([status, body.detail], [422, "We can't email this address. Check it"]);
+});
+
 Deno.test("leaves emails for codes, and tries only what can still arrive again", async () => {
   const { call, mailbox, mails, news } = setUp();
   const send = () => call(null, "/mail", {});

@@ -18,7 +18,7 @@
 
 import { secureRandomInt } from "../problems/random.ts";
 import { hashOf, readBody, readEmail, Refusal } from "./http.ts";
-import { type Mail, type Mailer, OutOfMail, RefusedMail } from "./mail.ts";
+import { type Mail, type Mailer, OutOfMail } from "./mail.ts";
 import { askParentMail, confirmParentMail, HOURS_OF_LINK, parentLinkMail } from "./parent_mail.ts";
 
 const MOST_MAILS_A_DAY = 5;
@@ -47,7 +47,7 @@ export interface ParentsYes {
   is_adult: boolean;
 }
 
-/** The two older yeses, each to only one thing, come from iPhone apps up to 1.3.0. */
+/** The two older yeses, each to only one thing, come from iPhone apps up to 1.4.0. */
 export type AgreedTo = "everything" | "competitions" | "tutor";
 
 export interface Unconfirmed {
@@ -117,7 +117,7 @@ export const createParents = (
   store: ParentStore,
   /** Null without a key for the mail service. */
   mailer: Mailer | null,
-  /** Sends one, and says so if there can be no more today. */
+  /** Sends one, and says so if the address is refused or there can be no more today. */
   sendMail: (to: Mailer, mail: Mail) => Promise<void>,
   readId: (value: unknown) => string,
   now: () => number,
@@ -140,12 +140,7 @@ export const createParents = (
 
   const send = async (mail: Mail) => {
     if (!mailer) throw new Refusal(403, "We can't send emails right now");
-    try {
-      await sendMail(mailer, mail);
-    } catch (error) {
-      if (error instanceof RefusedMail) throw new Refusal(422, "We can't email this address. Check it");
-      throw error;
-    }
+    await sendMail(mailer, mail);
   };
 
   const newLink = async (email: string) => {
