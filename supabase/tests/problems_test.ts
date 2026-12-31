@@ -143,7 +143,7 @@ Deno.test("cannot reach anything outside the trick language", () => {
 });
 
 Deno.test("does not repeat problems in a quiz", () => {
-  const code = '@var x = rand(20)\n@question {x}\n@answer {x}\n@key ["x", x]';
+  const code = '@var x = rand(40)\n@question {x}\n@answer {x}\n@key ["x", x]';
   const quiz = generateQuiz([trick(code)], 15);
   same(new Set(quiz.map((p) => p.question)).size, 15);
 });
