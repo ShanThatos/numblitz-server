@@ -1554,8 +1554,7 @@ const readArithmetic = (text: string): Shown | null => {
       level: 3,
     };
   };
-  const product = (): Shown | null => {
-    let left = power();
+  const product = (left = power()): Shown | null => {
     while (left) {
       const sign = take("*", "÷", "/") ?? (tokens[at] === "(" ? "*" : null);
       if (!sign) return left;
@@ -1565,10 +1564,14 @@ const readArithmetic = (text: string): Shown | null => {
     }
     return left;
   };
-  /** Only at the start, or in brackets: "-6 + 4", "5 × (-3)". */
+  /** Only at the start, or in brackets: "-6 + 4", "5 × (-3)". In "-2^2" only the 2 is squared. */
   const negative = (): Shown | null => {
     const number = tokens[at];
-    if (typeof number !== "object" || tokens[at + 1] === "^") return null;
+    if (typeof number !== "object") return null;
+    if (tokens[at + 1] === "^") {
+      const raised = power();
+      return raised && product({ part: ask("opposite", raised.part), shown: `−${raised.shown}`, level: 3 });
+    }
     tokens[at] = { value: number.value.neg(), shown: `−${number.shown}` };
     return product();
   };
@@ -1603,7 +1606,7 @@ const firstStep = (question: Question): Question => {
     if (part.parts.every((x) => x instanceof Num)) ready.push(part);
   };
   look(question);
-  const order = [["power", "factorial"], ["times", "divide"], ["plus", "minus"]];
+  const order = [["power", "factorial"], ["opposite"], ["times", "divide"], ["plus", "minus"]];
   for (const kinds of order) {
     const step = ready.find(({ kind }) => kinds.includes(kind));
     if (step) return step;
