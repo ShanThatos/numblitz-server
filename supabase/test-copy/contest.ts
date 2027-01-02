@@ -2,12 +2,13 @@ import { createHandler } from "../functions/contest/handler.ts";
 import type { Mailer } from "../functions/contest/mail.ts";
 import { createRest } from "../functions/contest/rest.ts";
 import { createStore } from "../functions/contest/store.ts";
+import { readSecretKey } from "../functions/problems/secret_key.ts";
 import { copyUrl } from "./guard.ts";
 
 const CODE = "000000";
 const url = copyUrl();
-const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const { change } = createRest(url, serviceKey);
+const secretKey = readSecretKey();
+const { change } = createRest(url, secretKey);
 
 const mailer: Mailer = {
   async send({ key }) {
@@ -21,4 +22,4 @@ const mailer: Mailer = {
   },
 };
 
-Deno.serve(createHandler(createStore(url, serviceKey), mailer));
+Deno.serve(createHandler(createStore(url, secretKey), mailer));

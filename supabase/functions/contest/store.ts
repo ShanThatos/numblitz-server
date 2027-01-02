@@ -53,8 +53,8 @@ type VersionRow = Pick<Version, "trick" | "version" | "kind" | "ideas"> & {
   range: [number, number];
 };
 
-export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const { send, read, readAll, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
+export const createStore = (supabaseUrl: string, secretKey: string): Store => {
+  const { send, read, readAll, readOne, change, remove, auth, userId } = createRest(supabaseUrl, secretKey);
   const add = async <Row>(table: string, body: unknown) => {
     const response = await send(table, { method: "POST", body, prefer: "return=representation" });
     return ((await response.json()) as Row[])[0];

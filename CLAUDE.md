@@ -13,6 +13,7 @@ This file and those in the folders say how to work here. The business rules, suc
 
 ## The Edge Function
 
+- Every function reads the database's secret key with `readSecretKey` and sends it only as `apikey`, never as `Authorization`: Supabase's newer keys aren't sign-ins.
 - **Merging does not deploy it.** After merging, deploy with the Supabase connector: function `problems`, entrypoint `index.ts`, `verify_jwt` off because installed apps send no key. Then take a quiz on the live site.
 - Always change it here first, so that this repo matches what is live.
 - `supabase/functions/problems/TRICKS.md` explains the language that tricks are written in, with its drawings, solutions and kinds of questions.

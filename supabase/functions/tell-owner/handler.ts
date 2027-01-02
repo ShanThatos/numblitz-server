@@ -5,7 +5,7 @@ import { logQuota } from "../contest/quota.ts";
 
 interface Keys {
   supabaseUrl: string;
-  serviceKey: string;
+  secretKey: string;
   mailKey: string;
 }
 
@@ -22,13 +22,12 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const answer = (status: number, result: string) => Response.json({ result }, { status });
 
-export const createHandler = ({ supabaseUrl, serviceKey, mailKey }: Keys, send = fetch) => {
+export const createHandler = ({ supabaseUrl, secretKey, mailKey }: Keys, send = fetch) => {
   const database = async (method: string, path: string, body: unknown) => {
     const response = await send(`${supabaseUrl}/rest/v1/${path}`, {
       method,
       headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+        apikey: secretKey,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
