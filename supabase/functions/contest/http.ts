@@ -1,3 +1,5 @@
+import { LIVE_COMMIT } from "../problems/commit.ts";
+
 export class Refusal extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -9,6 +11,7 @@ export const HEADERS = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Cache-Control": "no-store",
+  "X-Commit": LIVE_COMMIT,
 };
 export const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
 
