@@ -23,7 +23,7 @@ const PRICES = {
   commonDenominator: 1.5,
   rememberDigit: 0.15,
   spotNumber: 0.3,
-  keepPlace: 2,
+  keepPlace: 3,
   nextAction: 0.25,
 };
 
