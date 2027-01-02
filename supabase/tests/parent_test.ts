@@ -1,5 +1,3 @@
-// The parent's one yes and the parent's page, with a store in memory.
-
 import { deepStrictEqual as same, match, ok } from "node:assert/strict";
 import { Refusal } from "../functions/contest/http.ts";
 import type { Mail } from "../functions/contest/mail.ts";
@@ -8,7 +6,6 @@ import { createParents } from "../functions/contest/parent.ts";
 import { createParentStore } from "./parent_store.ts";
 
 const HOUR = 3_600_000;
-/** Stands for any id, which must look like one. */
 const ID = "00000000-0000-4000-8000-000000000001";
 
 const setUp = () => {
@@ -46,7 +43,6 @@ const setUp = () => {
     ...kept, parents, mails, mailbox, post, at, refused, codeOf, linkOf,
     wait: (ms: number) => void (time += ms),
     ask: (email = "mom@example.com") => parents.ask(post({ email }), ID),
-    /** A parent who agreed, and the link to their page from the email a day later. */
     agree: async () => {
       const { id } = await parents.ask(post({ email: "mom@example.com" }), ID);
       await parents.enter(post({ id, code: codeOf(mails.at(-1)!) }), ID);
@@ -69,7 +65,6 @@ Deno.test("a new account waits until the parent's code comes", async () => {
   same(await refused(parents.enter(post({ id, code }), "someone else")), 410);
   ok(waiting.has(ID));
   same(await parents.enter(post({ id, code }), ID), { agreed: true });
-  // The same code again, when the first answer got lost.
   same(await parents.enter(post({ id, code }), ID), { agreed: true });
   same([waiting.has(ID), requests.length], [false, 0]);
   same(await parents.state(ID), { state: "agreed", email: "mom@example.com", waits: false, is_adult: false });
@@ -88,7 +83,6 @@ Deno.test("the first email says what the law wants", async () => {
     /others see a first name and initial/, /Anthropic/, /turn the tutor off and keep everything else/,
     /numblitz\.app\/privacy/, /parent\/allow\?token=/, /delete both email addresses within 7 days/,
   ]) match(text, words);
-  // An older account stays without an answer, so the email must not say otherwise.
   const old = setUp();
   old.accounts.set(ID, { email: "maya@example.com", made: 0 });
   await old.ask();
@@ -101,7 +95,6 @@ Deno.test("whoever just signed in with the parent's address types no second code
   const { id, needs_code } = await ask("Maya@Example.com ");
   same(needs_code, false);
   wait(25 * HOUR);
-  // Later the account could be left open on a shared computer.
   same(await refused(parents.enter(post({ id }), ID)), 422);
   wait(-25 * HOUR);
   same(await parents.enter(post({ id }), ID), { agreed: true });
@@ -159,7 +152,6 @@ Deno.test("the page opens from the second email for 48 hours, and then emails a 
   same(await parents.sendLink(post({ link })), { sent: true });
   same(mails.at(-1)!.to, "mom@example.com");
   ok(await parents.page(at(`link=${linkOf(mails.at(-1)!)}`)));
-  // Too soon, but the answer is the same, also for an address that nobody knows.
   same(await parents.sendLink(post({ email: "mom@example.com" })), { sent: true });
   same(await parents.sendLink(post({ email: "stranger@example.com" })), { sent: true });
   same(mails.length, 3);
@@ -182,7 +174,6 @@ Deno.test("a parent decides on the page, only about their own students", async (
 Deno.test("an adult gets the same facts, and a code even for the address they signed in with", async () => {
   const { parents, post, mails, codeOf, refused, wait } = setUp();
   await parents.state(ID);
-  // Whatever address is sent, the code goes to the one that the account signs in with.
   const { id, needs_code } = await parents.ask(post({ email: "friend@example.com", is_adult: true }), ID);
   same([needs_code, mails[0].to], [true, "maya@example.com"]);
   match(mails[0].text, /as an adult who uses it alone/);
@@ -221,7 +212,6 @@ Deno.test("sends the second emails a few at a time, and leaves emails for codes"
   same(mails.length, 13);
   mailbox.isFull = true;
   await parents.sendConfirms();
-  // A link that no email brought is forgotten.
   same([mails.length, links.length], [13, 13]);
   Object.assign(mailbox, { isFull: false, today: 0 });
   for (let i = 0; i < 3; i++) await parents.sendConfirms();

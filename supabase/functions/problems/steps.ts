@@ -1,9 +1,3 @@
-// Works out a problem step by step, with its own numbers, the way the trick's page does it.
-//
-// The ways stand in the trick's own code, which is private: see generator.ts. `test` is where the steps
-// are for. Paper makes other ways better in "general math" than in "number sense", and plain schoolwork
-// gets no steps. "choices" is for the wrong choices of a general math question, which nobody sees as steps.
-
 import {
   hasWays,
   type Made,
@@ -23,39 +17,28 @@ import type { Solution, Step } from "./ways.ts";
 
 export type { Solution, Step, Test };
 
-/** What someone must have to see the steps: the problem and its answer. */
 export interface Solved {
   question: string;
   units: string;
   answer: string;
   choices?: string[] | null;
-  /** Its numbers, if we made it and saved them. */
   made?: Made;
 }
 
-/** How to solve the problems of one trick. */
 export interface Methods {
-  /** What people call the trick, on its page and above its steps. */
   title?: string;
-  /** Its parts that have a @read. */
   parts: Trick[];
 }
 
-/** A base in the units is part of the question: "156" and "(base 7)" ask for 156 in base 7. */
 const withUnits = ({ question, units }: Solved) => {
   const [, base] = /^\((base \d+)\)$/.exec(units) ?? [];
   // Without "to", 156 (base 7) can also be read as a number that is written in base 7.
   return base ? `${question} to ${base}` : question;
 };
 
-/** The right choice itself, where the answer is only its letter. */
 const answerOf = ({ answer, choices }: Solved) =>
   choices ? choices["ABCDE".indexOf(answer)] : answer;
 
-/**
- * What a @read can use besides the numbers in its pattern. `numbers` are the whole ones in the question from
- * left to right, without their signs, and `choices` the answers of a multiple choice question.
- */
 const textOf = ({ question, units, choices }: Solved) => ({
   question,
   units,
@@ -63,7 +46,6 @@ const textOf = ({ question, units, choices }: Solved) => ({
   choices: choices ?? [],
 });
 
-/** The saved numbers in the order of the question first: 51 × 29 is not worked out as 29 × 51. */
 const inOrder = (saved: Names[], readings: Names[]) => {
   const placeOf = (names: Names) => {
     const place = readings.findIndex((reading) =>
@@ -76,10 +58,6 @@ const inOrder = (saved: Names[], readings: Names[]) => {
   return saved.sort((a, b) => placeOf(a) - placeOf(b));
 };
 
-/**
- * How to work out a problem, mostly in one way, and in another one too where that is as easy. `null`
- * when no way fits, or when it doesn't lead to the answer.
- */
 export const solve = (
   { parts, title }: Methods,
   problem: Solved,
@@ -102,7 +80,6 @@ export const solve = (
       console.warn(`${made.by}: can't use the saved numbers`, error);
     }
   }
-  // Several parts may read the same text, so go on until one of them has a way for it.
   for (const part of parts) {
     try {
       const solutions = solveFrom(part, readingsOf(part), answer, test, title);
@@ -132,7 +109,6 @@ export const methodsOf = (
   }),
 });
 
-/** Steps only help, so a mistake in them must not stop anything else. */
 export const trySolve = (
   methods: Methods | undefined,
   problem: Solved,

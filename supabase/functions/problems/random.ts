@@ -1,4 +1,3 @@
-/** Returns a whole number from 0 up to, but not including, `n`. */
 export type RandomInt = (n: number) => number;
 
 const buffer = new Uint32Array(1024);

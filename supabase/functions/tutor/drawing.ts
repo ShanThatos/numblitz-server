@@ -1,15 +1,3 @@
-// The tutor's drawings. The model describes one in lines, and we work out where everything is, because
-// models are bad at adding up coordinates. The lines are those of `@draw` (see problems/figure.ts),
-// with names for points and lengths, a few functions from geometry, and colors:
-//
-//   hex = regular((0, 0), 1, 6, 0)
-//   squares = [square(hex[i], hex[(i + 1) % 6]) for i in range(6)]
-//   blue shaded overlap(squares)
-//   outline hex
-//   red outline squares[0]
-//
-// The app draws them with lib/figure, like the drawings of test questions.
-
 import { compileDraw, type Figure as PlainFigure, type Item as PlainItem } from "../problems/figure.ts";
 import { compileExpression, GLOBALS, isList, iterate, newVars, type Scope, Tuple, type Value } from "../problems/language.ts";
 import { Num } from "../problems/number.ts";
@@ -22,21 +10,16 @@ export interface Figure extends PlainFigure {
   items: Item[];
 }
 
-/** What the model writes. */
 export interface Sketch {
   about: string;
   lines: string[];
 }
 
-/** Says what is wrong in words that the model can use for its next try. */
 export class DrawingError extends Error {}
 
 const MOST_LINES = 80;
 const MOST_LETTERS = 40;
-/** In letters. The app makes it smaller where there is less room. */
 const SIZE: [number, number] = [21, 17];
-
-// ---------- Geometry ----------
 
 type Point = [x: number, y: number];
 
@@ -47,7 +30,6 @@ const toNum = (x: number) => {
 };
 const fromNum = (value: Value) => {
   if (!(value instanceof Num)) throw new Error("expected a number");
-  // Many digits would be too much for a plain number.
   const whole = value.num / value.den;
   return Number(whole) + Number(value.num - whole * value.den) / Number(value.den);
 };
@@ -79,7 +61,6 @@ const away = ([x, y]: Point, degrees: number, far: number): Point => [
   y + Math.sin(radians(degrees)) * far,
 ];
 const between = ([a, b]: Point, [c, d]: Point, part: number): Point => [a + (c - a) * part, b + (d - b) * part];
-/** Twice the area of a triangle, below 0 when it goes clockwise. */
 const turn = ([a, b]: Point, [c, d]: Point, [e, f]: Point) => (c - a) * (f - b) - (d - b) * (e - a);
 const crossing = (a: Point, b: Point, c: Point, d: Point): Point => {
   const [one, two] = [turn(a, b, c), turn(a, b, d)];
@@ -90,7 +71,6 @@ const counterclockwise = (shape: Point[]) => {
   const area = shape.slice(2).reduce((sum, p, i) => sum + turn(shape[0], shape[i + 1], p), 0);
   return area < 0 ? [...shape].reverse() : shape;
 };
-/** What is inside of both. The second must have no dents. */
 const inBoth = (one: Point[], two: Point[]) => {
   const edges = counterclockwise(two);
   return edges.reduce((shape, a, i) => {
@@ -168,9 +148,6 @@ const FUNCTIONS: Record<string, (args: Value[]) => Value> = {
   },
 };
 
-// ---------- Lines ----------
-
-/** Round steps, so that there are at most ten numbers on an axis. */
 const stepFor = (length: number) =>
   [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000].find((x) => length / x <= 10) ?? length / 10;
 
@@ -189,7 +166,6 @@ const stretched = (item: Item, by: number): Item => {
   throw new DrawingError("Circles don't fit on a plane with such different scales");
 };
 
-/** The grid, the axes and their numbers. */
 const plane = (args: Value[]): Item[] => {
   const [left, right, bottom, top] = args.map(fromNum);
   if (!(left < right && bottom < top)) throw new Error("a plane needs left, right, bottom, top");
@@ -204,7 +180,6 @@ const plane = (args: Value[]): Item[] => {
   const [xs, ys] = [steps(left, right), steps(bottom, top)];
   const x0 = Math.min(right, Math.max(left, 0));
   const y0 = Math.min(top, Math.max(bottom, 0));
-  // Half a letter, in the units of the plane.
   const by = stretchOf(args);
   const half = 0.5 / Math.min(SIZE[0] / (right - left) / by, SIZE[1] / (top - bottom));
   const thin = (points: Point[]): Item => ({ type: "line", look: "thin", points });
@@ -219,7 +194,6 @@ const plane = (args: Value[]): Item[] => {
   ];
 };
 
-/** A line with its numbers under it, for a range of values. */
 const numberline = ([left, right]: Value[]): Item[] => {
   const [from, to] = [left, right].map(fromNum);
   if (!(from < to)) throw new Error("a numberline needs its first and its last number");
@@ -239,10 +213,8 @@ const numberline = ([left, right]: Value[]): Item[] => {
   ];
 };
 
-/** These take any number of points, so a list of points can stand in for them. */
 const OF_POINTS = ["line", "thin", "thick", "dashed", "ray", "arrows", "outline", "dot", "ring", "crossed"];
 
-/** What each thing to draw gets, so that lists of points and lists of shapes work as people expect. */
 const spread = (kind: string, args: Value[]): Value[][] => {
   if (args.length === 1 && isShapes(args[0])) return [...iterate(args[0])].map((x) => [...iterate(x)]);
   if (kind === "shaded") return [args.length === 1 && isShape(args[0]) ? [...iterate(args[0])] : args];
@@ -255,7 +227,6 @@ const spread = (kind: string, args: Value[]): Value[][] => {
 
 const LOOKS = ["thin", "thick", "dashed"];
 
-/** A clock with all its numbers and both hands. */
 const clock = ([center, size, hours, minutes]: Value[]): Item[] => {
   const middle = toPoint(center);
   const [radius, hour, minute] = [size, hours, minutes].map(fromNum);
@@ -297,7 +268,6 @@ const cutOutParts = (items: Item[]) => {
 
 const isNear = (a: Point, b: Point, far: number) => Math.hypot(a[0] - b[0], a[1] - b[1]) < far;
 
-/** A label beside an edge of the largest shape stands outside of it, whichever way the model went. */
 const placeOutside = (items: Item[]) => {
   const shapes = items.flatMap((x) => x.type === "outline" ? [counterclockwise(x.points)] : []);
   const area = (shape: Point[]) => shape.slice(2).reduce((sum, p, i) => sum + turn(shape[0], shape[i + 1], p), 0);
@@ -318,11 +288,8 @@ const placeOutside = (items: Item[]) => {
   }
 };
 
-// ---------- Labels ----------
-
 type Box = { middle: Point; half: Point };
 
-/** How much room a label needs, in letters. The app knows it exactly, but only later. */
 const halfOf = (text: string): Point => [
   text.replace(/\\[a-z]+/g, "x").replace(/[${}^_\\]/g, "").length * 0.31 + 0.1,
   0.55,
@@ -343,7 +310,6 @@ const isCut = ({ middle, half }: Box, [a, b]: [Point, Point]) => {
   return enter < leave;
 };
 
-/** Moves labels that would stand on a line or on each other to the nearest free place. */
 const makeRoom = (items: Item[]) => {
   const round = (center: Point, radius: number, from = 0, to = 360) =>
     Array.from({ length: 25 }, (_, i) => away(center, from + (to - from) * i / 24, radius));
@@ -364,7 +330,6 @@ const makeRoom = (items: Item[]) => {
     return [Math.min(...values), Math.max(...values)];
   };
   const [[left, right], [bottom, top]] = [span(0), span(1)];
-  // Letters for each unit.
   const scale = Math.min(SIZE[0] / (right - left || 1), SIZE[1] / (top - bottom || 1));
   const scaled = ([x, y]: Point): Point => [(x - left) * scale, (y - bottom) * scale];
   const lines = paths.flatMap((path) => path.slice(1).map((p, i): [Point, Point] => [scaled(path[i]), scaled(p)]));
@@ -373,7 +338,6 @@ const makeRoom = (items: Item[]) => {
   const boxes = items.flatMap((x) =>
     x.type === "outline" && x.points.length === 4 ? [between(x.points[0], x.points[2], 0.5)] : []
   );
-  // "7 both" beside "both: 7": the model wrote again what is there already.
   const sayingOf = (item: Item) => textOf(item).split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(" ");
   const labels = items.flatMap((item) => (item.type === "name" || item.type === "text") && sayingOf(item).includes(" ") ? [item] : []);
   const again = labels.filter((one, i) =>
@@ -399,7 +363,6 @@ const makeRoom = (items: Item[]) => {
     if (item.type !== "name" && item.type !== "text") continue;
     const [x, y] = scaled(item.at);
     const half = halfOf(item.text);
-    // What is written in the middle of a box belongs there, also when it's tight.
     if (item.type === "text" && boxes.some((middle) => isNear(middle, item.at, 0.15 / scale))) {
       placed.push({ middle: [x, y], half });
       continue;
@@ -420,7 +383,6 @@ const makeRoom = (items: Item[]) => {
       const places = [0, 0.6, 1.2, 1.8, 2.4].flatMap((far) =>
         (far ? [90, -90, 0, 180, 45, 135, -45, -135] : [0]).map((degrees) => away([x, y], degrees, far))
       );
-      // It stays on its side of every line, because it says what is there.
       const free = places.find((p) =>
         !faults({ middle: p, half }) && !lines.some((line) => isCut({ middle: between([x, y], p, 0.5), half: [0.01, 0.01] }, line))
       );
@@ -430,7 +392,6 @@ const makeRoom = (items: Item[]) => {
   }
 };
 
-/** A lone dollar sign is a price, not the start of a formula. */
 const readable = (text: string) => {
   const signs = text.match(/(?<!\\)\$/g)?.length ?? 0;
   return signs % 2 ? text.replace(/(?<!\\)\$/g, "\\$") : text;
@@ -438,7 +399,6 @@ const readable = (text: string) => {
 
 const textOf = (item: Item) => "text" in item ? item.text : "";
 
-/** All that can be read in it. */
 export const wordsIn = ({ about, items }: Figure) => [about, ...items.map(textOf)].filter(Boolean).join("\n");
 
 /** 10^26 is ten to the 26th, not 10²6. */
@@ -448,13 +408,11 @@ export const wholePowers = (text: string) => text.replace(/\^(-?\d{2,}|-\d)/g, "
 const withCommands = (line: string) =>
   line.replace(/"(?:[^"\\]|\\.)*"/g, (text) => {
     const label = wholePowers(text.replace(/\\+(?=[a-zA-Z])/g, "\\\\"));
-    // "20^20" and "5t + 7 > 0" are formulas, also without their dollar signs.
     return /^"[\w ^{}+=.,()<>-]*(?:\w\^\{?\w|[<>])[\w ^{}+=.,()<>-]*"$/.test(label)
       ? `"$${label.slice(1, -1)}$"`
       : label.includes("$") ? label : label.replace(/\s*</g, " is less than").replace(/\s*>/g, " is more than");
   });
 
-/** A bar whose parts are only shaded shows no whole, so its cells get their lines. */
 const withCells = (lines: string[]) =>
   lines.flatMap((line) => {
     const [, name] = /^\s*(\w+)\s*=\s*cells\(/.exec(line) ?? [];
@@ -478,7 +436,6 @@ const correctCorners = (items: Item[]) =>
     return !!right;
   });
 
-/** Two short strokes through a point. */
 const crossed = (args: Value[]): Item[] =>
   args.map(toPoint).flatMap(([x, y]): Item[] => [
     { type: "line", points: [[x - 0.3, y - 0.3], [x + 0.3, y + 0.3]] },
@@ -511,7 +468,6 @@ export const draw = ({ about, lines }: Sketch): Figure => {
       if (!words) throw new Error("this is neither a name with a value nor something to draw");
       const [, color, each, look, after] = words;
       if (look === "size") continue;
-      // "dashed line a, b" and "dashed outline a, b, c" are clear enough.
       const [, whole, others] = /^(line|outline)\s+(.+)$/.exec(LOOKS.includes(look) ? after : "") ?? [];
       const kind = look;
       const rest = others ?? after;
@@ -545,18 +501,15 @@ export const draw = ({ about, lines }: Sketch): Figure => {
   placeOutside(figure.items);
   makeRoom(figure.items);
   for (const item of figure.items) if ("text" in item) item.text = readable(item.text);
-  // What is shaded lies under all lines, and no black line hides one with a color.
   const layer = (x: Item) => x.type === "shaded" ? 0 : x.color ? 2 : 1;
   figure.items.sort((a, b) => layer(a) - layer(b));
   return figure;
 };
 
-/** Like `wordsIn`, without the numbers on axes and clocks, which say nothing about the answer. */
 export const labelsIn = ({ about, lines }: Sketch) => {
   try {
     return wordsIn(draw({ about, lines: lines.filter((x) => !/^\s*(?:\w+\s+)?(?:plane|numberline|clock)\s/.test(x)) }));
   } catch {
-    // Nothing else is in it.
     return about;
   }
 };
@@ -570,7 +523,6 @@ export const overlapsIn = ({ items }: Figure): string | null => {
   type Circle = (typeof circles)[number];
   const isIn = ([x, y]: Point, { center, radius }: Circle) => Math.hypot(x - center[0], y - center[1]) < radius;
   const nameOf = (x: Circle) => `the circle around (${x.center.map((n) => Math.round(n * 100) / 100).join(", ")})`;
-  /** The width of what two share, as a part of the smaller one's width. Null if they don't cross. */
   const shareOf = (a: Circle, b: Circle) => {
     const far = Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]);
     return far < a.radius + b.radius && far > Math.abs(a.radius - b.radius)
@@ -583,7 +535,6 @@ export const overlapsIn = ({ items }: Figure): string | null => {
   const threes = circles.flatMap((a, i) =>
     circles.slice(i + 1).flatMap((b, j) => circles.slice(i + j + 2).map((c) => [a, b, c]))
   ).filter(([a, b, c]) => areCrossing(a, b) && areCrossing(a, c) && areCrossing(b, c));
-  /** Of 60 by 60 places over the first one, those that all three have. */
   const middleOf = ([a, ...others]: Circle[]) =>
     Array.from({ length: 3600 }, (_, i): Point => [
       a.center[0] + a.radius * ((i % 60) / 29.5 - 1),
@@ -604,7 +555,6 @@ export const overlapsIn = ({ items }: Figure): string | null => {
   ].join("; ");
 };
 
-/** For the model. */
 export const HOW_TO_DRAW = `HOW TO WRITE A DRAWING
 Each line gives something a name, or draws one thing. Names, + - * / **, lists, x[0] and "for" work as in
 Python. A point is (x, y), and y goes UP. Use the true proportions, and let the functions work out the
@@ -687,7 +637,6 @@ export const SKETCH_SCHEMA = {
   required: ["about", "lines"],
 };
 
-/** Null when there is none. */
 export const readSketch = (value: unknown): Sketch | null => {
   const { about, lines } = (value ?? {}) as Record<string, unknown>;
   if (!Array.isArray(lines) || !lines.length || !lines.every((x) => typeof x === "string")) return null;

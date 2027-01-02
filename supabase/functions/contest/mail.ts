@@ -1,6 +1,3 @@
-// The emails with codes and about competitions. Those about a parent's yes to everything are in
-// parent_mail.ts, with the second email that follows every yes.
-
 import { retry } from "../problems/retry.ts";
 import type { News, Subject } from "./handler.ts";
 import { logQuota } from "./quota.ts";
@@ -10,25 +7,20 @@ export interface Mail {
   subject: string;
   text: string;
   html: string;
-  /** Two emails with the same key on the same day are sent once. */
   key: string;
   headers?: Record<string, string>;
 }
 
 export interface Mailer {
-  /** Gives the id of the email, and how many we sent since midnight UTC, if there is a limit. */
   send(mail: Mail): Promise<{ id: string; today: number }>;
 }
 
-/** The mail service takes no more emails from us today, or this month. */
 export class OutOfMail extends Error {}
-/** The mail service will never take this email, such as when the address can't be right. */
 export class RefusedMail extends Error {}
 
 const SITE = "https://numblitz.app";
 const PRIVACY = "https://numblitz.app/privacy";
 const API = "https://uhfwvrttwkpkezltxzpv.supabase.co/functions/v1/contest";
-/** How long a code works. */
 export const MINUTES_TO_ENTER = 15;
 
 const escape = (text: string) =>
@@ -57,7 +49,6 @@ export const write = (
 });
 
 interface SentCode {
-  /** Of the row in the database. */
   id: string;
   code: string;
 }
@@ -77,16 +68,13 @@ export const signInMail = (email: string, { id, code }: SentCode): Mail =>
 
 const inCentral = (iso: string, options: Intl.DateTimeFormatOptions) =>
   new Date(iso).toLocaleString("en-US", { timeZone: "America/Chicago", ...options });
-/** "9 AM" or "7:50 PM" */
 const hourOf = (iso: string) =>
   inCentral(iso, { hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(/\s/g, " ");
-/** "Friday, January 1" */
 const dayOf = (iso: string) => inCentral(iso, { weekday: "long", month: "long", day: "numeric" });
 
 const SUBJECTS: Record<Subject, string> = { number_sense: "number sense", math: "general math" };
 const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
-/** When each test can start, and how long it takes, in paragraphs. */
 const planOf = (name: string, { opens_at, tests }: Pick<News, "opens_at" | "tests">) => {
   const [day, from] = [dayOf(opens_at), hourOf(opens_at)];
   const until = ({ closes_at }: { closes_at: string }) =>
@@ -106,7 +94,6 @@ const planOf = (name: string, { opens_at, tests }: Pick<News, "opens_at" | "test
   ];
 };
 
-/** The two emails that a parent can stop. No score, place or full name: those stay on the website. */
 export const newsMail = (
   { kind, student_id, contest_id, name, parent_email, mail_token, opens_at, tests }: News,
 ): Mail => {
@@ -142,7 +129,6 @@ export const newsMail = (
 /** The mail service takes 10 a second, and a whole class can ask for codes at once. */
 const WAITS = [1000, 2000, 3000, 4000];
 
-/** Sends through Resend, from an address on the website's own domain. */
 export const createMailer = (apiKey: string, send = fetch, waits = WAITS): Mailer => ({
   async send({ key, ...mail }) {
     const attempt = async () => {
@@ -169,7 +155,6 @@ export const createMailer = (apiKey: string, send = fetch, waits = WAITS): Maile
       // The same email would be refused again.
       return response.status === 422 ? new RefusedMail(problem) : new Error(problem);
     };
-    // Up to half as long again, so that a class doesn't ask again all at once.
     const sent = await retry(attempt, waits.map((wait) => wait * (1 + Math.random() / 2)));
     if (sent instanceof Error) throw sent;
     return sent;

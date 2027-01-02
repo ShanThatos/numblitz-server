@@ -1,5 +1,3 @@
-// Reads and writes conversations in Supabase, with the service key. handler.ts checks who may do what.
-
 import { createRest } from "../contest/rest.ts";
 import { retry } from "../problems/retry.ts";
 import type { Access, Chat, Setup, Store } from "./handler.ts";
@@ -109,7 +107,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       return pages.rows;
     },
     async lesson(name) {
-      // Hidden pages aren't in this view.
       const found = await readOne<{ lesson: Lesson | null }>(
         `tricks_view?select=lesson&name=eq.${encodeURIComponent(name)}`,
       );
@@ -122,7 +119,6 @@ interface FoundSteps {
   solutions: ({ name?: string; steps: { do?: string; math: string[] }[] }[] | null)[];
 }
 
-/** The function `problems`, as the app uses it. */
 export const createEngine = (supabaseUrl: string): Engine => {
   const ask = async (path: string, body?: unknown) => {
     const response = await fetch(`${supabaseUrl}/functions/v1/problems${path}`, {
@@ -148,7 +144,6 @@ export const createEngine = (supabaseUrl: string): Engine => {
         trick,
         problems: [{ question, units: "", answer: value }],
       }) as FoundSteps;
-      // The trick comes first. A second way is there where it is as easy.
       return solutions[0]?.map(({ name, steps }, i) =>
         [i && `Or: ${name ?? "another way"}`, ...steps.map((step) => [step.do ?? "", ...step.math].join(" ").trim())]
           .filter(Boolean).join("\n")

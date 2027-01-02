@@ -1,5 +1,3 @@
-// The rules here are made up. The real ones are only in the database.
-
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import type { Num } from "../functions/problems/number.ts";
 import { readQuestion } from "../functions/problems/question.ts";
@@ -27,7 +25,6 @@ Deno.test("shows only the tricks that fit, best first", () => {
   same(names("7 x 5 + 9 x 7"), ["shared"]);
   same(names("7 x 5 + 9 x 6"), []);
   same(names("3/4 + 4/3"), ["flip"]);
-  // A small letter is a whole number.
   same(names("2 1/2 x 2 1/2"), []);
   same(search("12 * 17", TRICKS).tricks[0], {
     name: "by_12", why: "One number is 12.", start: "17 ÷ 5 = 3R2",

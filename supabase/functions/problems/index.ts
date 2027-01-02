@@ -1,15 +1,3 @@
-// The public problem API. It returns finished problems only, never a trick's code.
-//
-//   GET /problems                                      is it up?
-//   GET /problems/generate/model/<trick>?amount=20     a quiz. `&figures=1` says that the app can show
-//                                                      drawings: see FIGURES in figure.ts. The website
-//                                                      gets some topics only for members (402).
-//                                                      `&level=elementary` has only what elementary
-//                                                      tests could ask: see level.ts
-//   GET /problems/search?text=32x25                    the tricks that work on a problem
-//   POST /problems/steps { trick, problems }           how to work out problems, step by step. Only
-//                                                      for someone who has their answers already
-
 import { makeEstimateQuiz } from "../contest/estimate.ts";
 import type { Membership } from "../contest/handler.ts";
 import { solveQuizEstimate } from "../contest/plain.ts";
@@ -36,7 +24,6 @@ const HEADERS = {
 const reply = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: HEADERS });
 
-/** Reads a table, and keeps what it read for a minute, or longer when the database is down. */
 const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result) => {
   let cached: { result: Result; at: number } | null = null;
   return async (): Promise<Result> => {
@@ -51,7 +38,6 @@ const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result
         if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
         return (await response.json()) as Row[];
       };
-      // With older tricks at hand, use those rather than keep people waiting.
       cached = { result: convert(await (cached ? read() : retry(read))), at: Date.now() };
     } catch (error) {
       if (!cached) throw error;
@@ -67,7 +53,6 @@ const loadTricks = cachedRows(
   (rows: (Trick & { hidden: boolean })[]): Tricks => new Map(rows.map((x) => [x.name, x])),
 );
 
-/** The pages about estimating ask what the tests ask, and have no code. */
 const isEstimate = ({ format }: Trick) => format === "estimate";
 
 const loadSearchRules = cachedRows(
@@ -93,7 +78,6 @@ const loadLevelRows = (name: string) => {
   });
 };
 
-/** The topics whose practice and quizzes are for members. None while the lock is off. */
 const loadLocked = cachedRows(
   "tricks_view?select=name&for_members=is.true",
   (rows: { name: string }[]) => new Set(rows.map(({ name }) => name)),
@@ -140,7 +124,6 @@ const isSolved = (x: unknown): x is Solved => {
     .every((text) => typeof text === "string" && text.length <= MAX_TEXT);
 };
 
-/** `null` for each problem that has no steps. */
 const steps = async (request: Request) => {
   const body = await request.json().catch(() => null) as { trick?: unknown; problems?: unknown } | null;
   const { trick, problems } = body ?? {};
@@ -149,7 +132,6 @@ const steps = async (request: Request) => {
   if (!isFine) return reply({ detail: "The problems can't be read" }, 422);
   try {
     const [tricks, titles] = await Promise.all([loadTricks(), loadTitles()]);
-    // Hidden tricks are unfinished, or parts of a group.
     const shown = tricks.get(trick);
     const isShown = shown?.hidden === false;
     if (isShown && isEstimate(shown)) {
@@ -193,7 +175,6 @@ Deno.serve(async (request) => {
 
   try {
     const tricks = await loadTricks();
-    // Hidden tricks are unfinished, or parts of a group.
     const trick = tricks.get(name);
     if (trick?.hidden !== false) return reply({ detail: "Model not found" }, 404);
     if (await isLockedFor(request, name, lockedTopics, isMember))

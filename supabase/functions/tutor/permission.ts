@@ -1,51 +1,28 @@
-// What a parent decides with a code by email, typed on the website or in the iPhone app: deleting the tutor's
-// data or the account, and changing the parent's address. The yes itself is in parent.ts of `contest`.
-//
-//   POST /tutor/clear/code                    emails that parent a code to delete all that the tutor has, so that
-//                                             no student can hide a chat alone (the owner's wish, December 2026)
-//   POST /tutor/clear/enter { id, code }      deletes it: all conversations, photos and the tutor's note
-//   POST /tutor/parent/code { email }         to change the parent's address, for competitions too. Emails a code
-//                                             to the current one, so that no student can do it alone
-//   POST /tutor/parent/enter { id, code, email }  takes it, and emails another to the new address, because we
-//                                             write to it about a child and it can sign in
-//   POST /tutor/parent/finish { id, code }    takes that one, and changes the address
-//   POST /tutor/delete/code                   emails the parent a code to delete the account, so that no student does
-//                                             it alone (the owner's wish, December 2026)
-//   POST /tutor/delete/enter { id, code }     takes it. The app can then delete the account for some minutes
-
 import { hashOf, readEmail } from "../contest/http.ts";
 import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, RefusedMail, write } from "../contest/mail.ts";
 import { secureRandomInt } from "../problems/random.ts";
 
-/** The database deletes older ones: see the migration `open_tutor_to_members` in numblitz-app. */
+/** Must match the migration `open_tutor_to_members` in numblitz-app. */
 export const PHOTO_DAYS = 30;
 
 const SITE = "https://numblitz.app";
-const SUPPORT = "support@numblitz.app";
 const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
 const MOST_CODES_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
 
 interface Parent {
   parent_email: string | null;
-  /** The student's first name. */
   name: string | null;
 }
 
 export interface PermissionStore {
   addCode(code: { id: string; account_id: string; email: string; hash: string; sent_at: string }): Promise<void>;
   forgetCode(id: string): Promise<void>;
-  /** When codes were sent for this account or to this address in the last day, newest first. */
   codesSent(account: string, email: string): Promise<string[]>;
-  /** Counts one more try. Null if the code is of another account, too old or tried too often. */
   tryCode(account: string, id: string): Promise<{ hash: string; email: string } | null>;
-  /** The address that gave the permission of this account. */
   parentOf(account: string): Promise<string | null>;
-  /** For the tutor and competitions, whichever this account has. */
   changeParent(account: string, email: string): Promise<void>;
-  /** For some minutes, the database function `delete_user` then deletes this account. */
   allowDeletion(account: string): Promise<void>;
-  /** Deletes all conversations with their photos, and the note. What was used today still counts. */
   clear(account: string): Promise<void>;
 }
 
@@ -57,7 +34,6 @@ export const clearMail = (
   return write({
     key: `code-${id}`,
     to: email,
-    // Whoever only reads this line should know what the code does.
     subject: `${code} deletes all of ${name ? `${name}'s` : "your student's"} tutor chats`,
     code,
     paragraphs: [
@@ -111,7 +87,6 @@ export const changeMail = (
   });
 };
 
-/** Says nothing about the child, because the address may be a stranger's. */
 export const newAddressMail = (email: string, { id, code }: { id: string; code: string }): Mail =>
   write({
     key: `code-${id}`,
@@ -128,12 +103,10 @@ export const newAddressMail = (email: string, { id, code }: { id: string; code: 
 
 export const createPermission = (
   store: PermissionStore,
-  /** Null without a key for the mail service. */
   mailer: Mailer | null,
   refuse: (status: number, message: string) => Error,
   now: () => number,
 ) => {
-  /** A code works only for what its email said. */
   const secretOf = (what: string, code: string) => `${what} ${code}`;
   const changeTo = (email: string) => `change to ${email}`;
 
@@ -142,7 +115,6 @@ export const createPermission = (
     account: string,
     email: string,
     mailWith: (sent: { id: string; code: string }) => Mail,
-    /** Right after another code, nobody should have to wait. */
     { waits = true } = {},
   ) => {
     if (!mailer) throw refuse(403, "We can’t send emails yet");
@@ -174,12 +146,10 @@ export const createPermission = (
 
   const addressOf = async (account: string, parent_email: string | null) => {
     const email = (await store.parentOf(account)) ?? parent_email;
-    // Ordinary sign-in asks for no parent (the owner's choice).
     if (!email) throw refuse(403, "This account has no parent’s email");
     return email;
   };
 
-  /** Gives the address that the code went to. */
   const checkCode = async (what: string, account: string, id: string, code: unknown) => {
     const found = await store.tryCode(account, id);
     if (!found) throw refuse(410, "This code no longer works. Ask for a new one");
@@ -198,7 +168,6 @@ export const createPermission = (
     async clear(account: string, id: string, code: unknown) {
       await checkCode("clear", account, id, code);
       await store.clear(account);
-      // It works once. If this fails, it still ends after some minutes.
       await store.forgetCode(id).catch(console.error);
       return { cleared: true };
     },

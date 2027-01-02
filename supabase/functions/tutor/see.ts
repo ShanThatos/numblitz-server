@@ -1,5 +1,4 @@
-// Turns a drawing into the picture that the student will see, so that the model can look at it too.
-// The layout is the app's own: scripts/bundle-figure.js in numblitz-app writes app_figure.js.
+// scripts/bundle-figure.js in numblitz-app writes app_figure.js.
 
 import { Buffer } from "node:buffer";
 import { initWasm, Resvg } from "npm:@resvg/resvg-wasm@2.6.2";
@@ -10,11 +9,10 @@ import type { Photo } from "./model.ts";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@resvg/resvg-wasm@2.6.2/index_bg.wasm";
 const WASM_HASH = "22bf6e9f9a100d972da0411a69c5ba504367fc1fa87b3b64e3f35e53926d2d70";
-/** Pixels for the height of a letter. A whole drawing is about 700 wide. */
 const SCALE = 32;
 const MARGIN = 0.5;
 
-/** Those of the app on a white card: components/math/FigureView.tsx and lib/theme. */
+/** Must match components/math/FigureView.tsx and lib/theme in numblitz-app. */
 const INK = { fg: "#121014", faint: "#5E4B47", shade: "#E49D8E" };
 const COLORS: Record<Color, string> = {
   red: "#C62828",
@@ -56,12 +54,10 @@ const prepare = () =>
     if (hash !== WASM_HASH) throw new Error("the renderer isn't the one we tested");
     await initWasm(code);
   })().catch((error) => {
-    // The next drawing tries again.
     ready = null;
     throw error;
   });
 
-/** Gives the picture of a drawing. */
 export type See = (figure: Figure) => Promise<Photo>;
 
 export const see: See = async (figure) => {

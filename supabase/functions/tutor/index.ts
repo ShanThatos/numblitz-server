@@ -17,7 +17,6 @@ const handle = createHandler(
   see,
 );
 
-/** Only in Supabase. */
 declare const EdgeRuntime: { waitUntil(work: Promise<unknown>): void } | undefined;
 
 Deno.serve((request) => {

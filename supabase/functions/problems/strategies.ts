@@ -1,12 +1,6 @@
-// Reads the problems of the strategy pages, such as stars and bars or paths on a grid. They are asked
-// in many words, so each line looks for the few that name the strategy. question.ts tidies the text
-// first: it has small letters and no $, and a × is a *.
-
 import { CONCEPTS } from "./concepts.ts";
 
-/** The kind of question, its numbers and what we understood. Text such as "5/6" or ".45" is a number too. */
 export type Found = [kind: string, numbers: (number | string)[], shown: string];
-/** `n` has the whole numbers of the text, from left to right. */
 export type Strategy = [pattern: RegExp, read: (n: number[], m: RegExpExecArray) => Found | null];
 
 const COUNTS: Record<string, number> = {
@@ -16,7 +10,6 @@ const power = (letter: string, n: string) => n === "1" ? letter : `${letter}^${n
 const counted = (word: string) => COUNTS[word] ?? Number(word);
 
 const STRATEGIES: Strategy[] = [
-  // Orders
   [/\b(?:arrange|rearrange|order|orders|arrangements|permutations|anagrams)\b.*?\b(?:letters (?:of|in)|word)(?: the word)? ([a-z]{2,12})$/, (_, m) => {
     const letters = [...m[1]];
     const repeated = [...new Set(letters)].filter((x) => letters.indexOf(x) !== letters.lastIndexOf(x));
@@ -42,7 +35,6 @@ const STRATEGIES: Strategy[] = [
     const letters = m[1].split("+").length;
     return ["whole_solutions", [m[2], letters], `whole-number solutions of ${m[1]} = ${m[2]}`];
   }],
-  // Paths
   [/\b(\d+) blocks? (?:east|west|north|south|right|left|up|down) and (\d+)(?: blocks?)? (?:east|west|north|south|right|left|up|down)\b/, (n) =>
     n.length === 2
       ? ["paths", n, `paths of ${n[0]} and ${n[1]} blocks`]
@@ -77,7 +69,6 @@ const STRATEGIES: Strategy[] = [
       ? ["pascal_rows", [row], `the sum of rows 0 to ${row} of Pascal’s triangle`]
       : ["pascal_row", [row], `the sum of row ${row} of Pascal’s triangle`];
   }],
-  // The binomial theorem
   [/\b(?:number|coefficient|term)\b.*?\b([a-z])(?:\^(\d+))?([a-z])(?:\^(\d+))?(?: \([a-z ]*\))? (?:in|of|when) (?:the expansion of )?\(\1 ?([-+]) ?(\d*)\3\)\^(\d+)(?: is (?:multiplied out|expanded))?$/, (_, m) => {
     const [, a, i = "1", b, k = "1", sign, times, n] = m;
     return +i + +k === +n
@@ -102,7 +93,6 @@ const STRATEGIES: Strategy[] = [
       ? ["binomial_constant", [`${sign === "-" ? "-" : ""}${c}`, p, q, n], `the constant term of (${power(x, p)} ${sign} ${c}/${power(x, q)})^${n}`]
       : null;
   }],
-  // Probability
   [/\b(flip|toss|roll)\b.*?\b(\d+) (?:\*|coins|dice)(?=\W|$).*\bat least (?:one|1)\b/, (_, m) => {
     const sides = m[1] === "roll" ? 6 : 2;
     return ["at_least_one", [sides, m[2]], `at least one in ${m[2]} ${sides === 6 ? "rolls" : "flips"}`];
@@ -121,7 +111,6 @@ const STRATEGIES: Strategy[] = [
     ["area_chance", [m[2], m[3]], `a point in a ${m[1]} of ${m[2]} inside one of ${m[3]}`]],
   [/\b(\d+) points 1\/(\d+) of the time\b.*?\b(\d+) (?:points )?otherwise\b/, (n) =>
     ["expected", [n[0], n[2], n[3]], `the expected value of ${n[0]} and ${n[3]} points`]],
-  // Groups
   [/^of (\d+) .*\bhow many (?:do|have|play|drink|take|like) (both|neither|exactly one of the two)$/, (n, m) =>
     n.length === 4
       ? [/both/.test(m[2]) ? "groups_both" : "groups", n, `groups of ${n[1]} and ${n[2]} out of ${n[0]}`]
@@ -135,14 +124,12 @@ const STRATEGIES: Strategy[] = [
     ["count_not_multiples", n.slice(1), `numbers from 1 to ${n[1]} that are not multiples of ${n[2]} or ${n[3]}`]],
   [/\b(\d+) (?:different )?colors\b.*\b(?:be )?sure\b.*?\b(\d+|two|three|four) (?:of|socks|marbles)\b.*\bsame color\b/, (_, m) =>
     ["pigeonhole", [m[1], counted(m[2])], `${counted(m[2])} of the same of ${m[1]} colors`]],
-  // The same thing inside itself
   [/^(?:√|sqrt) ?\(?(\d+) ?([-+]) ?(\d*)(?:√|sqrt) ?\(?\1 ?\2 ?\3(?:√|sqrt) ?\(?\1\b.*…\)*$/, (_, m) =>
     [m[2] === "+" ? "endless_plus" : "endless_minus", [m[1], m[3] || 1], `√(${m[1]} ${m[2]} ${m[3]}√(${m[1]} ${m[2]} …`]],
   [/^(?:\d+ ?[-+*]? ?)?(?:√|sqrt) ?\(?(\d+) ?(?:√|sqrt) ?\(?\1 ?(?:√|sqrt).*…\)*$/, (_, m) =>
     ["endless_times", [m[1]], `√(${m[1]}√(${m[1]} …`]],
   [/^(\d+) ?\+ ?(?:frac)?\(?(\d+)\)?\/?\(?\1 ?\+ ?(?:frac)?\(?\2\)?\/?\(?\1 ?\+ ?…\)*$/, (_, m) =>
     ["endless_fraction", [m[1], m[2]], `${m[1]} + ${m[2]}/(${m[1]} + ${m[2]}/(${m[1]} + …`]],
-  // Shapes
   [/\bsides (\d+), ?(\d+),? and (\d+)\b.*\bsimilar\b.*?\bis (\d+)\b/, (n) =>
     ["similar_side", n.slice(0, 4), `a triangle similar to ${n.slice(0, 3).join(", ")}`]],
   [/\b(\d+) (?:ft|feet|foot|m|meters) tall\b.*\bshadow\b.*?\b(\d+)\b.*\bshadow\b.*?\b(\d+)\b.*\bhow tall\b/, (_, m) =>
@@ -170,7 +157,6 @@ const STRATEGIES: Strategy[] = [
     const steps = [m[1], m[2]].map((x) => Math.abs(+x));
     return ["moved_point", steps, `(${m[1]}, ${m[2]}), ${m[3] ? "reflected" : "turned"}`];
   }],
-  // Equations
   [/\br and s are the roots of x\^2 - (\d+)x \+ (\d+) = 0\b/, (_, m) =>
     ["both_roots", [m[1], m[2]], `the roots of x^2 − ${m[1]}x + ${m[2]}, together`]],
   [/\b(sum|product) of the (?:three )?(?:roots|solutions|zeros) of (\d*)x\^3 ([-+]) (\d*)x\^2 ([-+]) (\d*)x ([-+]) (\d+)\b/, (_, m) => {
@@ -195,7 +181,6 @@ const STRATEGIES: Strategy[] = [
   [/^sum of (\d+|two|three|four|five) consecutive (whole|odd|even)? ?(?:numbers|integers) is (\d+)\b/, (_, m) =>
     [m[2] === "odd" || m[2] === "even" ? "in_a_row_by_2" : "in_a_row", [counted(m[1]), m[3]],
       `${counted(m[1])} consecutive ${m[2] ?? "whole"} numbers with the sum ${m[3]}`]],
-  // Sums and sequences
   [/^(?:left)?\(1 ?([-+]) ?1\/(\d+) ?(?:right)?\) ?(?:left)?\(1 ?\1 ?1\/(\d+) ?(?:right)?\).*….*1\/(\d+) ?(?:right)?\)$/, (_, m) =>
     ["folding_product", [m[2], m[4]], `(1 ${m[1]} 1/${m[2]})(1 ${m[1]} 1/${m[3]})… up to 1/${m[4]}`]],
   [/^(\d+) \+ (\d+) \+ (\d+) \+(?: \d+ \+)* … \+ (\d+)$/, (_, m) => {
@@ -218,7 +203,6 @@ const STRATEGIES: Strategy[] = [
       ? ["growing_term", [m[1], steps[0], growth], `term ${m[1]} of ${terms.join(", ")}, …`]
       : null;
   }],
-  // Divisors and remainders
   [/\bdivisors of (\d+) (?:are|that are) (perfect squares|odd|even)$/, (_, m) =>
     [`divisors_${m[2].replace("perfect ", "")}`, [m[1]], `divisors of ${m[1]} that are ${m[2]}`]],
   [/\bproduct of (?:all )?(?:the )?(?:divisors|factors) of (\d+)\b/, (_, m) =>
@@ -232,12 +216,10 @@ const STRATEGIES: Strategy[] = [
   [/\bpacks of (\d+) and (?:packs )?(?:of )?(\d+)\b.*\b(?:can ?not|can you not|cant|impossible)\b/, (n) =>
     ["two_packs", n, `what packs of ${n[0]} and ${n[1]} can’t make`]],
   [/\bday of the week\b.*\bin (\d+) days\b/, (n) => ["weekday", n, `the weekday ${n[0]} days later`]],
-  // Averages and percents
   [/^(?:on a [a-z]+, )?(\d+) .*\bmean (?:score )?of (\d+)\b.*?\b(\d+) (?:others|other)\b.*\bmean (?:score )?of (\d+)\b.*\bmean (?:score )?of all\b/, (n) =>
     ["two_means", n.slice(0, 4), `the mean of ${n[0]} with ${n[1]} and ${n[2]} with ${n[3]}`]],
   [/\bgoes (up|down) (\d+) ?%.*\bgoes (up|down) (\d+) ?%/, (_, m) =>
     ["percents_in_a_row", [m[2], m[4]], `${m[1]} ${m[2]}%, then ${m[3]} ${m[4]}%`]],
-  // Powers
   [/^(\d+) ?\^ ?\(?(-)? ?(\d)\/(\d)\)?$/, (_, m) =>
     ["fraction_power", m[2] ? [m[1], m[3], m[4], 1] : [m[1], m[3], m[4]], `${m[1]} to the power ${m[2] ? "−" : ""}${m[3]}/${m[4]}`]],
   [/\bscientific notation\b/, (n) =>

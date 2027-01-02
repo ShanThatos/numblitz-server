@@ -1,33 +1,21 @@
-// What every answer to one kind of question has in common, learned from other problems of the same
-// kind: the LCM of two numbers is a multiple of both, an average lies between the smallest and the
-// largest number, and the volume of a cube is 27 or 64, but never 65. A wrong choice without it could
-// be ruled out without any work.
-
 import type { Problem } from "../problems/generator.ts";
 
-/** Whether the answer `x` has something, given the numbers of its question. */
 type Trait = (x: number, given: number[]) => boolean;
 
-/** An answer with the numbers of its question. */
 interface Known {
   x: number;
   numbers: number[];
 }
 
 export interface Alike {
-  /** Whether a choice has all that the answers have in common. */
   agrees: (x: number) => boolean;
-  /** Whether a choice is neither too large nor too small for one. */
   isPossibleSize: (x: number) => boolean;
-  /** Numbers near the answer that have it too. */
   near: number[];
 }
 
 /** With fewer problems of the same kind, too much would be a coincidence. */
 export const ENOUGH = 15;
-/** Longer lists, such as those of a median, are only compared as a whole. */
 const MOST_NUMBERS = 6;
-/** Four wrong choices need some to pick from. */
 const FEW = 5;
 
 const isWhole = (x: number) => Math.abs(x - Math.round(x)) < 1e-9;
@@ -42,7 +30,6 @@ const isPrime = (x: number) => {
 const DIVISORS = [2, 3, 4, 5, 9, 10, 11, 25, 100];
 const BASES = [2, 3, 5, 10];
 
-/** Numbers that the answer may always be below or above. */
 const limitsFor = (places: number[], isList: boolean): ((given: number[]) => number)[] => [
   ...[0, 1, 90, 100, 180].map((n) => () => n),
   ...(isList ? [(given: number[]) => Math.max(...given), (given: number[]) => Math.min(...given)] : []),
@@ -56,7 +43,6 @@ const limitsFor = (places: number[], isList: boolean): ((given: number[]) => num
   ]),
 ];
 
-/** On which side of each limit all answers are. */
 const sidesOf = (known: Known[], places: number[]): Trait[] =>
   limitsFor(places, known[0].numbers.length > 0).flatMap((limit) => {
     const gaps = known.map(({ x, numbers }) => x - limit(numbers));
@@ -69,7 +55,6 @@ const sidesOf = (known: Known[], places: number[]): Trait[] =>
     return sides;
   });
 
-/** The other traits worth a look, in groups: the ones that are easiest to see come first. */
 const traitsFor = (places: number[]): Trait[][] => [
   [
     (x) => isWhole(x) && !isMultiple(x, 2),
@@ -92,7 +77,6 @@ const traitsFor = (places: number[]): Trait[][] => [
 
 const NUMBER = /(?<![\w)}] ?)-?(?:\d*\\frac\{\d+\}\{\d+\}|\d*\.\d+|\d+)|(?:\d*\\frac\{\d+\}\{\d+\}|\d*\.\d+|\d+)/g;
 
-/** The value of a number as we write it, such as 2\frac{1}{2}. */
 const valueOf = (text: string) => {
   const [, minus, whole, top, bottom] = /^(-?)(\d*)\\frac\{(\d+)\}\{(\d+)\}$/.exec(text) ?? [];
   return bottom ? (minus ? -1 : 1) * (+whole + +top / +bottom) : +text;
@@ -101,7 +85,6 @@ const valueOf = (text: string) => {
 const numbersIn = (question: string) => (question.replace(/(\d),(?=\d{3})/g, "$1").match(NUMBER) ?? []).map(valueOf);
 const wordsIn = (question: string) => new Set(question.replace(/\\frac/g, "").match(/[A-Za-z]+|[+×^÷-]/g) ?? []);
 
-/** Whether two questions ask the same thing: most of their words are the same. The names in stories differ. */
 const isSameKind = (a: Set<string>, b: Set<string>) => {
   const shared = [...a].filter((x) => b.has(x)).length;
   return shared >= 0.7 * (a.size + b.size - shared);
@@ -109,7 +92,6 @@ const isSameKind = (a: Set<string>, b: Set<string>) => {
 
 const UNITS = /\b(?:(?:sq|cu|square|cubic) )?(?:in|ft|yd|mi|mm|cm|m|km|inches|feet|yards|meters|centimeters)\b/g;
 
-/** The question without its numbers, signs, units and names. Two with the same one ask the same thing. */
 export const patternOf = (question: string) =>
   question
     .replace(/(\d),(?=\d{3})/g, "$1")
@@ -119,7 +101,6 @@ export const patternOf = (question: string) =>
     .replace(/\b[A-Z][a-z]+\b/g, "")
     .replace(/(#\$?,(\\)? \$?)+/g, "#, ");
 
-/** The whole numbers closest to the answer that fit, such as other multiples or squares. */
 const nearest = (answer: number, agrees: (x: number) => boolean) => {
   const near: number[] = [];
   const most = Math.max(100, Math.min(2000, 3 * Math.abs(answer)));
@@ -128,7 +109,6 @@ const nearest = (answer: number, agrees: (x: number) => boolean) => {
   return near;
 };
 
-/** Null if nothing was learned. `others` are more problems from the same maker. */
 export const learnFrom = (problem: Problem, answer: number, others: Problem[]): Alike | null => {
   const given = numbersIn(problem.question);
   const alike = others.flatMap(({ question, answer, choices }) => {
@@ -140,7 +120,6 @@ export const learnFrom = (problem: Problem, answer: number, others: Problem[]): 
   });
   const pattern = patternOf(problem.question);
   const words = wordsIn(problem.question);
-  // Written the same way if there are enough of them, or else with mostly the same words.
   const same = alike.filter(({ question }) => patternOf(question) === pattern);
   const known = same.length >= ENOUGH ? same : alike.filter(({ question }) => isSameKind(words, wordsIn(question)));
   // The same answer again and again teaches nothing.
