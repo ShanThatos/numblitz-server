@@ -10,7 +10,7 @@ export class Refusal extends Error {
 export const HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-numblitz-app",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Cache-Control": "no-store",
 };
 export const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });

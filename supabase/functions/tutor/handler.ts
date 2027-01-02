@@ -78,8 +78,8 @@ export interface Chat {
 
 export interface Store extends PermissionStore {
   userId(request: Request): Promise<string | null>;
-  /** Null for someone who isn't signed in. `countsPayment` is false in an app where a payment counts for nothing. */
-  access(user: string | null, countsPayment: boolean): Promise<Access>;
+  /** Null for someone who isn't signed in. */
+  access(user: string | null): Promise<Access>;
   /** Counts one message of an account. `reached` says which limit of today doesn't allow it. */
   count(user: string): Promise<{ reached: "messages" | "dollars" | null; most: number }>;
   /** Tests, which use a pass, have a limit of their own. */
@@ -372,9 +372,7 @@ export const createHandler = (
       }
       const route = `${request.method} ${path}`;
       const user = await store.userId(request);
-      // iPhone apps that sell the membership say "ios-store". In others, what was paid elsewhere may not
-      // open anything (App Review Guideline 3.1.3(b)). `isMember` in contest/handler.ts has the same rule.
-      const { access, setup, ...parent } = await store.access(user, request.headers.get("x-numblitz-app") !== "ios");
+      const { access, setup, ...parent } = await store.access(user);
       // For everyone with a parent's address, also without the tutor.
       if (user && request.method === "POST" && /^\/(parent|delete)\//.test(path)) {
         const { id, code, email } = await readBody(request);
@@ -388,25 +386,15 @@ export const createHandler = (
       }
       if (access === "off") {
         if (route !== "GET ") throw new Refusal(403, TURNED_OFF);
-        // Version 1.4.0 of the iPhone app doesn't know `is_off`. It offers to email a code, and hears why not.
         return reply({ access: "permission", parent_email: null, name: null, is_off: true });
       }
       if (!user || !setup) {
         if (route === "GET ") return reply({ access, ...(access === "permission" && parent) });
         if (!user) throw new Refusal(401, "Sign in first");
         if (access !== "permission") throw new Refusal(402, "The tutor is for members");
-        if (route === "POST /permission/code")
-          return reply(await permission.sendCode(user, parent, (await readBody(request)).email));
-        if (route === "POST /permission/enter") {
-          const { id, code } = await readBody(request);
-          if (!isId(id)) throw new Refusal(422, "An id is missing");
-          return reply(await permission.enter(user, id, code));
-        }
         throw new Refusal(403, "First a parent has to give permission");
       }
 
-      // The first answer got lost, and the app sent the code again.
-      if (route === "POST /permission/enter") return reply({ agreed: true });
       if (request.method === "GET" && !path) {
         const id = url.searchParams.get("chat");
         const [chat, pages] = await Promise.all([id ? read(user, id) : store.latest(user), store.pages()]);

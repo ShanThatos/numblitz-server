@@ -16,11 +16,6 @@
 </head>
 <body class="bg-stone-300">
     <div class="min-h-[100vh]">
-        <div class="flex flex-row justify-center items-stretch p-2">
-            {% for (text, href) in [("Home", "/"), ("Categories", "/admin/categories")] %}
-            <a href="{{ href }}" class="w-32 p-2 bg-slate-100 font-bold text-center hover:underline hover:opacity-70 border-collapse border">{{ text }}</a>
-            {% endfor %}
-        </div>
         <div class="p-10">
             {% block content %}{% endblock %}
         </div>

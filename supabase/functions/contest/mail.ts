@@ -3,7 +3,6 @@
 
 import { retry } from "../problems/retry.ts";
 import type { News, Subject } from "./handler.ts";
-import { publicName } from "./names.ts";
 import { logQuota } from "./quota.ts";
 
 export interface Mail {
@@ -57,55 +56,11 @@ export const write = (
     `</div>`,
 });
 
-/** What a parent says yes to, so another subject belongs here before a child can take it. */
-const COMPETITIONS = "NumBlitz virtual competitions in number sense and general math";
-
-const kept = (name: string) =>
-  "We save this name, the grade, your email, the sign-in email and the test and practice results, " +
-  "only to run the competitions and practice. " +
-  `Others see only "${publicName(name)}", the grade and the score.`;
-
-const NEWS = "We may email you before a competition and when its results are out. Each of those emails " +
-  "has a link that stops them.";
-
 interface SentCode {
   /** Of the row in the database. */
   id: string;
   code: string;
 }
-
-interface Registration {
-  name: string;
-  grade: number;
-  email: string;
-  /** Whether the student's account was there before. Only older iPhone apps ask without one. */
-  hasAccount: boolean;
-}
-
-/** Everything the law wants a parent to know before the yes, so check it before making it shorter. */
-export const codeMail = ({ name, grade, email, hasAccount }: Registration, { id, code }: SentCode): Mail =>
-  write({
-    key: `code-${id}`,
-    to: email,
-    // Many parents got a code for the account a minute before, so this one says what it is for.
-    subject: `Parent's OK to compete: your code is ${code}`,
-    code,
-    paragraphs: [
-      `We need your permission to register ${name}, grade ${grade}, for ${COMPETITIONS}. ` +
-      `To give it, enter the code on our website within ${MINUTES_TO_ENTER} minutes. By entering it, ` +
-      `you confirm that you are the parent or guardian and that ${name} may compete.`,
-      `${kept(name)} You can take back your permission and delete everything at any time.`,
-      NEWS,
-      "If this wasn't you, or you don't agree, do nothing. Without the code, nobody is registered, " +
-      (hasAccount
-        ? "we collect nothing more for competitions, and we delete this request, with your email, within " +
-          "2 days. The student's account itself stays. To have it deleted too, email " +
-          "support@numblitz.app. "
-        : "we collect nothing more, and we delete the name and your email within 2 days. ") +
-      "Our email service deletes its copy of this email after 30 days.",
-    ],
-    links: [["Privacy policy", PRIVACY]],
-  });
 
 export const signInMail = (email: string, { id, code }: SentCode): Mail =>
   write({

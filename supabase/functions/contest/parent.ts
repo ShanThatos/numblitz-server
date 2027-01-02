@@ -47,7 +47,7 @@ export interface ParentsYes {
   is_adult: boolean;
 }
 
-/** The two older yeses, each to only one thing, come from iPhone apps up to 1.4.0. */
+/** The two older yeses, each to only one thing, are from before December 30, 2026. */
 export type AgreedTo = "everything" | "competitions" | "tutor";
 
 export interface Unconfirmed {

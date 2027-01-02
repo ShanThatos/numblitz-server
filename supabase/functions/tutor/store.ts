@@ -15,9 +15,9 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   let pages: { rows: Page[]; at: number } | null = null;
   return {
     userId,
-    access: async (account, counts_payment) => {
+    access: async (account) => {
       const response = await retry(() =>
-        send("rpc/tutor_access_of", { method: "POST", body: { account, counts_payment } })
+        send("rpc/tutor_access_of", { method: "POST", body: { account } })
       );
       const [{ access, parent_email, name, ...setup }] = (await response.json()) as (Omit<Access, "setup"> & Setup)[];
       return { access, parent_email, name, setup: access === "open" ? setup : null };
@@ -34,14 +34,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     tryCode: async (account, code) =>
       (await (await send("rpc/try_tutor_code", { method: "POST", body: { account, code } })).json())[0] ?? null,
-    addPermission: async (body) =>
-      void (await retry(() =>
-        send("tutor_permissions?on_conflict=account_id", {
-          method: "POST",
-          body: { ...body, confirm_mail: null },
-          prefer: "resolution=merge-duplicates",
-        })
-      )),
     parentOf: async (account) =>
       await (await retry(() => send("rpc/parent_email_of", { method: "POST", body: { account } }))).json(),
     changeParent: async (account, email) =>

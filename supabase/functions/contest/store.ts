@@ -78,14 +78,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     contests: () =>
       read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),
-    async addStudent(student) {
-      const response = await send("tournament_students?on_conflict=account_id", {
-        method: "POST",
-        body: student,
-        prefer: "return=representation,resolution=ignore-duplicates",
-      });
-      return ((await response.json()) as Student[]).at(0) ?? null;
-    },
     // Sets the same values again when it is repeated.
     saveStudent: (user, { name, grade }) =>
       retry(async () =>
@@ -167,14 +159,13 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       await made.body?.cancel();
       const link = await auth("admin/generate_link", { type: "magiclink", email });
       if (!link.ok) throw new Error(`signing in: ${link.status}`);
-      const { id, hashed_token } = (await link.json()) as { id: string; hashed_token: string };
-      return { account: id, token: hashed_token };
+      return ((await link.json()) as { hashed_token: string }).hashed_token;
     },
     addCode: async (code) => void (await send("tournament_codes", { method: "POST", body: code })),
     code: (id) => readOne<Code>(`tournament_codes?id=eq.${id}`),
     codesFor: (email) =>
-      read<Pick<Code, "sent_at" | "name">>(
-        `tournament_codes?select=sent_at,name&email=eq.${encodeURIComponent(email)}&order=sent_at.desc`,
+      read<Pick<Code, "sent_at">>(
+        `tournament_codes?select=sent_at&email=eq.${encodeURIComponent(email)}&order=sent_at.desc`,
       ),
     async countTry({ id, tries }) {
       const response = await send(`tournament_codes?id=eq.${id}&tries=eq.${tries}`, {

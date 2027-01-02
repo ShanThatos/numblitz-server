@@ -585,7 +585,7 @@ export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIt
     yield { ...numbers, ...names, ...readOthers(missing, { ...text, ...numbers, ...names }) };
 }
 
-/** Whether its questions have a drawing, which older apps can't show. */
+/** Whether its questions have a drawing, which an app that doesn't know it can't show. */
 export const hasFigure = ({ code }: Trick) => /^\s*@draw\s/m.test(code);
 
 export const hasWays = ({ code }: Trick) => compile(code).reads.length > 0;

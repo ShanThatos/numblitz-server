@@ -115,13 +115,6 @@ export const solve = (
   return null;
 };
 
-/** What the apps get, for each problem: `null` where only the answer helps. */
-export const sendSolutions = (solutions: (Solution[] | null)[]) => ({
-  solutions,
-  /** Only the first way, without its name, for iPhone apps from before 2027. */
-  steps: solutions.map((ways) => ways?.[0]?.steps ?? null),
-});
-
 export const methodsOf = (
   tricks: Map<string, Trick>,
   name: string,
