@@ -3,6 +3,9 @@
 //   @step Take {x} from {b}.     a step in words
 //   @math ${b} - {x} = {b - x}$  its work, each line on its own
 //   @lines [f"${i}$" for i in range(x)]      the same, for a number of lines that changes
+//   @by multiplying_by_11 {x} \times 111 = {x * 111}
+//                                work that another topic teaches. Its own steps come along, one level
+//                                deep, so they are written only there
 //   @sofar __[{x}]               the answer's boxes so far, as in a lesson of numblitz-app
 //   @name Regular way            starts another solution. The first one has the trick's title, unless
 //                                it starts with a @name too. Without a name when it isn't the trick
@@ -28,7 +31,15 @@ export interface Step {
   do: string;
   math: string[];
   soFar?: string;
+  how?: Solution;
 }
+
+export interface Borrowed {
+  topic: string;
+  question: string;
+  answer: string;
+}
+type DraftStep = Step & { by?: Borrowed };
 
 /** One way to work out a problem, from beginning to end. */
 export interface Solution {
@@ -37,8 +48,10 @@ export interface Solution {
   steps: Step[];
 }
 
+export type Draft = Omit<Solution, "steps"> & { steps: DraftStep[] };
+
 /** `false` when the way doesn't fit. */
-export type Line = (scope: Scope, solutions: Solution[]) => boolean | void;
+export type Line = (scope: Scope, solutions: Draft[]) => boolean | void;
 
 const NAME = /^([A-Za-z_]\w*)\s*=(?!=)(.*)$/s;
 
@@ -49,7 +62,7 @@ export const compileVar = (text: string) => {
   return { name, value: compileExpression(source) };
 };
 
-const lastOf = (solutions: Solution[]) => {
+const lastOf = (solutions: Draft[]) => {
   const step = solutions.at(-1)?.steps.at(-1);
   if (!step) throw new Error("this line needs a @step before it");
   return step;
@@ -91,6 +104,16 @@ const LINES: Record<string, (text: string) => Line> = {
       lastOf(solutions).math.push(...[...iterate(lines(scope))].map((line) => show(line)));
     };
   },
+  by: (text) => {
+    const line = compileTemplate(text);
+    return (scope, solutions) => {
+      const [, topic, question, answer] = /^(\w+)\s+(.+) = (.+)$/.exec(line(scope)) ?? [];
+      if (!topic) throw new Error("@by needs a topic, a problem and its answer");
+      const step = lastOf(solutions);
+      step.math.push(`$${question} = ${answer}$`);
+      step.by = { topic, question: `$${question}$`, answer: `$${answer}$` };
+    };
+  },
   sofar: (text) => {
     const boxes = compileTemplate(text);
     return (scope, solutions) => {
@@ -119,7 +142,7 @@ export const readLines = (code: string): Source[] =>
       return { name, text };
     });
 
-export const runLines = (lines: Line[], scope: Scope, solutions: Solution[]) =>
+export const runLines = (lines: Line[], scope: Scope, solutions: Draft[]) =>
   lines.every((line) => line(scope, solutions) !== false);
 
 export const compileLines = (sources: Source[]): Line[] => {
@@ -149,7 +172,7 @@ export const compileLines = (sources: Source[]): Line[] => {
 };
 
 /** Without the steps and lines that have no text. `title` is the trick's own. */
-export const tidy = (solutions: Solution[], title = ""): Solution[] =>
+export const tidy = (solutions: Draft[], title = ""): Draft[] =>
   solutions
     .map(({ name = title, steps }) => ({
       ...(name && { name }),

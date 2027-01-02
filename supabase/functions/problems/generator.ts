@@ -72,11 +72,11 @@ import { compilePattern, matches, namesIn, type Pattern } from "./search.ts";
 import {
   compileLines,
   compileVar,
+  type Draft as WayDraft,
   type Line,
   readLines,
   runLines,
   type Source,
-  type Solution,
   tidy,
 } from "./ways.ts";
 
@@ -601,7 +601,7 @@ export const solveFrom = (
   answer: string,
   test: Test,
   title?: string,
-): Solution[] | null | undefined => {
+): WayDraft[] | null | undefined => {
   const { problem, plain, ways } = compile(trick.code);
   const scopes = [...readings].map((numbers) => scopeOf({ ...numbers, test })).filter((scope) => {
     const draft = newDraft(trick);
@@ -618,7 +618,7 @@ export const solveFrom = (
   for (const { fits, lines } of ways)
     for (const { vars } of scopes) {
       const scope: Scope = { vars: newVars(vars), random: noRandom };
-      const solutions: Solution[] = [];
+      const solutions: WayDraft[] = [];
       if ((!fits || truthy(fits(scope))) && runLines(lines, scope, solutions))
         return tidy(solutions, title);
     }

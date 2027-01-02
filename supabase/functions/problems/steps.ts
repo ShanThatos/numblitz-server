@@ -19,7 +19,7 @@ import { equal } from "./language.ts";
 import { Num } from "./number.ts";
 import { readQuestion } from "./question.ts";
 import { matches } from "./search.ts";
-import type { Solution, Step } from "./ways.ts";
+import type { Borrowed, Draft, Solution, Step } from "./ways.ts";
 
 export type { Solution, Step, Test };
 
@@ -39,6 +39,7 @@ export interface Methods {
   title?: string;
   /** Its parts that have a @read. */
   parts: Trick[];
+  other?: (topic: string) => Methods;
 }
 
 /** A base in the units is part of the question: "156" and "(base 7)" ask for 156 in base 7. */
@@ -80,11 +81,11 @@ const inOrder = (saved: Names[], readings: Names[]) => {
  * How to work out a problem, mostly in one way, and in another one too where that is as easy. `null`
  * when no way fits, or when it doesn't lead to the answer.
  */
-export const solve = (
+const solveOnce = (
   { parts, title }: Methods,
   problem: Solved,
-  test: Test = "number sense",
-): Solution[] | null => {
+  test: Test,
+): Draft[] | null => {
   const answer = answerOf(problem);
   const { made, question } = problem;
   const maker = made && parts.find(({ name }) => name === made.by);
@@ -115,12 +116,33 @@ export const solve = (
   return null;
 };
 
+const borrow = ({ other }: Methods, by: Borrowed | undefined, test: Test): Solution | undefined => {
+  const methods = by && other?.(by.topic);
+  const [how] = methods ? solveOnce(methods, { ...by, units: "" }, test) ?? [] : [];
+  return how && { ...how, steps: how.steps.map(({ by: _, ...step }) => step) };
+};
+
+/** The steps that another topic teaches stay one level deep. */
+export const solve = (
+  methods: Methods,
+  problem: Solved,
+  test: Test = "number sense",
+): Solution[] | null =>
+  solveOnce(methods, problem, test)?.map((solution) => ({
+    ...solution,
+    steps: solution.steps.map(({ by, ...step }) => {
+      const how = borrow(methods, by, test);
+      return { ...step, ...(how && { how }) };
+    }),
+  })) ?? null;
+
 export const methodsOf = (
   tricks: Map<string, Trick>,
   name: string,
-  title?: string,
+  titles: Map<string, string> = new Map(),
 ): Methods => ({
-  title,
+  title: titles.get(name),
+  other: (topic) => methodsOf(tricks, topic, titles),
   parts: [...new Set(partsOf(tricks, name))].filter((part) => {
     try {
       return hasWays(part);

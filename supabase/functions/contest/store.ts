@@ -318,7 +318,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       const byName = new Map(tricks.map((trick) => [trick.name, trick]));
       const titles = new Map(shown.map(({ name, title }) => [name, title]));
       return new Map(
-        tricks.map(({ name }) => [name, methodsOf(byName, name, titles.get(name))]),
+        tricks.map(({ name }) => [name, methodsOf(byName, name, titles)]),
       );
     },
     trickNames: async () =>

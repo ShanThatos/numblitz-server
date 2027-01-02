@@ -300,6 +300,24 @@ Deno.test("a group has the ways of its parts", () => {
   same(solve(methods, problem("$7 \\times 12$", "$84$")), null);
 });
 
+Deno.test("a step borrows the solution of another topic, one level deep", () => {
+  const known = [
+    trick("@read times(a, 111)\n@answer {a * 111}\n@way\n@step Add.\n@by ones {a} \\times 11 = {a * 11}", "elevens"),
+    trick("@read times(a, 11)\n@answer {a * 11}\n@way\n@step Deep.", "ones"),
+  ];
+  const borrow = (by: string) => {
+    const user = trick(`@read times(a, 37)\n@answer {a * 37}\n@way\n@step Go.\n@by ${by}`, "user");
+    const tricks = new Map([user, ...known].map((x) => [x.name, x]));
+    const titles = new Map([["user", "Times 37"], ["elevens", "Times 111"]]);
+    return solveAll(methodsOf(tricks, "user", titles), problem("$54 \\times 37$", "$1998$"));
+  };
+  const step = { do: "Go.", math: ["$18 \\times 111 = 1998$"] };
+  const how = { name: "Times 111", steps: [{ do: "Add.", math: ["$18 \\times 11 = 198$"] }] };
+  same(borrow("elevens {a // 3} \\times 111 = {a * 37}"), [{ name: "Times 37", steps: [{ ...step, how }] }]);
+  same(borrow("missing {a // 3} \\times 111 = {a * 37}"), [{ name: "Times 37", steps: [step] }]);
+  same(borrow("elevens {a // 3} \\times 111 = 7")?.[0].steps[0].how, undefined);
+});
+
 Deno.test("words that weren't picked are read from the text, and never saved", () => {
   const part = trick(`
     @var n = rand(2, 9)

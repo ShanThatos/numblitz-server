@@ -156,7 +156,7 @@ const steps = async (request: Request) => {
       const title = titles.get(trick);
       return reply({ solutions: problems.map((problem) => solveQuizEstimate(problem, title)) });
     }
-    const methods = isShown ? methodsOf(tricks, trick, titles.get(trick)) : undefined;
+    const methods = isShown ? methodsOf(tricks, trick, titles) : undefined;
     return reply({ solutions: problems.map((problem) => trySolve(methods, onlyShown(problem, tricks))) });
   } catch (error) {
     console.error("steps", error);
