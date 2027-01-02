@@ -1067,6 +1067,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       stepsFail
         ? Promise.reject(new Error("the database is down"))
         : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, { parts: [maker(trick, STEPS)] }]))),
+    solvingTopics: () => stepsFail ? Promise.reject(new Error("the database is down")) : Promise.resolve([]),
     trickNames: () => Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
     printsOf: (user) =>
       Promise.resolve(

@@ -24,6 +24,7 @@ import { createParents, type ParentStore } from "./parent.ts";
 import type { Methods } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
 import { FORGET_MS, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
+import { solveTest, type SolvingTopic } from "./solutions.ts";
 import { makeWorksheet, MOST_PROBLEMS, MOST_TOPICS, readTopics, type Topic } from "./worksheet.ts";
 
 const GRACE_MS = 10_000;
@@ -258,6 +259,7 @@ export interface Store extends ParentStore {
   quizzesOf(user: string): Promise<Quiz[]>;
   methods(): Promise<Map<string, Methods>>;
   trickNames(): Promise<string[]>;
+  solvingTopics(): Promise<SolvingTopic[]>;
   tricks(): Promise<Map<string, Trick & { hidden: boolean }>>;
   levelRows(tricks: string[]): Promise<LevelRow[]>;
   printsOf(user: string): Promise<PrintSummary[]>;
@@ -402,6 +404,9 @@ const canTake = ({ grade }: Pick<Student, "grade">, { level }: Pick<Contest, "le
   const [lowest, highest] = GRADES[level];
   return grade >= lowest && grade <= highest;
 };
+
+const levelOf = (student: Pick<Student, "grade">): Level =>
+  canTake(student, { level: "elementary" }) ? "elementary" : "middle";
 
 const kindOf = (subject: Subject, level: Level): TestKind =>
   subject === "number_sense" ? level : level === "middle" ? "math" : "elementary_math";
@@ -752,22 +757,22 @@ export const createHandler = (
   const review = async (url: URL, user: string) => {
     const { entry, contest } = await entryFor(readId(url.searchParams.get("entry")), user);
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
-    const { questions, answers, seconds } = entry;
+    const { questions, answers, seconds, subject, grade: tookIn } = entry;
     const { score, ...grade } = gradeEntry(entry, answers);
     const { id, title, results_at } = contest;
     const early = { contest: id, title, results_at, score, points: POINTS[entry.subject] };
     if (!isOut(contest)) return { ...early, out: false };
-    const known = await methods();
+    const [known, topics] = await Promise.all([methods(), solvingTopics()]);
+    const level = tookIn === null ? "middle" : levelOf({ grade: tookIn });
     return {
       ...early,
       out: true,
       ...grade,
-      tricks: questions.map(({ name }) => name),
+      ...solveTest(known, topics, { questions, subject, level }),
       questions: questions.map(withoutNumbers),
       answers,
       time: Math.round((Date.parse(entry.finished_at) - Date.parse(entry.started_at)) / 1000),
       seconds,
-      solutions: questions.map((question) => solutionsFor(known, question)),
     };
   };
 
@@ -886,7 +891,7 @@ export const createHandler = (
       );
     }
 
-    const level: Level = canTake(student, { level: "elementary" }) ? "elementary" : "middle";
+    const level = levelOf(student);
     const kind = kindOf(subject, level);
     const [versions, secret, steps] = await Promise.all([
       store.versions(kind),
@@ -919,6 +924,12 @@ export const createHandler = (
     store.methods().catch((error) => {
       console.error(error);
       return new Map<string, Methods>();
+    });
+
+  const solvingTopics = () =>
+    store.solvingTopics().catch((error) => {
+      console.error(error);
+      return [];
     });
 
   const showPrint = ({ account_id: _, questions, ...print }: Print) => ({
@@ -970,10 +981,11 @@ export const createHandler = (
     refuseUndrawn(print.questions, url.searchParams.get("figures"));
     if (print.subject === "worksheet") return showPrint(print);
     // Without the steps this must fail, because the website stores the solutions that it draws.
-    const known = await store.methods();
+    const [known, topics] = await Promise.all([store.methods(), store.solvingTopics()]);
+    const { solutions } = solveTest(known, topics, { ...print, level: print.level ?? "middle" });
     return {
       ...showPrint(print),
-      solutions: print.questions.map((question) => solutionsFor(known, question)),
+      solutions,
     };
   };
 

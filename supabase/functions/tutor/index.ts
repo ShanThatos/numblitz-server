@@ -1,4 +1,5 @@
 import { createMailer } from "../contest/mail.ts";
+import { readSecretKey } from "../problems/secret_key.ts";
 import { createClaude } from "./anthropic.ts";
 import { createHandler } from "./handler.ts";
 import { see } from "./see.ts";
@@ -9,7 +10,7 @@ const claudeKey = Deno.env.get("ANTHROPIC_API_KEY");
 const mailKey = Deno.env.get("RESEND_API_KEY");
 
 const handle = createHandler(
-  createStore(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""),
+  createStore(url, readSecretKey()),
   createEngine(url),
   claudeKey ? (model, spend) => createClaude(claudeKey, model, spend) : null,
   mailKey ? createMailer(mailKey) : null,
