@@ -24,7 +24,6 @@ def evaluate_expression(expr_str: str, vars={}, seed=None):
 
 
 def as_f_string(text: str) -> str:
-    """The code of an f-string: only the words between the {parts} are taken as they are."""
     parts = []
     i = 0
     while i < len(text):
@@ -59,7 +58,6 @@ class rewrite_constants(ast.NodeTransformer):
         return node
 
 
-# poetry run python -m src.mathgen.math.evaluate
 if __name__ == "__main__":
     expressions = [
         "23",

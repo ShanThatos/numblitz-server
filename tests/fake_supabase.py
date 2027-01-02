@@ -1,5 +1,3 @@
-"""A tiny stand-in for the Supabase REST API that serves the test tricks."""
-
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

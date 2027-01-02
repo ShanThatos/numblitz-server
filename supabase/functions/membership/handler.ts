@@ -1,24 +1,5 @@
-// The membership API: paying through Stripe or Apple, and free access given by the owner.
-//
-//   GET  /membership              what the account has, and whether it can pay. Without a sign-in it
-//                                 says only whether memberships are open
-//   POST /membership/checkout { plan, terms }   the address of Stripe's page to pay. `terms` is the
-//                                 version of the terms that the parent just agreed to
-//   POST /membership/manage { cancel }   the address of Stripe's page to change the card and see
-//                                 receipts, or to cancel
-//   POST /membership/check        looks at the payment again, after someone comes back from Stripe
-//   POST /membership/stripe       Stripe says that something changed
-//   POST /membership/apple { transaction }   the iPhone app sold a membership, or found an older one
-//   POST /membership/apple/notice Apple says that something changed
-//   POST /membership/chores       an hourly job: ends the payments of deleted accounts, and more
-//   GET  /membership/given        for the owner: who has free access
-//   POST /membership/give { email, months }           for the owner: free access for one person
-//   POST /membership/give { note, places, months }    for the owner: a code for a group
-//   POST /membership/stop { email } or { code }       for the owner: ends it
-//
-// `stripe`, `apple/notice` and `chores` need no sign-in. `stripe` takes only messages that Stripe signed.
-// All believe nothing they are told: they only make us ask Stripe or Apple itself. Whether paying is on
-// at all is in the database: see the migration `add_memberships` in numblitz-app.
+// `stripe`, `apple/notice` and `chores` need no sign-in, so they believe
+// nothing they are told: they only make us ask Stripe or Apple.
 
 import type { Membership } from "../contest/handler.ts";
 import { HEADERS, readBody, readEmail, Refusal, reply } from "../contest/http.ts";
@@ -27,13 +8,10 @@ import { type Apple, isTransaction, type Purchase, readNotice } from "./apple.ts
 import { isSigned, type Plan, PLANS, type Setup, type Stripe, type Subscription } from "./stripe.ts";
 
 const DAY_MS = 24 * 3_600_000;
-/** After the paid month, so that nobody is locked out while Stripe takes the next payment. */
 const RENEWAL_DAYS = 3;
-/** After a payment failed. Meanwhile Stripe tries again, and emails the parent. */
 const FAILED_DAYS = 7;
 /** `chores` can be called by anyone, so it doesn't look at Stripe's messages each time. */
 const TEND_MS = 30 * 60_000;
-/** A deleted account's email must not stay for long. */
 const KEEP_GIFTS_MS = 30 * DAY_MS;
 const MOST_MONTHS = 12;
 const MOST_PLACES = 500;
@@ -41,17 +19,13 @@ const AT_ONCE = 20;
 /** No O, 0, I, 1 or L, which look alike. */
 const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const PAGE = "/membership";
-/** The date of the terms, as in `app/terms.tsx` of numblitz-app. */
+/** Must match `TERMS_VERSION` in numblitz-app. */
 const TERMS = /^20\d\d-\d\d-\d\d$/;
-/** Where Stripe may send people back to. The first one is for requests from elsewhere. */
 const SITES = ["https://numblitz.app", "https://numblitz.shanthatos.dev"];
-/** Our website before a release, which Expo gives an address of its own. */
 const TEST_SITE = /^https:\/\/numblitz--[a-z0-9-]+\.expo\.app$/;
 
-/** What we know about an account's payments. */
 export interface Payment {
   id: string;
-  /** Null once the account is deleted. */
   account_id: string | null;
   customer: string | null;
   checkout: string | null;
@@ -62,9 +36,7 @@ export interface Payment {
   ends_at: string | null;
 }
 
-/** What we know about a purchase in the iPhone app. An account can have more than one. */
 export interface ApplePurchase {
-  /** Apple's number of the first payment. */
   id: string;
   account_id: string;
   is_test: boolean;
@@ -74,7 +46,6 @@ export interface ApplePurchase {
   ends_at: string | null;
 }
 
-/** When the parent agreed to pay every month, and to which terms. */
 interface Agreement {
   agreed_at: string;
   agreed_terms: string;
@@ -94,40 +65,29 @@ export interface GroupCode {
 }
 
 export interface Store {
-  /** The account that sent the request, or null when it isn't signed in. */
   userId(request: Request): Promise<string | null>;
-  /** For null, someone who isn't signed in, only the switches. */
   membership(user: string | null): Promise<Membership>;
   payment(user: string): Promise<Payment | null>;
-  /** Makes the row if there is none. */
   addPayment(user: string): Promise<Payment>;
   paymentOf(customer: string): Promise<Payment | null>;
   changePayment(id: string, values: Partial<Omit<Payment, "id" | "account_id"> & Agreement>): Promise<void>;
-  /** Payments that should have renewed or ended before this time, but we heard nothing. */
   latePayments(now: string, count: number): Promise<Payment[]>;
-  /** Payments whose account was deleted. */
   lostPayments(count: number): Promise<Payment[]>;
   removePayment(id: string): Promise<void>;
   applePurchase(id: string): Promise<ApplePurchase | null>;
-  /** The latest one first. */
   applePurchases(user: string): Promise<ApplePurchase[]>;
   saveApplePurchase(purchase: ApplePurchase): Promise<void>;
-  /** Like `latePayments`. */
   lateApplePurchases(now: string, count: number): Promise<ApplePurchase[]>;
   isAccount(id: string): Promise<boolean>;
-  /** Who pays: the parent's email from the sign-up, or else the account's. */
   payerEmail(user: string): Promise<string | null>;
   setup(keyHash: string): Promise<Setup | null>;
   saveSetup(keyHash: string, setup: Setup): Promise<void>;
   gifts(): Promise<Gift[]>;
-  /** Replaces an earlier one. */
   give(gift: Gift): Promise<void>;
   stopGift(email: string): Promise<void>;
-  /** Deletes those that ended before this time. */
   forgetGifts(before: string): Promise<void>;
   codes(): Promise<GroupCode[]>;
   addCode(code: Omit<GroupCode, "used">): Promise<void>;
-  /** Nobody new can use it, and those who did lose the access. */
   stopCode(code: string, now: string): Promise<void>;
 }
 
@@ -146,27 +106,23 @@ const readNumber = (value: unknown, most: number, name: string) => {
 const toDate = (seconds: number | null, days = 0) =>
   seconds === null ? null : new Date(seconds * 1000 + days * DAY_MS).toISOString();
 
-/** What a subscription at Stripe means for us. */
 export const readSubscription = ({ status, cancel_at, cancel_at_period_end, items }: Subscription) => {
   const [{ current_period_start: start, current_period_end: end }] = items.data;
   const ends = cancel_at ?? (cancel_at_period_end ? end : null);
   const paid_until = status === "active"
     ? toDate(ends ?? end, ends === null ? RENEWAL_DAYS : 0)
-    // The new month has begun, but nobody paid for it.
     : status === "past_due"
     ? toDate(start, FAILED_DAYS)
     : null;
   return { status, paid_until, renews_at: toDate(end), ends_at: toDate(ends) };
 };
 
-/** What a purchase at Apple means for us. */
 export const readPurchase = ({ status, end, grace_end, renews }: Purchase) => {
   const time = (at: number, days = 0) => new Date(at + days * DAY_MS).toISOString();
   return {
     status,
     paid_until: status === "active"
       ? time(end, renews ? RENEWAL_DAYS : 0)
-      // As with Stripe, or longer if Apple promised more.
       : status === "past_due"
       ? time(Math.max(end + FAILED_DAYS * DAY_MS, grace_end ?? 0))
       : null,
@@ -182,7 +138,6 @@ const pageFor = (request: Request) => {
   return (SITES.includes(origin) || TEST_SITE.test(origin) ? origin : SITES[0]) + PAGE;
 };
 
-/** Without `stripe` and `apple` nobody can pay, but free access works. */
 export const createHandler = (
   store: Store,
   stripe: Stripe | null,
@@ -192,14 +147,12 @@ export const createHandler = (
 ) => {
   const iso = (time = now()) => new Date(time).toISOString();
 
-  /** The end of free access that starts now. */
   const inMonths = (months: number) => {
     const end = new Date(now());
     end.setUTCMonth(end.getUTCMonth() + months);
     return end.toISOString();
   };
 
-  /** Real payments need the switch in the database. Testers can only pay with test cards. */
   const canPay = ({ is_on, is_live }: Membership) =>
     !!stripe && is_on && is_live === !stripe.isTest;
 
@@ -212,7 +165,6 @@ export const createHandler = (
     return made;
   };
 
-  /** Asks Stripe how a payment stands, and saves it. */
   const refresh = async (stripe: Stripe, payment: Payment): Promise<Payment> => {
     let { subscription, checkout } = payment;
     if (checkout) {
@@ -249,10 +201,8 @@ export const createHandler = (
       prints_locked,
       free_until,
       can_pay: canPay(membership),
-      /** Whether the iPhone app may sell it. */
       can_buy: !!apple && membership.is_on,
       is_test: !!stripe?.isTest,
-      /** Null for those who don't pay. */
       payment: running
         ? {
           by: running === bought ? "apple" : "stripe",
@@ -328,7 +278,6 @@ export const createHandler = (
     };
   };
 
-  /** Asks Apple about a purchase, and saves it for the account that bought it. */
   const refreshApple = async (apple: Apple, transaction: string, user?: string) => {
     const purchase = await apple.purchase(transaction);
     if (!purchase) return null;
@@ -352,7 +301,6 @@ export const createHandler = (
     return show(user);
   };
 
-  /** For a purchase that nobody has an account for, it does nothing. */
   const hearApple = async (request: Request) => {
     const id = readNotice(await request.json().catch(() => null));
     if (apple && id) await refreshApple(apple, id);
@@ -381,7 +329,6 @@ export const createHandler = (
     await refresh(stripe, payment);
   };
 
-  /** Only says whose payment to look at. For anyone we don't know, it does nothing. */
   const hear = async (request: Request) => {
     if (!stripe) return { received: true };
     const body = await request.text();
@@ -411,7 +358,6 @@ export const createHandler = (
 
   const doChores = async () => {
     await store.forgetGifts(iso(now() - KEEP_GIFTS_MS));
-    /** One that fails must not hold up the others. It is tried again in an hour. */
     const each = async <T>(payments: T[], work: (payment: T) => Promise<unknown>) => {
       for (const payment of payments) await work(payment).catch(console.error);
     };

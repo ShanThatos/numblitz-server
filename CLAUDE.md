@@ -89,6 +89,7 @@ To run the Python tests: `pip install -r requirements-dev.txt` with Python 3.12,
 
 ## Notes
 
+- **No comments in code by default** (the owner's wish, January 2, 2027). Clear names do that work. The one exception is a short "why" that the code can't show, such as a limit of a service or something that must match another file. Never say what the code does, and never explain a business rule there: that goes into the project's notes. Comments that tools read and licences stay.
 - This repo is public. Tests use made-up tricks: never add code from the `mathgen_models` table.
 - `src/mathgen/` evaluates the problem code stored in the `mathgen_models` table.
 - `/admin` edits tricks, has no login, and loads only when `ENVIRONMENT=dev`. Never turn it on in production.

@@ -1,5 +1,3 @@
-// The function `contest` of the test copy. It sends no emails: every code is 000000.
-
 import { createHandler } from "../functions/contest/handler.ts";
 import type { Mailer } from "../functions/contest/mail.ts";
 import { createRest } from "../functions/contest/rest.ts";

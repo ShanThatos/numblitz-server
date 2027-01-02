@@ -5,7 +5,6 @@ import { createStripe } from "./stripe.ts";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
-// A key for in-app purchases, from App Store Connect. Without these the iPhone app sells nothing.
 const [issuer, id, secret] = ["ISSUER", "KEY_ID", "PRIVATE_KEY"]
   .map((name) => Deno.env.get(`APPLE_PURCHASES_${name}`));
 

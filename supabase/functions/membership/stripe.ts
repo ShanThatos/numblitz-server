@@ -1,22 +1,16 @@
-// The few parts of Stripe that the membership needs. Families pay and cancel on Stripe's own pages, so
-// no card number ever reaches us.
-
 import { retry } from "../problems/retry.ts";
 
 /** What this code was written for. Stripe keeps answering in this form. */
 const VERSION = "2026-09-30.endive";
 
-/** Everything that can be bought. Another plan, such as a yearly one, is one more line. */
 export const PLANS = { month: { cents: 1000, interval: "month" } } as const;
 export type Plan = keyof typeof PLANS;
 
-/** The events that make us look at a payment again. */
 export const EVENTS = [
   "checkout.session.completed",
   "customer.subscription.created",
   "customer.subscription.updated",
   "customer.subscription.deleted",
-  // These come with the ones above, in case one of those gets lost.
   "invoice.paid",
   "invoice.payment_failed",
   "charge.dispute.created",
@@ -41,13 +35,11 @@ export interface Checkout {
   subscription: string | null;
 }
 
-/** Where Stripe sends its messages. It signs them with `secret`, which it tells only once. */
 export interface Hook {
   id: string;
   secret: string;
 }
 
-/** What we made at Stripe once, and use for everyone. */
 export interface Setup {
   prices: Record<Plan, string>;
   portal: string;
@@ -56,16 +48,11 @@ export interface Setup {
 }
 
 export interface Stripe {
-  /** A test key takes no real money. */
   isTest: boolean;
-  /** Names the key without giving it away. */
   keyHash(): Promise<string>;
-  /** Makes what is missing: the prices, the page to cancel, and the messages to `hook`. */
   setUp(hook: string): Promise<Setup>;
-  /** Replaces the messages to `url` if Stripe turned them off, or if they aren't as we need them. */
   tendHook(url: string, saved: Hook | null): Promise<Hook>;
   addCustomer(account: string, email: string | null): Promise<string>;
-  /** Also ends the payments at once. */
   deleteCustomer(id: string): Promise<void>;
   /** The same `key` gives the same page again, so two taps can't make two. */
   openCheckout(
@@ -73,7 +60,6 @@ export interface Stripe {
       customer: string;
       account: string;
       price: string;
-      /** The version of the terms that the parent agreed to. */
       terms: string;
       page: string;
       key: string;
@@ -82,10 +68,8 @@ export interface Stripe {
   checkout(id: string): Promise<Checkout>;
   expireCheckout(id: string): Promise<void>;
   subscription(id: string): Promise<Subscription>;
-  /** Ends it at once. */
   cancel(id: string): Promise<void>;
   dispute(id: string): Promise<Dispute>;
-  /** The address of the page to change the card and see receipts, or to cancel `cancels`. */
   manage(
     order: { customer: string; portal: string; page: string; cancels: string | null },
   ): Promise<string>;
@@ -124,7 +108,6 @@ export const isSigned = async (body: string, header: string, secret: string, now
 
 type Value = string | number | boolean | Value[] | { [key: string]: Value };
 
-/** `{ a: { b: [1] } }` becomes `a[b][0]=1`. */
 export const toForm = (values: Record<string, Value>) => {
   const form = new URLSearchParams();
   const add = (name: string, value: Value) => {
@@ -167,7 +150,6 @@ export const createStripe = (key: string, send: typeof fetch = fetch): Stripe =>
           response.status,
           `${method} ${path}: ${response.status} ${code ?? type}`,
         );
-        // Asking again helps when Stripe is busy or down, but not when it says no.
         if (response.status >= 500 || [409, 429].includes(response.status)) throw error;
         return error;
       }
@@ -182,7 +164,6 @@ export const createStripe = (key: string, send: typeof fetch = fetch): Stripe =>
 
   const setPrice = async (plan: Plan) => {
     const { cents, interval } = PLANS[plan];
-    // Changing the amount makes a new price. Those who pay already keep the old one.
     const lookup_key = `membership-${plan}-${cents}`;
     const [found] = await list<{ id: string }>("prices", { lookup_keys: [lookup_key], active: true });
     const { id } = found ?? (await ask<{ id: string }>("POST", "prices", {
@@ -209,7 +190,6 @@ export const createStripe = (key: string, send: typeof fetch = fetch): Stripe =>
         invoice_history: { enabled: true },
         payment_method_update: { enabled: true },
         customer_update: { enabled: true, allowed_updates: ["email"] },
-        // They keep what they paid for.
         subscription_cancel: { enabled: true, mode: "at_period_end" },
       },
     }, "membership-portal"));
