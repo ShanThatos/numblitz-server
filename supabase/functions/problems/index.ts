@@ -2,6 +2,7 @@ import { makeEstimateQuiz } from "../contest/estimate.ts";
 import type { Membership } from "../contest/handler.ts";
 import { solveQuizEstimate } from "../contest/plain.ts";
 import { createRest } from "../contest/rest.ts";
+import { LIVE_COMMIT } from "./commit.ts";
 import { FIGURES } from "./figure.ts";
 import { generateQuiz, hasFigure, type Made, type Trick } from "./generator.ts";
 import { LEVEL_ROWS, type LevelRow, makersOf } from "./level.ts";
@@ -22,6 +23,7 @@ const HEADERS = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Cache-Control": "no-store",
+  "X-Commit": LIVE_COMMIT,
 };
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
 

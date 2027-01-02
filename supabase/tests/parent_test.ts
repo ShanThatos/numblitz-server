@@ -242,3 +242,16 @@ Deno.test("sends the second emails a few at a time, and leaves emails for codes"
   for (let i = 0; i < 3; i++) await parents.sendConfirms();
   same([mails.length, older.length], [25, 0]);
 });
+
+Deno.test("a busy connection gets no more emails, and never learns whose parent someone is", async () => {
+  const { ask, agree, parents, post, refused, connection, mails, requests } = setUp();
+  connection.isBusy = true;
+  same(await refused(ask()), 429);
+  same([mails.length, requests.length], [0, 0]);
+  connection.isBusy = false;
+  await agree();
+  connection.isBusy = true;
+  for (const email of ["mom@example.com", "stranger@example.com"]) {
+    same(await refused(parents.sendLink(post({ email }))), 429);
+  }
+});

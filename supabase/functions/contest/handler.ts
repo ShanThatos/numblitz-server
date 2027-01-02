@@ -1,4 +1,4 @@
-// These need no sign-in: `GET /contest`, `code`, `enter`, `make`, and those
+// These need no sign-in: `GET /contest`, `check`, `code`, `enter`, `make`, and those
 // with `mail`. Only the parent's emails have the code and the tokens, and the
 // others do nothing that isn't due, however often they are asked.
 
@@ -19,11 +19,12 @@ import {
 import { gradeQuiz, gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
 import { hashOf, HEADERS, readBody, readEmail, Refusal, reply } from "./http.ts";
 import { type Mail, type Mailer, MINUTES_TO_ENTER, newsMail, OutOfMail, RefusedMail, signInMail } from "./mail.ts";
+import { BUSY_CONNECTION } from "./connection.ts";
 import { publicName, readName } from "./names.ts";
 import { createParents, type ParentStore } from "./parent.ts";
 import type { Methods } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
-import { FORGET_MS, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
+import { FORGET_MS, missedIn, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
 import { solveTest, type SolvingTopic } from "./solutions.ts";
 import { makeWorksheet, MOST_PROBLEMS, MOST_TOPICS, readTopics, type Topic } from "./worksheet.ts";
 
@@ -58,6 +59,8 @@ export const MOST_QUIZ_PROBLEMS = 20;
 export const MOST_SAVED_QUIZZES = 20;
 export const MOST_QUIZZES_A_DAY = 30;
 const PRINT_REST_MS = 30 * DAY_MS;
+const CHECK_REST_MS = 30_000;
+const CHECKED = ["elementary", "middle", "elementary_math", "math", "quiz"] as const;
 
 export interface Contest {
   id: string;
@@ -406,6 +409,8 @@ const canTake = ({ grade }: Pick<Student, "grade">, { level }: Pick<Contest, "le
 const levelOf = (student: Pick<Student, "grade">): Level =>
   canTake(student, { level: "elementary" }) ? "elementary" : "middle";
 
+const levelTaken = ({ grade }: Pick<Entry, "grade">): Level => grade === null ? "middle" : levelOf({ grade });
+
 const kindOf = (subject: Subject, level: Level): TestKind =>
   subject === "number_sense" ? level : level === "middle" ? "math" : "elementary_math";
 
@@ -620,6 +625,7 @@ export const createHandler = (
     if (today.length >= MOST_CODES_A_DAY) {
       throw new Refusal(429, "We already sent 5 codes to this address today. Try again tomorrow");
     }
+    if (!(await store.mayEmail(request))) throw new Refusal(429, BUSY_CONNECTION);
 
     const code = secureRandomInt(1_000_000).toString().padStart(6, "0");
     await store.addCode({
@@ -755,18 +761,17 @@ export const createHandler = (
   const review = async (url: URL, user: string) => {
     const { entry, contest } = await entryFor(readId(url.searchParams.get("entry")), user);
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
-    const { questions, answers, seconds, subject, grade: tookIn } = entry;
+    const { questions, answers, seconds, subject } = entry;
     const { score, ...grade } = gradeEntry(entry, answers);
     const { id, title, results_at } = contest;
     const early = { contest: id, title, results_at, score, points: POINTS[entry.subject] };
     if (!isOut(contest)) return { ...early, out: false };
     const [known, topics] = await Promise.all([methods(), solvingTopics()]);
-    const level = tookIn === null ? "middle" : levelOf({ grade: tookIn });
     return {
       ...early,
       out: true,
       ...grade,
-      ...solveTest(known, topics, { questions, subject, level }),
+      ...solveTest(known, topics, { questions, subject, level: levelTaken(entry) }),
       questions: questions.map(withoutNumbers),
       answers,
       time: Math.round((Date.parse(entry.finished_at) - Date.parse(entry.started_at)) / 1000),
@@ -799,6 +804,18 @@ export const createHandler = (
           you: student.account_id === user,
         })),
     };
+  };
+
+  const readTests = async (tests: Entry[]) => {
+    const missed = tests.flatMap((test) => {
+      const at = test.finished_at ?? test.started_at;
+      const questions = missedIn(test.questions, test.answers);
+      const isRecent = now() - Date.parse(at) < FORGET_MS;
+      return isRecent && questions.length ? [{ at, questions, subject: test.subject, level: levelTaken(test) }] : [];
+    });
+    if (!missed.length) return [];
+    const [known, topics] = await Promise.all([methods(), solvingTopics()]);
+    return missed.map(({ at, ...test }) => readContest(at, solveTest(known, topics, test).tricks));
   };
 
   const progressOf = async (student: Student) => {
@@ -837,9 +854,7 @@ export const createHandler = (
       name: student.name,
       to_fix: tricksToFix(
         [
-          ...[...past, ...practiced].map((test) =>
-            readContest(test.finished_at ?? test.started_at, test.questions, test.answers)
-          ),
+          ...await readTests([...past, ...practiced]),
           ...quizzes.map(readQuiz),
           ...custom.flatMap(({ finished_at, questions, answers }) => readCustomQuiz(finished_at!, questions, answers)),
         ],
@@ -1032,6 +1047,36 @@ export const createHandler = (
     return { account_id: user, subject, level, questions };
   };
 
+  const makeUnsaved = async (kind: TestKind | "quiz") => {
+    if (kind === "quiz") {
+      const names = [...await store.tricks()].filter(([, { hidden }]) => !hidden).map(([name]) => name);
+      const topics = Array.from({ length: Math.min(MOST_TOPICS, names.length) }, () => ({
+        name: names.splice(secureRandomInt(names.length), 1)[0],
+        count: MOST_PROBLEMS / MOST_TOPICS,
+      }));
+      return (await readPick({ topics, figures: FIGURES }, MOST_PROBLEMS)).make();
+    }
+    const [versions, steps, secret] = await Promise.all([
+      store.versions(kind),
+      store.methods(),
+      store.secretQuestions(new Date(now()).toISOString()),
+    ]);
+    return buildTest(versions, kind, secret, secureRandomInt, steps);
+  };
+
+  const checks = new Map<string, { at: number; length: Promise<number> }>();
+  /** Anyone can ask, so the answer says only that it worked, and is kept for a while. */
+  const check = async (url: URL) => {
+    const kind = CHECKED.find((x) => x === url.searchParams.get("kind"));
+    if (!kind) throw new Refusal(422, `kind must be one of ${CHECKED.join(", ")}`);
+    let last = checks.get(kind);
+    if (!last || now() - last.at > CHECK_REST_MS) {
+      last = { at: now(), length: makeUnsaved(kind).then(({ length }) => length) };
+      checks.set(kind, last);
+    }
+    return { questions: await last.length };
+  };
+
   const makePrint = async (request: Request, user: string) => {
     const body = await readBody(request);
     if (isPrintLocked(await store.membership(user))) {
@@ -1179,6 +1224,7 @@ export const createHandler = (
         await sendNews();
         return reply({ done: true });
       }
+      if (route === "GET /check") return reply(await check(url));
       if (route === "POST /make") return reply(await makeTest());
       if (route === "POST /mail-stop") {
         return reply(await setNews(url, new Date(now()).toISOString()));

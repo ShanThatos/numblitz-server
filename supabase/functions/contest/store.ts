@@ -54,7 +54,7 @@ type VersionRow = Pick<Version, "trick" | "version" | "kind" | "ideas"> & {
 };
 
 export const createStore = (supabaseUrl: string, secretKey: string): Store => {
-  const { send, read, readAll, readOne, change, remove, auth, userId } = createRest(supabaseUrl, secretKey);
+  const { send, read, readAll, readOne, change, remove, auth, userId, mayEmail } = createRest(supabaseUrl, secretKey);
   const add = async <Row>(table: string, body: unknown) => {
     const response = await send(table, { method: "POST", body, prefer: "return=representation" });
     return ((await response.json()) as Row[])[0];
@@ -66,6 +66,7 @@ export const createStore = (supabaseUrl: string, secretKey: string): Store => {
 
   return {
     userId,
+    mayEmail,
     contest: (id) => readOne<Contest>(`contests?select=${CONTEST}&id=eq.${id}`),
     contests: () => read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),

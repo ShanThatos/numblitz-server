@@ -20,6 +20,7 @@ import {
   withoutChoices,
   withoutNumbers,
 } from "../functions/contest/build.ts";
+import { commitIn } from "../functions/problems/commit.ts";
 import { readTopics } from "../functions/contest/worksheet.ts";
 import { withChoices } from "../functions/contest/choices.ts";
 import { isGoodEstimate } from "../functions/contest/estimate.ts";
@@ -49,10 +50,13 @@ import { learnFrom } from "../functions/contest/alike.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName } from "../functions/contest/names.ts";
 import { solutionsFor, solvePlain } from "../functions/contest/plain.ts";
+import type { SolvingTopic } from "../functions/contest/solutions.ts";
 import { Generator, hasFigure } from "../functions/problems/generator.ts";
 import { Num } from "../functions/problems/number.ts";
-import type { Solution } from "../functions/problems/steps.ts";
+import type { Methods, Solution } from "../functions/problems/steps.ts";
 import {
+  FORGET_MS,
+  missedIn,
   MOST_TRICKS,
   type Quiz,
   readContest,
@@ -862,6 +866,7 @@ const WORKSHEET_CODE = "@var a = rand(11, 999)\n@question {a} - 3\n@read minus(a
 
 const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   let time = OPENS;
+  const easierTopics: SolvingTopic[] = [];
   const paying = new Set<string>();
   const free = new Map<string, string>();
   const access = { locksPrints: false, hasDrawings: false, use: "used" as CodeUse, given: "" };
@@ -892,7 +897,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const names = new Map<string, Pick<Student, "name" | "grade">>();
   const codes: Code[] = [];
   const mails: Mail[] = [];
-  const mailbox = { today: 0, isFull: false, refuses: "" };
+  const mailbox = { today: 0, isFull: false, isBusy: false, refuses: "" };
   const news: News[] = [];
   const prints: Print[] = [];
   let madePrints = 0;
@@ -925,6 +930,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const parents = createParentStore(() => time);
   const store: Store = {
     ...parents.store,
+    mayEmail: () => Promise.resolve(!mailbox.isBusy),
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     contest: (id) => find([contest, ...others], id),
     contests: () => Promise.resolve([contest, ...others]),
@@ -1063,11 +1069,15 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       ),
     quizzesOf: (user) => Promise.resolve(user === "ann" ? quizzes : []),
     methods: () =>
-      stepsFail
-        ? Promise.reject(new Error("the database is down"))
-        : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, { parts: [maker(trick, STEPS)] }]))),
-    solvingTopics: () => stepsFail ? Promise.reject(new Error("the database is down")) : Promise.resolve([]),
-    trickNames: () => Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
+      stepsFail ? Promise.reject(new Error("the database is down")) : Promise.resolve(
+        new Map([
+          ...VERSIONS.map(({ trick }): [string, Methods] => [trick, { parts: [maker(trick, STEPS)] }]),
+          ["adding", { title: "Adding", parts: [maker("adding", STEPS)] }],
+        ]),
+      ),
+    solvingTopics: () => stepsFail ? Promise.reject(new Error("the database is down")) : Promise.resolve(easierTopics),
+    trickNames: () =>
+      Promise.resolve(["times_5", "adding", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
     printsOf: (user) =>
       Promise.resolve(
         prints.filter((x) => x.account_id === user)
@@ -1180,6 +1190,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     call,
     codes,
     contest,
+    easierTopics,
     quizEntries,
     entries,
     free,
@@ -1213,6 +1224,32 @@ Deno.test("makes the questions of a contest only when asked for that", async () 
   same(kinds.length, 1);
   same((await call(null, "/make", {})).body, { made: false });
   same(kinds.length, 1);
+});
+
+Deno.test("checks that each kind of test can be made, without showing or saving it", async () => {
+  const { call, entries, kinds, prints, wait } = setUp();
+  for (const [kind, questions] of [["middle", 80], ["elementary", 80], ["quiz", 30]]) {
+    same(await call(null, `/check?kind=${kind}`), { status: 200, body: { questions } });
+  }
+  same(kinds, ["middle", "elementary"]);
+  await call(null, "/check?kind=middle");
+  same(kinds.length, 2);
+  wait(31_000);
+  await call(null, "/check?kind=middle");
+  same(kinds.length, 3);
+  same((await call(null, "/check?kind=other")).status, 422);
+  same([entries.length, prints.length], [0, 0]);
+});
+
+Deno.test("a kind of test that can't be made fails the check", async () => {
+  const { call } = setUp({}, true);
+  same((await call(null, "/check?kind=middle")).status, 500);
+});
+
+Deno.test("knows which commit is live", () => {
+  const commit = "b68828e41f9f9009e37e2e92436617126865b687";
+  same(commitIn(`https://raw.githubusercontent.com/a/b/${commit}/supabase/functions/problems/commit.ts`), commit);
+  same(commitIn("file:///home/me/commit.ts"), "unknown");
 });
 
 Deno.test("runs a contest from start to ranking", async () => {
@@ -1592,6 +1629,13 @@ Deno.test("says at sign-in when an address can't get mail", async () => {
   same([status, body.detail], [422, "We can't email this address. Check it"]);
 });
 
+Deno.test("sends no code to a connection that asked for too many", async () => {
+  const { call, codes, mailbox, mails } = setUp();
+  mailbox.isBusy = true;
+  same((await call(null, "/code", { email: "a@b.co" })).status, 429);
+  same([codes, mails], [[], []]);
+});
+
 Deno.test("leaves emails for codes, and tries only what can still arrive again", async () => {
   const { call, mailbox, mails, news } = setUp();
   const send = () => call(null, "/mail", {});
@@ -1768,8 +1812,9 @@ Deno.test("counts the misses of a quiz below 80%", () => {
 
 Deno.test("counts what was missed in a contest, up to the last answer", () => {
   const questions = ["a", "b", "a", "c"].map((name) => ({ name, answer: "$1$" }) as Question);
-  const round = readContest(noon(0), questions, ["$2$", "$1$", "$$", "$$"]);
-  same("missed" in round && [...round.missed], [["a", 1]]);
+  same(missedIn(questions, ["$2$", "$1$", "$$", "$$"]), [questions[0]]);
+  const round = readContest(noon(0), ["a", "b", "a"]);
+  same("missed" in round && [...round.missed], [["a", 2], ["b", 1]]);
 });
 
 Deno.test("shows members what to practice, but nothing of a contest before its results", async () => {
@@ -1803,6 +1848,30 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
   same(later.to_fix, [{ trick: entries[0].questions[0].name }]);
   same(later.tests, [{ entry, opens_at: new Date(OPENS).toISOString(), score: -4 }]);
   same((await call("bob", "/progress")).body.to_fix, []);
+});
+
+Deno.test("suggests the topic that the solution of a missed question showed", async () => {
+  const { call, easierTopics, entries, join, start, wait } = setUp();
+  join();
+  const { entry } = (await start("ann")).body;
+  const { questions } = entries[0];
+  questions[0] = questions.find(({ name }) => name.startsWith("trick_"))!;
+  await call("ann", "/finish", { entry, changes: { 0: "$1.5$" } });
+  wait(38 * HOUR);
+  const toFix = async () => (await call("ann", "/progress")).body.to_fix;
+  same(await toFix(), [{ trick: questions[0].name }]);
+
+  easierTopics.push({
+    name: "adding",
+    rules: [{ match: "plus(a, b)", if: "True", why: "", rank: 1 }],
+    isMental: true,
+    isElementary: true,
+  });
+  same((await call("ann", `/review?entry=${entry}`)).body.tricks[0], "adding");
+  same(await toFix(), [{ trick: "adding" }]);
+
+  wait(FORGET_MS);
+  same(await toFix(), []);
 });
 
 Deno.test("runs a general math contest beside number sense", async () => {

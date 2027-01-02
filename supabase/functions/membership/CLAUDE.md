@@ -1,6 +1,6 @@
 # The membership
 
-`supabase/functions/membership` takes the monthly payment through Stripe or Apple, and gives free access. **Nobody can pay until the owner says yes.** The switches are in `private.membership_switch`, which no Edge Function can change: the migration `add_memberships` in `numblitz-app` explains them. Prices, who gets free access, grace days and refunds are in the project's notes (the subjects "membership" and "apple-purchases"): read them first.
+`supabase/functions/membership` takes the monthly payment through Stripe or Apple, and gives free access. **Nobody can pay until the owner says yes.** The switches are in `private.membership_switch`, which no Edge Function can change: the project's note on database switches explains them. Prices, who gets free access, grace days and refunds are in the project's notes (the subjects "membership" and "apple-purchases"): read them first.
 
 - Deploy it with `verify_jwt` off, because Stripe and the hourly job `membership-chores` send no key. It imports files of `contest` and `problems`, so deploy it after changing `contest/rest.ts`, `contest/http.ts` or `problems/retry.ts`.
 - **What Stripe, Apple or the app says is only a hint**: we ask Stripe or Apple itself before we change anything.
