@@ -1,5 +1,3 @@
-// The ways here are made up. The real ones are only in the database.
-
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import { Generator, type Trick } from "../functions/problems/generator.ts";
 import { methodsOf, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
@@ -28,7 +26,6 @@ const TIMES_12 = String.raw`
 `;
 const FROM_TEN = "@read convert(n, 10, b)\n@answer {convert_base(n, b)}\n@way\n@step From 10 to {b}.";
 const TO_TEN = "@read convert(n, b, 10)\n@answer {convert_base(str(n), b, 10)}\n@way\n@step From {b} to 10.";
-/** The steps of the first way. */
 const solve = (...x: Parameters<typeof solveAll>) => {
   const solutions = solveAll(...x);
   return solutions && solutions[0].steps;
@@ -39,7 +36,6 @@ Deno.test("works out a problem with the first way that fits", () => {
   same(solve(byTrick(TIMES_12), problem("$7 \\times 12$", "$84$")), [
     { do: "Know it by heart.", math: ["$7 \\times 12 = 84$"] },
   ]);
-  // Lines and steps without text are left out.
   same(solve(byTrick(TIMES_12), problem("$12 \\times 34$", "$408$")), [
     { do: "Split 12 into 10 and 2.", math: ["$34 \\times 10 = 340$", "$34 \\times 2 = 68$"] },
     { do: "Add.", math: ["$340 + 68 = 408$"], soFar: "[408]" },
@@ -53,11 +49,9 @@ Deno.test("names the trick, and shows another way beside it", () => {
       ?.map(({ name, steps }) => [name, steps.length]);
   same(names("@step Go."), [[undefined, 1]]);
   same(names("@step Go.", "Times 12"), [["Times 12", 1]]);
-  // A way that isn't the trick has no name.
   same(names("@name\n@step Go.", "Times 12"), [[undefined, 1]]);
   const both = "@step Split it.\n@step Add.\n@name {f\"Easier here: {a} × {b}\"}\n@step {\"\" if b > 12 else \"Know it.\"}";
   same(names(both, "Times 12"), [["Times 12", 2], ["Easier here: 7 × 12", 1]]);
-  // Left out when it has no steps.
   same(names(both.replace("b > 12", "b > 11"), "Times 12"), [["Times 12", 2]]);
 });
 
@@ -114,7 +108,6 @@ Deno.test("a multiple choice question is worked out to the choice itself", () =>
   const steps = [{ do: "Multiply. 2 choices.", math: ["$7 \\times 12 = 84$"] }];
   same(solve(byTrick(way), { ...asked, answer: "B" }), steps);
   for (const answer of ["A", "C", "", "$84$"]) same(solve(byTrick(way), { ...asked, answer }), null);
-  // Without choices the answer is never a letter.
   same(solve(byTrick(way), { ...asked, choices: null, answer: "B" }), null);
 });
 
@@ -153,15 +146,12 @@ Deno.test("a trick solves its own problems, from their numbers or their text", (
   same(from(64)?.[0].math, ["$64 \\div 2 = 32$"]);
   same(from(96)?.[0].math, ["$96 \\div 2 = 48$", "A lot"]);
   same(from(40)?.[0].do, "Halve the tens.");
-  // Plain schoolwork gets only its answer, but wrong choices still come from the work.
   same(from(18), null);
   same(from(18, {}, "choices")?.[0].do, "Halve 18, and write a zero.");
   same(from(24, { answer: "$121$" }), null);
 
-  // The saved numbers count, even where nobody could read the text.
   const made = { by: "test", numbers: { n: 24 } };
   same(from(24, { made, question: "?" }), from(24));
-  // Numbers from before a trick changed don't fit any more, so its text is read.
   const { warn } = console;
   console.warn = () => {};
   for (const old of [{ by: "test", numbers: { x: 24 } }, { by: "gone", numbers: { n: 24 } }])
@@ -197,7 +187,6 @@ Deno.test("each kind of question hands over its own numbers", () => {
   const seen = new Set<string>();
   for (let i = 0; i < 200; i++) {
     const { problem: asked, made } = new Generator(part).generate();
-    // The way it is saved.
     const steps = solve({ parts }, { ...asked, made: JSON.parse(JSON.stringify(made)) });
     same(steps, solve({ parts }, asked));
     seen.add(steps![0].do.replace(/\d+/, "#"));
@@ -209,7 +198,6 @@ Deno.test("each kind of question hands over its own numbers", () => {
   same([...seen].sort(), ["compare larger", "compare smaller", "times #"]);
 });
 
-/** Questions in words that question.ts can't read. */
 const STICKERS = String.raw`
   @var kind = choice(["packs", "days"])
   @var a = rand(2, 9)
@@ -236,11 +224,9 @@ Deno.test("hands its numbers over without a pattern, for a question that nobody 
     same(Object.keys(made!.numbers), ["a", "size", "days", "kind"]);
     const steps = solve({ parts: [part] }, { ...asked, made: JSON.parse(JSON.stringify(made)) });
     seen.add(steps![0].do.replace(/-?\d*\.?\d+/g, "#"));
-    // Without its numbers, nobody can work it out.
     same(solve({ parts: [part] }, asked), null);
   }
   same([...seen].sort(), ["# of #.", "# times # and # and #."]);
-  // Below it, only its numbers are known.
   const broken = trick(STICKERS.replace("@answer", "@condition len(what)\n  @answer"));
   throws(() => new Generator(broken).generate(), /rejected/);
   throws(() => new Generator(trick("@given a\n@textquestion {a}?\n@answer {a}")).generate(), /above @read and @given/);
@@ -270,7 +256,6 @@ Deno.test("finds its numbers in the words that it is written with", () => {
     solve({ parts: [trick(`@var a = 1\n@textquestion ?\n@given a\n${text}\n@answer {a * 2}\n@way\n@step Double {a}.`)] },
       problem(question, "$12$"))?.[0].do;
   same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 6)."), "Double 6.");
-  // The same name must stand for the same number, and every other letter must match.
   same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 7)."), undefined);
   same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 6)!"), undefined);
   same(words("@text Double $x^{{{a}}}$.", "Double $x^{6}$."), "Double 6.");
@@ -295,7 +280,6 @@ Deno.test("a group has the ways of its parts", () => {
   const methods = methodsOf(new Map(all.map((x) => [x.name, x])), "all");
   same(methods.parts.map(({ name }) => name), ["test"]);
   same(solve(methods, problem("$5 \\times 40$", "$200$"))?.[0].do, "Halve the tens.");
-  // Plain in the trick.
   same(solve(methods, problem("$5 \\times 12$", "$60$")), null);
   same(solve(methods, problem("$7 \\times 12$", "$84$")), null);
 });
@@ -346,7 +330,6 @@ Deno.test("saved numbers are used in the order of the question", () => {
 
 Deno.test("another part goes on where one can't read or has no way for a text", () => {
   const parts = [
-    // There is no fifth number.
     trick("@read times(a, b) with c = numbers[4]\n@answer {a * b}\n@way\n@step No.", "far"),
     trick("@read times(a, b)\n@answer {a * b / (a - a)}\n@way\n@step No.", "broken"),
     trick("@read times(a, b)\n@answer {a * b}\n@way a > 100\n@step No.", "large"),

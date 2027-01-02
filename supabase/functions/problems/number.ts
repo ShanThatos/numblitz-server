@@ -1,7 +1,3 @@
-// Exact numbers. Every number in a trick is a fraction of two whole numbers, so nothing is ever rounded
-// unless a trick asks for it by naming how many decimal places to show.
-
-/** A longer decimal than this would not fit in a problem. Tricks should pick other numbers instead. */
 const MAX_REPEATING_DIGITS = 100;
 
 const absBig = (x: bigint) => (x < 0n ? -x : x);
@@ -99,10 +95,6 @@ export class Num {
     return Number(this.num);
   }
 
-  /**
-   * `spec` is what follows the colon in a trick: fraction, mixed, integer, all, decimal, decimal:r, decimal:3,
-   * comma (12,500), money (8.00), price (8 or 8.50) or simple (8 or 5/2). Only decimal:3 rounds.
-   */
   format(spec = ""): string {
     if (spec === "price") return this.format(this.isInteger ? "integer" : "money");
     if (spec === "simple") return this.format(this.isInteger ? "integer" : "fraction");
@@ -137,7 +129,6 @@ export class Num {
     return out.join(",");
   }
 
-  /** Every digit. One that never ends needs `repeating`, which draws a line over the digits that repeat. */
   toDecimal(repeating = false): string {
     const { isRepeating } = this;
     if (isRepeating && !repeating)
@@ -145,7 +136,6 @@ export class Num {
     const n = absBig(this.num);
     const d = this.den;
 
-    // Long division. The digits repeat once a remainder comes back.
     const seen = new Map<bigint, number>();
     let digits = "";
     let rest = n % d;
@@ -161,7 +151,6 @@ export class Num {
     return `${this.num < 0n ? "-" : ""}${n / d || (digits ? "" : "0")}${digits && "."}${digits}`;
   }
 
-  /** Always two places. A part of a cent is a mistake in the trick. */
   toMoney(): string {
     const cents = this.mul(new Num(100));
     if (!cents.isInteger) throw new Error(`${this.num}/${this.den} is not a whole number of cents`);
@@ -169,7 +158,6 @@ export class Num {
     return `${this.num < 0n ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`;
   }
 
-  /** Halves round away from zero. */
   toRoundedDecimal(places: number): string {
     const scale = 10n ** BigInt(places);
     const size = (absBig(this.num) * scale * 2n + this.den) / (this.den * 2n);

@@ -1,4 +1,3 @@
-// What see.ts uses of app_figure.js.
 import type { Color, Figure } from "./drawing.ts";
 
 interface Box {

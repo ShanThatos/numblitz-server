@@ -1,23 +1,17 @@
-// What the tutor and its AI model (anthropic.ts) share.
-
 export interface Photo {
   type: string;
-  /** In base64. */
   data: string;
 }
 
-/** One question without a conversation, for our tests. */
 export interface Order {
   instructions: string;
   text: string;
   photo?: Photo;
-  /** The JSON schema of the answer. */
   schema: object;
   effort: "low" | "medium" | "high";
   timeoutMs: number;
 }
 
-/** `busy` is over in a while, `refused` needs someone to look at the key or the model's name. */
 export class ModelError extends Error {
   constructor(readonly reason: "busy" | "refused" | "failed", message: string) {
     super(message);
@@ -37,7 +31,6 @@ export class ModelError extends Error {
 // In JSON, "\frac" is a form feed and "rac". Models forget that at times.
 const LOST: Record<string, string> = { "\f": "\\f", "\t": "\\t", "\b": "\\b", "\r": "\\r" };
 
-/** Reads a model's JSON, and puts back the backslashes that it lost. */
 export const readJson = (text: string): unknown => {
   try {
     return JSON.parse(text, (_, value) =>

@@ -1,16 +1,12 @@
-// What parent.ts saves, in memory.
-
 import type { ParentsStudent, ParentStore, Unconfirmed } from "../functions/contest/parent.ts";
 
 const DAY = 24 * 3_600_000;
 
 export const createParentStore = (now: () => number) => {
-  /** When each account was made, and what it signs in with. */
   const accounts = new Map<string, { email: string; made: number }>();
   const waiting = new Set<string>();
   const requests: (Parameters<ParentStore["addRequest"]>[0] & { tries: number })[] = [];
   const yeses = new Map<string, { email: string; at: number; mail: string | null; is_adult: boolean }>();
-  /** The older yeses, to only competitions or only the tutor, without their second email. */
   const older: Unconfirmed[] = [];
   const links: Parameters<ParentStore["addLink"]>[0][] = [];
   const students = new Map<string, ParentsStudent>();

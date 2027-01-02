@@ -1,6 +1,3 @@
-// Run with: deno test --allow-run --allow-env supabase/tests
-// Needs the packages in requirements-dev.txt. Set PYTHON if `python` is not the one that has them.
-
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   Generator,
@@ -104,12 +101,10 @@ Deno.test("shows numbers in each format", () => {
     [new Num(2, 3), "decimal:2", ".67"],
     [new Num(1, 6), "decimal:r", ".1\\overline{6}"],
     [new Num(100, 7), "decimal:r", "14.\\overline{285714}"],
-    // The digit 2 repeats, but the decimal does not.
     [new Num(9, 40), "decimal:r", ".225"],
     [new Num(0), "decimal", "0"],
     [new Num(-30), "decimal", "-30"],
     [new Num(-5, 4), "decimal", "-1.25"],
-    // Every digit is shown, however many there are.
     [new Num(1, 2048), "decimal", ".00048828125"],
     [new Num(1n, 10n ** 30n), "decimal", `.${"0".repeat(29)}1`],
     [new Num(1, 17), "decimal:r", ".\\overline{0588235294117647}"],
@@ -129,7 +124,6 @@ Deno.test("shows numbers in each format", () => {
 
 Deno.test("fails instead of rounding a decimal without being asked", () => {
   throws(() => new Num(1, 3).format("decimal"), /never ends/);
-  // The 96 digits of 1/97 still fit.
   same(new Num(1, 97).format("decimal:r").length, ".\\overline{}".length + 96);
   throws(() => new Num(1, 103 * 107).format("decimal:r"), /too many digits/);
   for (const spec of ["decimal:x", "decimal:3r", "decimal:r3", "money", "comma"]) throws(() => new Num(1, 8).format(spec));
@@ -167,7 +161,6 @@ Deno.test("gives the numbers of a problem only with its drawing", () => {
   const drawn = trick(`${code}\n@drawing A rectangle, {a} by 4.\n@draw dot (0, 0)`);
   const quiz = generateQuiz([drawn], 20);
   ok(quiz.every(({ made, figure }) => figure!.about === `A rectangle, ${made!.numbers.a} by 4.`));
-  // The words are always the same, so the drawing tells the problems apart.
   same(new Set(quiz.map(({ figure }) => figure!.about)).size, 20);
   ok(generateQuiz([trick(code)], 1).every((problem) => !("made" in problem)));
 });

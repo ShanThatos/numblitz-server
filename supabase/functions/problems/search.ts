@@ -1,22 +1,12 @@
-// Finds the tricks that work on a typed problem. Each trick has rules that say when it does,
-// so a trick is only shown where it really helps.
-
 import { compileExpression, compileTemplate, GLOBALS, newVars, truthy, type Value } from "./language.ts";
 import { Num } from "./number.ts";
 import { type Part, type Question, readQuestion } from "./question.ts";
 
-/**
- * `match` is a kind of question with names for its numbers, such as `times(a, 25)`.
- * A small letter stands for a whole number, and a capital for any number. So does `any a`.
- * The other texts are written in the trick language and can use those names.
- */
 export interface SearchRule {
   match: string;
   if?: string;
   why: string;
-  /** The first step on these numbers. */
   start?: string;
-  /** 1 for a trick made for such numbers, 2 for one that helps, 3 for one that always works. */
   rank: 1 | 2 | 3;
 }
 export interface SearchableTrick {
@@ -71,7 +61,6 @@ export const namesIn = (pattern: Pattern): Set<string> =>
 
 const ANY_ORDER = new Set(["times", "plus", "gcd", "lcm", "compare"]);
 
-/** Every way to give the names in a pattern a value. */
 export function* matches(pattern: Pattern, part: Part, names: Names): IterableIterator<Names> {
   if ("value" in pattern) {
     if (part instanceof Num && part.cmp(pattern.value) === 0) yield names;
@@ -110,16 +99,12 @@ const draw = (x: Num) => {
   return `${x.num < 0n ? "−" : ""}${front || ""}{${size.num - front * size.den}/${size.den}}`;
 };
 
-/** Only for the texts of search rules, which are written the way the app draws them. */
 const HELPERS: Record<string, Value> = {
-  /** `4{2/5}` */
   math: ([v]: Value[]) => draw(asNum(v)),
-  /** `(−4)`, for a number after a sign. */
   signed: ([v]: Value[]) => {
     const x = asNum(v);
     return x.num < 0n ? `(${draw(x)})` : draw(x);
   },
-  /** `18R1`, or `18` when nothing is left over. */
   divide: ([a, b]: Value[]) => {
     const [x, y] = [asNum(a), asNum(b)];
     const left = x.mod(y);
@@ -164,7 +149,6 @@ const applyRule = (rule: SearchRule, question: Question) => {
   return null;
 };
 
-/** Best first. `problem` is `null` when the text is not a problem, such as the name of a trick. */
 export const search = (
   text: string,
   tricks: SearchableTrick[],

@@ -1,5 +1,4 @@
-// The trick language's expressions: a small, safe subset of Python, compiled to functions.
-// Nothing in a trick can reach the server, the network or JavaScript itself.
+// Nothing in a trick may reach the server, the network or JavaScript itself.
 
 import { gcdBig, lcmBig, Num } from "./number.ts";
 import type { RandomInt } from "./random.ts";
@@ -41,8 +40,6 @@ type Compiled = (scope: Scope) => Value;
 
 export const newVars = (parent: Record<string, Value> | null = null) =>
   Object.create(parent) as Record<string, Value>;
-
-// ---------- Values ----------
 
 const hashKey = (v: Value): string => {
   if (typeof v === "string") return `s${v}`;
@@ -110,7 +107,6 @@ export const show = (v: Value, spec = ""): string => {
   throw new Error("this value cannot be shown in a problem");
 };
 
-/** A value that is saved with a problem. */
 export type Json = number | string | boolean | null | { fraction: string } | Json[];
 
 export const toJson = (v: Value): Json => {
@@ -171,7 +167,6 @@ const binary = (op: string, a: Value, b: Value): Value => {
   }
 };
 
-/** `list[start:end]`, also for text. */
 const slice = (list: Value, start?: Value, end?: Value): Value => {
   const from = start === undefined ? 0 : asNum(start).toInt();
   const to = end === undefined ? undefined : asNum(end).toInt();
@@ -179,8 +174,6 @@ const slice = (list: Value, start?: Value, end?: Value): Value => {
   if (list instanceof Tuple) return new Tuple(list.items.slice(from, to));
   throw new Error("only a list or text can be cut");
 };
-
-// ---------- Functions tricks can call ----------
 
 const everyNum = (test: (x: Num) => boolean): Func => (args) =>
   args.every((x) => test(asNum(x)));
@@ -241,7 +234,6 @@ const BUILTINS: Record<string, Func> = {
     if (!items.length) throw new Error("choice has nothing to choose from");
     return items[random(items.length)];
   },
-  // Several different items, in a random order.
   sample: ([list, size], random) => {
     const items = [...iterate(list)].sort(compare);
     const count = asNum(size).toInt();
@@ -303,7 +295,6 @@ const BUILTINS: Record<string, Func> = {
   },
   text: ([v]) => `\\text{${show(v)}}`,
 
-  // Only the last digit of a sum is written, and the others are carried.
   write: ([v]) => {
     const n = asNum(v);
     const carry = n.floorDiv(new Num(10));
@@ -360,8 +351,6 @@ const ATTRIBUTES: Record<string, (x: Num) => Value> = Object.assign(Object.creat
   is_improper: (x: Num) => x.isImproper,
   is_repeating: (x: Num) => x.isRepeating,
 });
-
-// ---------- Parser ----------
 
 interface Token {
   type: "num" | "name" | "op" | "str" | "fstr" | "end";
@@ -571,7 +560,6 @@ class Parser {
     }
   }
 
-  /** Comma separated values up to `close`, allowing *spread and a single `x for y in z`. */
   private items(first: Compiled | null, close: string): (s: Scope) => Value[] {
     const parts: { spread: boolean; value: Compiled }[] = [];
     if (first) {
@@ -710,7 +698,6 @@ class Parser {
 export const compileExpression = (source: string): Compiled =>
   new Parser(source).parse();
 
-/** Text with values in it, such as `{a} \times {b:fraction}`. `{{` and `}}` are plain braces. */
 export const compileTemplate = (source: string): ((s: Scope) => string) => {
   const parts: (string | ((s: Scope) => string))[] = [];
   let i = 0;

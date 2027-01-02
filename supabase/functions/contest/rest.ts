@@ -1,5 +1,3 @@
-// Talks to Supabase with the service key, which passes all access rules.
-
 import { retry } from "../problems/retry.ts";
 
 export class RequestError extends Error {
@@ -55,7 +53,6 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
       signal: AbortSignal.timeout(5000),
     });
 
-  /** The account that sent the request, or null when it isn't signed in. */
   const userId = async (request: Request): Promise<string | null> => {
     const authorization = request.headers.get("Authorization");
     if (!authorization) return null;

@@ -1,5 +1,3 @@
-// Easier quizzes for elementary school. Run with: deno test --allow-run --allow-env supabase/tests
-
 import { deepStrictEqual as same, ok } from "node:assert/strict";
 import { makeEstimateQuiz, PAGES } from "../functions/contest/estimate.ts";
 import { generateQuiz, type Trick } from "../functions/problems/generator.ts";
@@ -38,7 +36,6 @@ const makers = (rows: LevelRow[]) => makersOf(TRICKS, "topic", true, rows);
 const short = (rows: LevelRow[]) => makers(rows).map(({ name, rules, chance }) => [name, rules?.replace("@condition ", ""), chance]);
 
 Deno.test("asks elementary school what its tests ask, easy problems more often", () => {
-  // 30 questions later is a quarter as often, and 15 later half as often.
   same(short(ROWS), [["easy", "a < 100", 800], ["easy", "a > 99", 200], ["hard", "a < 100", 500]]);
   const problems = Array.from({ length: 20 }, () => generateQuiz(makers(ROWS), 20)).flat();
   const count = (n: number, digits: number) =>
@@ -54,7 +51,6 @@ Deno.test("places what tests don't ask for quizzes alone", () => {
     ["easy", "a < 50", 1000],
     ["hard", "a < 100", 500],
   ]);
-  // Question 10 of 50 is as hard as question 16 of 80.
   same(short([row("easy", "", { elementary: [16, 16] }), row("hard", "", { elementary_math: [10, 10] })]), [
     ["easy", "", 1000],
     ["hard", "", 1000],
@@ -64,7 +60,6 @@ Deno.test("places what tests don't ask for quizzes alone", () => {
 Deno.test("has every problem of a topic without places", () => {
   same(makers([]).map(({ name }) => name), ["easy", "hard", "middle_only"]);
   same(makers(ROWS.slice(3)).length, 3);
-  // Those of another topic don't count.
   same(makers(ROWS.map((x) => ({ ...x, trick: "other" }))).length, 3);
 });
 

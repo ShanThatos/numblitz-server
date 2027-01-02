@@ -1,11 +1,10 @@
-// Claude, straight from Anthropic, whose rules allow a service for children that keeps to the law, says
-// that it is an AI, and has safeguards of its own: https://support.claude.com/en/articles/9307344
-// Many who sell the same models don't: read their rules before changing this.
+// Anthropic's rules allow a service for children:
+// https://support.claude.com/en/articles/9307344 Many who sell the same models
+// don't, so read their rules before changing this.
 
 import Anthropic, { type ClientOptions } from "npm:@anthropic-ai/sdk@1.25.0";
 import { ModelError, type Order, type Photo, readJson } from "./model.ts";
 
-/** So that one answer can't cost much. It counts what the model thinks too. */
 const MOST_TOKENS = 16_000;
 
 /** Dollars for a million tokens in and out, and to read what it has read before. Others count like the last, the dearest. */
@@ -13,7 +12,6 @@ const PRICES: [name: string, input: number, output: number, again: number][] = [
   ["claude-haiku-5-5", 0.1, 0.5, 0.01],
   ["", 2, 10, 0.1],
 ];
-/** The first time costs a quarter more. */
 const FIRST_READ = 1.25;
 
 export const costOf = (
@@ -29,7 +27,6 @@ export const costOf = (
   return (read + usage.output_tokens * output) / 1_000_000;
 };
 
-/** One request, as Anthropic wants it. */
 export type Claude = (
   body: Omit<Anthropic.MessageCreateParamsNonStreaming, "model" | "max_tokens">,
   timeoutMs: number,
@@ -37,7 +34,6 @@ export type Claude = (
 
 export const createClaude = (
   key: string,
-  /** Anthropic's own name for it, such as "claude-sonnet-5-6", from `teacher` in private.tutor_setup. */
   model: string,
   spend: (dollars: number) => Promise<void> = () => Promise.resolve(),
   send?: ClientOptions["fetch"],
@@ -63,7 +59,6 @@ export const createClaude = (
     }
     const { usage } = answer;
     const dollars = costOf(model, usage);
-    // Only counts, never words.
     console.log(
       `${model}: ${usage.input_tokens} tokens in, ${usage.cache_read_input_tokens ?? 0} read before, ` +
         `${usage.cache_creation_input_tokens ?? 0} to read again, ${usage.output_tokens} out, $${dollars.toFixed(5)}`,
@@ -91,11 +86,9 @@ export const imageOf = ({ type, data }: Photo): Anthropic.ImageBlockParam => ({
   source: { type: "base64", media_type: type as Anthropic.Base64ImageSource["media_type"], data },
 });
 
-/** What a model wrote at last, in the form that was asked for. */
 export const jsonIn = ({ content }: Anthropic.Message) =>
   readJson(content.findLast((x) => x.type === "text")?.text ?? "") as Record<string, unknown>;
 
-/** One question without a conversation, for the students and judges in our tests. */
 export const askOnce = async (claude: Claude, { instructions, text, photo, schema, effort, timeoutMs }: Order) =>
   jsonIn(
     await claude({
