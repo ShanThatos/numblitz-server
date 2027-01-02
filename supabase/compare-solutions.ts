@@ -7,7 +7,7 @@ import { buildTest, type TestKind, type Version } from "./functions/contest/buil
 import { compareWays, type SolvingTopic } from "./functions/contest/solutions.ts";
 import type { Trick } from "./functions/problems/generator.ts";
 import { secureRandomInt } from "./functions/problems/random.ts";
-import { methodsOf, type Solution } from "./functions/problems/steps.ts";
+import { methodsOf, namesOf, type Solution } from "./functions/problems/steps.ts";
 
 type Row = Omit<Version, "makers"> & { parts?: string[]; rules: string } & Record<string, [number, number] & number>;
 
@@ -19,7 +19,7 @@ const { tricks, versions: rows, topics }: {
 } = JSON.parse(await Deno.readTextFile(file));
 const byName = new Map(tricks.map((trick) => [trick.name, trick]));
 const methods = new Map(
-  tricks.map(({ name, hidden }) => [name, methodsOf(byName, name, hidden ? undefined : name)]),
+  tricks.map(({ name, hidden }) => [name, methodsOf(byName, name, namesOf(hidden ? [] : [{ name, title: name }]))]),
 );
 const versions: Version[] = rows.filter((x) => x[kind] && x.kind !== "estimate").map((x) => ({
   ...x,

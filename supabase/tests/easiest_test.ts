@@ -3,7 +3,7 @@ import type { Level, Question } from "../functions/contest/build.ts";
 import { solveTest, type SolvingTopic } from "../functions/contest/solutions.ts";
 import type { Trick } from "../functions/problems/generator.ts";
 import { createComparison } from "../functions/problems/easiest.ts";
-import { methodsOf } from "../functions/problems/steps.ts";
+import { methodsOf, namesOf } from "../functions/problems/steps.ts";
 
 const trick = (name: string, ways: string): Trick => ({
   name,
@@ -43,7 +43,7 @@ const TRICKS = [
   ),
 ];
 const byName = new Map(TRICKS.map((x) => [x.name, x]));
-const METHODS = new Map(TRICKS.map(({ name }) => [name, methodsOf(byName, name, name)]));
+const METHODS = new Map(TRICKS.map(({ name }) => [name, methodsOf(byName, name, namesOf([{ name, title: name }]))]));
 
 const topic = (name: string, condition: string): SolvingTopic => ({
   name,
@@ -123,7 +123,10 @@ Deno.test("a solution that turns the fractions into others doesn't count", () =>
 @step Add.
 @math ${"$"}{a / 12} + {b / 12} = {(a + b) / 12}${"$"}`;
   const adding = { ...trick("adding", ""), code, format: "fraction" };
-  const methods = new Map([["adding", methodsOf(new Map([["adding", adding]]), "adding", "adding")]]);
+  const methods = new Map([[
+    "adding",
+    methodsOf(new Map([["adding", adding]]), "adding", namesOf([{ name: "adding", title: "adding" }])),
+  ]]);
   const paper = {
     solutions: [{
       steps: [{ do: "Add the numerators.", math: ["$\\frac{2}{12} + \\frac{7}{12} = \\frac{9}{12}$"] }, {

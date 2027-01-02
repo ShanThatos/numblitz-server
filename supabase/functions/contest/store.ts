@@ -2,7 +2,7 @@ import type { Trick } from "../problems/generator.ts";
 import { LEVEL_ROWS, type LevelRow } from "../problems/level.ts";
 import { retry } from "../problems/retry.ts";
 import { SEARCH_RULES, type SearchRule } from "../problems/search.ts";
-import { methodsOf } from "../problems/steps.ts";
+import { methodsOf, type NamedTopic, namesOf } from "../problems/steps.ts";
 import type { Question, Version } from "./build.ts";
 import type {
   Code,
@@ -298,12 +298,12 @@ export const createStore = (supabaseUrl: string, secretKey: string): Store => {
     async methods() {
       const [tricks, shown] = await Promise.all([
         readAll<Trick>("mathgen_models?select=name,code,format,units,rtl&order=name"),
-        read<{ name: string; title: string }>("tricks_view?select=name,title"),
+        read<NamedTopic>("tricks_view?select=name,title,category_name,sections"),
       ]);
       const byName = new Map(tricks.map((trick) => [trick.name, trick]));
-      const titles = new Map(shown.map(({ name, title }) => [name, title]));
+      const names = namesOf(shown);
       return new Map(
-        tricks.map(({ name }) => [name, methodsOf(byName, name, titles.get(name))]),
+        tricks.map(({ name }) => [name, methodsOf(byName, name, names)]),
       );
     },
     async solvingTopics() {

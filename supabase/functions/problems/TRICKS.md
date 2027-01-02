@@ -41,6 +41,10 @@ The lines that say how to solve a trick's problems.
 @step Take {x} from {b}.     a step in words
 @math ${b} - {x} = {b - x}$  its work, each line on its own
 @lines [f"${i}$" for i in range(x)]      the same, for a number of lines that changes
+@by times_11 {x} \times 111 = {x * 111}      work that another topic teaches, in place of @math. That
+                             topic's own steps come along, one level deep
+@section by_111              this way belongs to that section of the topic's page, and gets its name in
+                             place of the topic's title
 @sofar __[{x}]               the answer's boxes so far, as in a lesson of numblitz-app
 @name Regular way            starts another solution. The first one has the trick's title, unless
                              it starts with a @name too. Without a name when it isn't the trick

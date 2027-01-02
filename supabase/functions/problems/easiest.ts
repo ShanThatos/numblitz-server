@@ -1,6 +1,6 @@
 import { effortOf, type Shortcut } from "./effort.ts";
 import { ranksFor, type SearchableTrick } from "./search.ts";
-import { type Methods, type Solution, type Solved, type Test, trySolve, withUnits } from "./steps.ts";
+import { isNamedAfter, type Methods, type Solution, type Solved, type Test, trySolve, withUnits } from "./steps.ts";
 
 export interface Way {
   topic?: string;
@@ -43,7 +43,9 @@ export const createComparison = (
     const ways = [...ranks].filter(([topic]) => topic !== ownTopic).flatMap(([topic, rank]): ScoredWay[] => {
       const its = methods.get(topic);
       const [solution] = trySolve(its, { ...problem, made: undefined }, test) ?? [];
-      if (!solution || solution.name !== its?.title || changesFractions(problem.question, solution)) return [];
+      if (!solution || !its || !isNamedAfter(its, solution.name) || changesFractions(problem.question, solution)) {
+        return [];
+      }
       const effort = priceOf(solution);
       return effort === null
         ? []
