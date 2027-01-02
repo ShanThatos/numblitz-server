@@ -81,6 +81,7 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 ## Notes
 
 - **No comments in code by default** (the owner's wish, January 2, 2027). Clear names do that work. The one exception is a short "why" that the code can't show, such as a limit of a service or something that must match another file. Never say what the code does, and never explain a business rule there: that goes into the project's notes. Comments that tools read and licences stay.
+- **Anyone can open a pull request here, so its code must never run next to a secret.** Never use `pull_request_target`, or `workflow_run` with code from a pull request, and never give a secret to a job that runs on pull requests. Name actions by their full commit, because a tag can be moved.
 - This repo is public. Tests use made-up tricks: never add code from the `mathgen_models` table.
 - Keep this repo public. The owner links to it.
 - The original Python engine, its server for a Raspberry Pi and the trick editor were removed in January 2027. They are in the git history before that.
