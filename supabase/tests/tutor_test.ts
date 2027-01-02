@@ -1,7 +1,5 @@
-// The tutor, with a store in memory and a stand-in for the AI model.
-
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
-import { givesAway, isSameAnswer, withoutChoices, withoutStepNumbers } from "../functions/tutor/answer.ts";
+import { givesAway, isSameAnswer, withoutStepNumbers } from "../functions/tutor/answer.ts";
 import { draw, labelsIn, overlapsIn, wordsIn } from "../functions/tutor/drawing.ts";
 import { askOnce, type Claude, costOf, createClaude } from "../functions/tutor/anthropic.ts";
 import { toSvg } from "../functions/tutor/see.ts";
@@ -24,7 +22,6 @@ const NO_ENGINE: Engine = {
 type Body = Parameters<Claude>[0];
 const PNG = { type: "image/png", data: "QUJD" };
 
-/** What the model says, or the tools it asks for. */
 const messageOf = ({ tools, ...said }: { tools?: [name: string, input: object][] }) => ({
   stop_reason: tools ? "tool_use" : "end_turn",
   content: tools
@@ -32,12 +29,9 @@ const messageOf = ({ tools, ...said }: { tools?: [name: string, input: object][]
     : [{ type: "text", text: JSON.stringify({ answer: "144", equations: [], show_drawing: false, page: "", new_chat: "", title: "Twelve squared", ...said }) }],
 }) as unknown as Awaited<ReturnType<Claude>>;
 
-/** The last thing that the model heard. */
 const heard = (body: Body) => JSON.stringify(body.messages.at(-1));
 
-/** `answers` are what the model says, one after the other. An error is thrown. */
 const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, see = () => Promise.resolve(PNG), now = Date.now, until = Promise.resolve(), access = {} as Record<string, Partial<Access>> } = {}) => {
-  /** What the model was sent. */
   const orders: Body[] = [];
   const chats = new Map<string, Chat & { user: string }>();
   const notes = new Map<string, string>();
@@ -46,7 +40,6 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   let asked = 0;
   const mails: Mail[] = [];
   const codes = new Map<string, { id: string; account_id: string; email: string; hash: string; sent_at: string; tries: number }>();
-  /** The parent's address, by account. */
   const permissions = new Map<string, string>();
   const changed: [account: string, email: string][] = [];
   const deletable: string[] = [];
@@ -152,7 +145,6 @@ Deno.test("is one conversation, which only grows", async () => {
   same(orders[1].system, orders[0].system);
   same(orders[1].messages.slice(0, 1), orders[0].messages);
   same(orders[1].messages.map((x) => x.role), ["user", "assistant", "user"]);
-  // The app never hears what the tutor knows.
   ok(!JSON.stringify(body).includes("144"));
   same(chats.get(id)!.talk!.knows, 4);
 });
@@ -190,7 +182,6 @@ Deno.test("sees each drawing before the student does, and adds to it later", asy
   const next = async () => (await send("/say", { chat: id, text: "ok" })).body.messages.at(-1).figure;
   same((await next()).about, "With a dot");
   same(chats.get(id)!.messages[3].figure, draw({ about: "With a dot", lines: [...CIRCLE.lines, "dot (0, 0)"] }));
-  // Without a new one there is nothing to send, and it is asked once to draw it.
   same(await next(), undefined);
   ok(heard(orders[5]).includes("drawn nothing"));
   same(await next(), undefined);
@@ -203,7 +194,6 @@ Deno.test("looks once more when the answer stands in a reply before the student 
   const { body: { id, messages } } = await send("/say", { text: "12 x 12" });
   same(messages[1].text, SAID.say);
   ok(heard(orders[1]).includes("[NOT SENT]"));
-  // The same number can stand for something else, so the second time it goes.
   same((await send("/say", { chat: id, text: "120" })).body.messages.at(-1).text, told.say);
   await send("/say", { chat: id, text: "144" });
   same(orders.length, 5);
@@ -237,7 +227,6 @@ Deno.test("keeps a note about a student from one chat to the next", async () => 
     { ...SAID, say: "It is 144", note: "" },
     { ...SAID, note: "" },
   ]);
-  // If it can't be read, the tutor does without it and doesn't replace it.
   const read = notes.get;
   notes.get = () => {
     throw new Error("no answer");
@@ -247,24 +236,19 @@ Deno.test("keeps a note about a student from one chat to the next", async () => 
   ok(!JSON.stringify(orders[0]).includes("NOTE ABOUT") && !JSON.stringify(orders[0].output_config).includes('"note"'));
   same(notes.size, 0);
 
-  // Everyone starts with an empty one.
   const { body: { id, messages } } = await send("/say", { text: "12 x 12" });
   ok(heard(orders[1]).includes("(empty)"));
   same(messages.length, 2);
   same(notes.get(OWNER), learned);
-  // It wrote that itself in this chat, so it isn't told again.
   await send("/say", { chat: id, text: "120" });
   ok(!heard(orders[2]).includes("NOTE ABOUT"));
   same(notes.get(OWNER), learned);
-  // The instructions stay the same, so they are read from the cache.
   same(orders[2].system, orders[0].system);
   await send("/say", { text: "15 x 15" });
   ok(heard(orders[3]).includes(learned));
-  // It may have changed in another chat meanwhile.
   notes.set(OWNER, "");
   await send("/say", { chat: id, text: "ok" });
   ok(heard(orders[4]).includes("(empty)"));
-  // A number in the note isn't something that the student said here.
   notes.set(OWNER, "Knows 144 by heart.");
   await send("/say", { text: "12 x 12" });
   ok(heard(orders[6]).includes("[NOT SENT]"));
@@ -280,7 +264,6 @@ Deno.test("clears everything at once, also while an answer is on its way", async
   same((await send("/clear/code", {}, null)).status, 401);
   same((await send("/clear/code", {})).status, 403);
   permissions.set(OWNER, "parent@x.test");
-  // It goes to the parent, whatever the student asks for.
   const { id, email } = (await send("/clear/code", { email: "child@x.test" })).body;
   same([email, mails[0].to], ["parent@x.test", "parent@x.test"]);
   for (const words of ["Maya", "all chats", "photos", "can't be undone", "nothing is deleted"]) ok(mails[0].text.includes(words), words);
@@ -290,7 +273,6 @@ Deno.test("clears everything at once, also while an answer is on its way", async
   same((await send("/clear/enter", { id, code: "x" })).status, 422);
   same(chats.size, 2);
   same((await send("/clear/enter", { id, code })).body, { cleared: true });
-  // It works only once.
   same((await send("/clear/enter", { id, code })).status, 410);
   done();
   await answer;
@@ -310,7 +292,6 @@ Deno.test("a code to delete the account doesn't clear anything", async () => {
 });
 
 Deno.test("changes the parent's address with a code to the current and to the new one", async () => {
-  // Without the tutor too: this student only takes part in competitions.
   const { send, mails, changed } = start([], {
     access: { [CHILD]: { access: "member", parent_email: "old@x.test", name: "Maya" }, none: { access: "member" } },
   });
@@ -322,7 +303,6 @@ Deno.test("changes the parent's address with a code to the current and to the ne
   const { id, email } = (await send("/parent/code", { email: "New@x.test" }, CHILD)).body;
   same([email, mails[0].to], ["old@x.test", "old@x.test"]);
   ok(mails[0].text.includes("Maya") && mails[0].text.includes("new@x.test"));
-  // The email said which address, so the code is good for no other, and it doesn't skip the second one.
   const code = codeIn(0);
   same((await send("/parent/enter", { id, code, email: "other@x.test" }, CHILD)).status, 422);
   same((await send("/parent/finish", { id, code }, CHILD)).status, 422);
@@ -331,7 +311,6 @@ Deno.test("changes the parent's address with a code to the current and to the ne
 
   const next = (await send("/parent/enter", { id, code, email: "new@x.test" }, CHILD)).body.id;
   same(mails[1].to, "new@x.test");
-  // It may be a stranger's.
   ok(!mails[1].text.includes("Maya") && !mails[1].text.includes("old@x.test"));
   same((await send("/parent/finish", { id: next, code: "x" }, CHILD)).status, 422);
   same(changed, []);
@@ -349,7 +328,6 @@ Deno.test("an account is deleted only with a code from the parent", async () => 
   });
   same((await send("/delete/code", {}, null)).status, 401);
   same((await send("/delete/code", {}, "none")).status, 403);
-  // It goes to the parent, whatever the student asks for.
   const { id, email } = (await send("/delete/code", { email: "child@x.test" }, CHILD)).body;
   same([email, mails[0].to], ["parent@x.test", "parent@x.test"]);
   ok(mails[0].text.includes("Maya") && mails[0].text.includes("can't be undone"));
@@ -387,7 +365,6 @@ Deno.test("looks at a photo again each time, which is saved only once", async ()
   await send("/say", { chat: id, text: "ok" });
   same(orders[1].messages[0], orders[0].messages[0]);
   ok(JSON.stringify(orders[1].messages[0]).includes(PHOTO.data));
-  // After 30 days it is deleted.
   chats.get(id)!.talk = JSON.parse(JSON.stringify(chats.get(id)!.talk).replace(/("type":"photo","id":")[^"]+/, "$1gone"));
   await send("/say", { chat: id, text: "ok" });
   ok(JSON.stringify(orders[2].messages[0]).includes("wasn't kept"));
@@ -486,7 +463,6 @@ Deno.test("keeps a message while the tutor thinks, and after it failed", async (
   const photo = { type: "image/jpeg", data: btoa("large") };
   const saying = send("/say", { id, text, photo });
   while (!chats.size) await new Promise((done) => setTimeout(done));
-  // Someone who left finds it in the list, still without a name, with its photo.
   same((await send("/chats")).body.map((x: Chat) => [x.id, x.title]), [[id, ""]]);
   const [waiting] = (await send(`?chat=${id}`)).body.chat.messages;
   same([waiting.text, waiting.waiting, waiting.sent], [text, true, undefined]);
@@ -495,20 +471,17 @@ Deno.test("keeps a message while the tutor thinks, and after it failed", async (
   think();
   const { body } = await saying;
   same([body.id, body.messages.length, body.messages[0].waiting], [id, 2, undefined]);
-  // The app didn't get the answer and sends the same again.
   same((await send("/say", { id, text, photo })).body, body);
   same(orders.length, 1);
 
   same((await send("/say", { chat: id, text: "120" })).status, 424);
   const failed = (await send(`?chat=${id}`)).body.chat;
   same([failed.title, failed.messages.at(-1)], [body.title, { who: "student", text: "120", failed: true }]);
-  // Sent again, it takes the place of the first try. Other words come after it.
   const again = (await send("/say", { chat: id, text: "120" })).body.messages;
   same(again.slice(2), [{ who: "student", text: "120" }, { who: "tutor", text: SAID.say }]);
   await send("/say", { chat: id, text: "130" });
   same((await send("/say", { chat: id, text: "or 140" })).body.messages.slice(4).map((x: { text: string }) => x.text), ["130", "or 140", SAID.say]);
 
-  // If the function was stopped, nothing says that it failed.
   chats.get(id)!.messages.push({ who: "student", text: "144", sent: new Date().toISOString() });
   same((await send(`?chat=${id}`)).body.chat.messages.at(-1).waiting, true);
   isLate = true;
@@ -538,7 +511,6 @@ Deno.test("notices an answer that is given away", () => {
   for (const said of ["Is it 147?", "Try 4.7", "470", "47.5", "1/47"]) ok(!givesAway(said, "47", ""), said);
   ok(givesAway("You get $\\frac{3}{4}$", "3/4", ""));
   ok(givesAway("so $x + 3$", "x+3", ""));
-  // The student or the problem said it first.
   ok(!givesAway("Yes, 384/5", "384/5", "76.8"));
   ok(!givesAway("Yes, 47", "$47$", "is it 47?"));
   // The number of a step is no answer.
@@ -560,7 +532,6 @@ Deno.test("works out the places in a drawing", () => {
     "blue shaded overlap(squares)",
   );
   same(squares.length, 6);
-  // What all six have in common is a small hexagon, under all the lines.
   ok(shaded.type === "shaded" && shaded.color === "blue");
   const [loop] = shaded.loops;
   ok(Array.isArray(loop) && loop.length === 6);
@@ -572,7 +543,6 @@ Deno.test("works out the places in a drawing", () => {
 });
 
 Deno.test("puts labels where nothing else is", () => {
-  // The model put it on the wrong side of the edge.
   const side = drawn("t = [(0, 0), (4, 0), (0, 3)]", "outline t", 'side t[1], t[0], "4"').at(-1);
   ok(side?.type === "side");
   same(side.points, [[0, 0], [4, 0]]);
@@ -590,7 +560,6 @@ Deno.test("draws graphs and clocks", () => {
   const texts = (...lines: string[]) => wordsIn(draw({ about: "", lines })).split("\n");
   same(texts("plane 0, 30, 0, 20"), ["5", "10", "15", "20", "25", "30", "2", "4", "6", "8", "10", "12", "14", "16", "18", "20"]);
   same(texts("clock (0, 0), 5, 3, 40").length, 12);
-  // One mile isn't as long as one minute.
   const items = drawn("plane 0, 60, 0, 400", "red line (0, 0), (60, 400)");
   const last = items.at(-1);
   ok(last?.type === "line" && last.points[1][0] === 480);
@@ -608,8 +577,6 @@ Deno.test("says what is wrong with a drawing", () => {
     ok(false, line);
   }
 });
-
-const TRIANGLE = { about: "A triangle", lines: ["t = [(0, 0), (4, 0), (0, 3)]", "outline t"] };
 
 Deno.test("names conversations by what was asked, and opens each", async () => {
   const titles = ["", "Twelve  squared", "12 × 12", ""];
@@ -691,7 +658,6 @@ Deno.test("without a good pass there is nothing to look after", async () => {
   for (const [user, pass, status] of [[OWNER, undefined, 404], [null, undefined, 401], [OWNER, "x", 404], [null, crypto.randomUUID(), 404]] as const) {
     same((await send("/try", { text: "12 x 12" }, user, pass)).status, status);
   }
-  // A pass is for nothing else.
   same((await send("", undefined, OWNER, PASS)).status, 404);
   same(orders.length, 0);
 });
@@ -781,7 +747,6 @@ Deno.test("asks Claude directly", async () => {
   same(body.model, "claude-sonnet-5-6");
   same(body.system, [{ type: "text", text: "Teach.", cache_control: { type: "ephemeral" } }]);
   ok(JSON.stringify(body.messages).includes('{"type":"base64","media_type":"image/png","data":"QUJD"}'));
-  // A changed photo or instruction costs the model a thought, and not the whole conversation.
   same(body.thinking, { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } });
   same(body.output_config, { effort: "low", format: { type: "json_schema", schema: { type: "object" } } });
   same(spent, [costOf("claude-sonnet-5-6", usage)]);

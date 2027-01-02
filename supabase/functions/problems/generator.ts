@@ -1,53 +1,3 @@
-// Turns a trick's code into problems, and knows how to solve them.
-//
-// A trick is one text, read from top to bottom:
-//
-//   # How the numbers are picked
-//   @var a = rand(20, 100)
-//   @var b = rand(3, 10)
-//   @condition a % 10
-//   @question {a} \times {b}
-//
-//   # The problem itself. Everything below knows only the numbers named here
-//   @read times(a, b)
-//   @answer {a * b}
-//
-//   # How to solve it
-//   @plain a < 30
-//   @way b == 5
-//   @step Halve {a}, then write a zero.
-//   ...
-//   @way
-//   @step Split {a} into tens and ones.
-//   ...
-//
-// - `@read` hands over the numbers. A problem that we made brings its own, and nothing is read from
-//   its text. The same line finds them in a problem that somebody typed, or that was saved without
-//   them, so a trick has one solution for both. The patterns are those of search.ts: `a` stands for a
-//   whole number, and `any a` for any number.
-//   `with` adds what the pattern leaves out, from the text: `question`, `units` and `numbers`, the
-//   whole numbers in it from left to right, without their signs:
-//     @read compare(any a, any b) with word = "larger" if "larger" in question else "smaller"
-//   When no line above picks a `word`, it is always read from the text, and only the ways know it.
-//   A trick that asks several kinds of questions has a @read for each. One that can be worked out
-//   without the text says which kind it is, and the first that agrees with the picked numbers counts:
-//     @read sale(price, off) with kind = "sale"
-//     @read taxed(price, tax) with kind = "tax"
-// - `@given a, b, word` hands over the same without a pattern, for questions in words that question.ts
-//   can't read. Then `@text` lines say how the question is written, so that its numbers are found in
-//   its text too: `@text What is {a}% of {b}?` finds numbers and words, and `{list:list}` finds
-//   numbers with commas between. A question that only tests ask always has its numbers, so it needs
-//   no @text.
-// - `@way` says when a way fits. The first that does is used. ways.ts has the lines of a way.
-// - `@plain` says which problems are plain schoolwork, where only the answer helps.
-// - `@draw` and `@drawing` make a drawing that belongs to the question: see figure.ts.
-// - `test` is where the steps are for: "number sense" (quizzes too), "general math" or "choices",
-//   which makes the wrong choices of general math. Those are made for plain problems too.
-// - `@wrong [n - 1, 2 * n]` lists numbers that someone could really get, for the choices of general
-//   math. Without it, choices.ts takes them from the work and from small slips, and some of those can
-//   be easy to rule out, such as 40 ducks among 30 animals. It stands below the ways. The numbers of
-//   the first @wrong are taken first, and the right answer may be among them.
-
 import {
   compileExpression,
   compileTemplate,
@@ -86,11 +36,9 @@ export interface Trick {
   format: string;
   units: string;
   rtl: boolean;
-  /** More conditions on the picked numbers, such as only the easy ones. */
   rules?: string;
 }
 
-/** The numbers of a problem, and the trick or the part of one that made it. */
 export interface Made {
   by: string;
   numbers: Record<string, Json>;
@@ -106,9 +54,7 @@ export interface Problem {
   format: string;
   units: string;
   rtl: boolean;
-  /** The question doesn't say how to write the answer, so 2.5, 5/2 and 2 1/2 are all right. */
   any_form: boolean;
-  /** Left out when the question has no drawing. */
   figure?: Figure;
 }
 
@@ -125,7 +71,6 @@ export interface Asked {
   key: Value[] | null;
   /** It must not reach the browser with the question. */
   made?: Made;
-  /** What someone could get instead, the likeliest first: the numbers of each @wrong. */
   wrong: Num[][];
 }
 
@@ -150,7 +95,6 @@ const recognizeFormat = (answer: string) => {
 const FORMATS = [...ANSWER_FORMATS.map(([format]) => format), "money"];
 const FREE_FORMATS = ["auto", "decimal", "fraction", "mixed"];
 
-/** Units in brackets, such as "(fraction)", say how to write the answer. */
 const takesAnyForm = (trickFormat: string, { format, units }: Draft) =>
   FREE_FORMATS.includes(trickFormat) && format !== "money" && !units.startsWith("(");
 
@@ -256,10 +200,8 @@ const noRandom: RandomInt = () => {
 };
 
 interface Read {
-  /** Null after @given: its numbers are found with the @text lines. */
   pattern: Pattern | null;
   names: string[];
-  /** After `with`. `fixed` is undefined where the value comes from the problem's text. */
   others: { name: string; value: ReturnType<typeof compileExpression>; fixed?: Value }[];
 }
 
@@ -281,7 +223,6 @@ const compileRead = (text: string): Read => {
 
 const NUMBER = /^(-?)(?:(\d*)\\frac\{(\d+)\}\{(\d+)\}|(\d[\d,]*)?(?:\.(\d+))?)$/;
 
-/** A number as a question shows it, or the text itself. */
 const readValue = (text: string): Value => {
   const [, minus, whole, top, bottom, digits = "", places = ""] = NUMBER.exec(text) ?? [];
   if (minus === undefined || !(bottom || digits || places)) return text;
@@ -293,7 +234,6 @@ const readValue = (text: string): Value => {
 
 type Text = (question: string) => Names | null;
 
-/** Finds the numbers and words in a question that is written like `source`. */
 const compileText = (source: string): Text => {
   const names: { name: string; isList: boolean }[] = [];
   const pattern = source
@@ -325,7 +265,6 @@ interface Way {
   lines: Line[];
 }
 interface Compiled {
-  /** All lines of a trick without a @read. */
   pick: Directive[];
   reads: Read[];
   texts: Text[];
@@ -352,7 +291,6 @@ const compileTrick = (code: string): Compiled => {
   if (end < start) throw new Error("a @way needs a @read or @given before it");
   const middle = lines.slice(start, end);
   const isAsking = ({ name }: Source) => name === "question" || name === "textquestion";
-  // Its words can be random, and what they say must be in the @read.
   if (middle.some(isAsking)) throw new Error("the question must stand above @read and @given");
 
   const ways: { fits: string; lines: Source[] }[] = [];
@@ -405,7 +343,6 @@ const newDraft = ({ name, format, units, rtl }: Trick): Draft => ({
 
 export type Names = Record<string, Value>;
 
-/** Everything below @read starts from these numbers alone, whoever made or typed the problem. */
 const scopeOf = (numbers: Names): Scope => ({
   vars: Object.assign(newVars(GLOBALS), numbers),
   random: noRandom,
@@ -426,11 +363,9 @@ const readOthers = (others: Read["others"], text: Names): Names => {
   );
 };
 
-/** What the first fitting @read hands over. */
 const handOver = (reads: Read[], picked: Scope): Names => {
   const read = reads.find((read) => isFixed(read, picked.vars));
   if (!read) throw new Error("no @read fits these numbers");
-  // Something that was not picked, such as which of two wordings was used, is read from the text.
   const fromText = read.others.filter(({ name }) => picked.vars[name] === undefined);
   return Object.fromEntries(
     [...read.names, ...read.others.filter((x) => !fromText.includes(x)).map(({ name }) => name)]
@@ -539,7 +474,6 @@ export class Generator {
   }
 }
 
-/** Every way to find the numbers of a trick in the text of a problem. */
 export function* readNumbers(trick: Trick, find: (pattern: Pattern) => Iterable<Names>, text: Names) {
   const { reads, texts } = compile(trick.code);
   for (const readText of texts) {
@@ -552,17 +486,12 @@ export function* readNumbers(trick: Trick, find: (pattern: Pattern) => Iterable<
       try {
         rest = readOthers(others, { ...text, ...found });
       } catch {
-        // Another kind of question, without the words or numbers that this one looks for.
         continue;
       }
       yield { ...found, ...rest };
     }
 }
 
-/**
- * The saved numbers of a problem, in each order that its @read allows. So 22 × 35 has one solution,
- * whichever of its numbers was picked first and whether it was read from its text or not.
- */
 export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIterator<Names> {
   const numbers = Object.fromEntries(
     Object.entries(made.numbers).map(([name, value]) => [name, fromJson(value)]),
@@ -585,16 +514,10 @@ export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIt
     yield { ...numbers, ...names, ...readOthers(missing, { ...text, ...numbers, ...names }) };
 }
 
-/** Whether its questions have a drawing, which an app that doesn't know it can't show. */
 export const hasFigure = ({ code }: Trick) => /^\s*@draw\s/m.test(code);
 
 export const hasWays = ({ code }: Trick) => compile(code).reads.length > 0;
 
-/**
- * Works out a problem from its numbers. When there are several readings of its text, the first way
- * that fits one of them is used. `undefined` when none of them leads to the answer, so this isn't a
- * problem of the trick, and `null` when only the answer helps.
- */
 export const solveFrom = (
   trick: Trick,
   readings: Iterable<Names>,
@@ -625,10 +548,6 @@ export const solveFrom = (
   return null;
 };
 
-/**
- * The parts of a trick: itself, or the tricks in its group, which may be groups too. A group that
- * names a part twice asks it twice as often.
- */
 export const partsOf = <T extends Trick>(
   tricks: Map<string, T>,
   name: string,
@@ -640,16 +559,13 @@ export const partsOf = <T extends Trick>(
   return group ? group.flatMap((x) => partsOf(tricks, x, [...groups, name])) : [trick];
 };
 
-/** A problem of a quiz. With a drawing, its text alone doesn't have the numbers that its solution needs. */
 export type QuizProblem = Problem & { made?: Made };
 
-/** Tricks with a `chance` come as often as it says, and all others equally often. */
 const pickGenerator = <T extends { chance: number }>(makers: T[], random: RandomInt) => {
   let left = random(makers.reduce((sum, { chance }) => sum + chance, 0));
   return makers.find(({ chance }) => (left -= chance) < 0)!;
 };
 
-/** Avoids repeats within a quiz. As a trick runs out of new problems, repeats are allowed further apart. */
 export const generateQuiz = (
   tricks: (Trick & { chance?: number })[],
   amount: number,

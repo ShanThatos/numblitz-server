@@ -1,8 +1,3 @@
-// Estimation problems. Every 10th question of a number sense contest is one, and any whole
-// number within 5% of the exact answer is right. plain.ts works them out, from their text.
-// The quizzes of the pages about estimating ask the same problems (`PAGES`). Such a page is a row in
-// `mathgen_models` with the format "estimate" and no code.
-
 import type { Problem } from "../problems/generator.ts";
 import type { RandomInt } from "../problems/random.ts";
 import type { Level, Question } from "./build.ts";
@@ -19,13 +14,10 @@ const formula = (tex: string, exact: number): Asked => ({ question: `$${tex}$`, 
 
 const oneOf = <T>(items: T[], between: Between) => items[between(0, items.length - 1)];
 
-/** Not a round number, so that there is something to estimate. */
 const notRound = (n: number) => n < 10 || n % 10 ? n : n + 1;
 
-/** A number with one decimal place that isn't 0: 919 is 91.9. */
 const tenths = (n: number) => (n % 10 ? n : n + 3) / 10;
 
-/** Whether a square is worth knowing, or the number is right beside a round one: 41² is about 40². */
 const isEasyToSquare = (n: number) => n <= 25 || n % 5 === 0 || [1, 9].includes(n % 10);
 const easyToSquare = (low: number, high: number, between: Between): number => {
   const n = between(low, high);
@@ -51,10 +43,8 @@ const mixedFive: Kind = (between) => {
   const first = between(6112, 9887);
   const rest = [between(1112, 2487), between(1112, 2487), between(212, 987), between(212, 987)];
   const signs = rest.map(() => between(0, 1) ? 1 : -1);
-  // At least one is taken away.
   if (!signs.includes(-1)) signs[between(0, 3)] = -1;
   const total = rest.reduce((sum, n, i) => sum + signs[i] * n, first);
-  // Rounding to hundreds must be close enough.
   if (total < 3000) return mixedFive(between);
   return formula(
     `${first}${rest.map((n, i) => ` ${signs[i] > 0 ? "+" : "-"} ${n}`).join("")}`,
@@ -73,7 +63,6 @@ const product = (first: [number, number], second: [number, number]): Kind => (be
 const byTwoDigits = product([112, 988], [12, 88]);
 const byThreeDigits = product([112, 988], [112, 988]);
 const largeProduct = product([1112, 9888], [112, 988]);
-/** Both are right beside a round number: 302 × 41. */
 const easyProduct: Kind = (between) => {
   const near = (n: number) => n + oneOf([-2, -1, 1, 2], between);
   const [a, b] = [near(between(2, 9) * 100), near(between(2, 9) * 10)];
@@ -83,7 +72,6 @@ const threeProduct: Kind = (between) => {
   const [a, b, c] = [between(12, 38), between(12, 38), between(12, 38)].map(notRound);
   return formula(`${a} \\times ${b} \\times ${c}`, a * b * c);
 };
-/** 306 × 976 + 215 × 976 */
 const sharedProducts: Kind = (between) => {
   const [a, b, c] = [between(112, 688), between(112, 688), between(112, 988)];
   const [first, second] = between(0, 1)
@@ -95,7 +83,6 @@ const twoProducts: Kind = (between) => {
   const [a, b, c, d] = [between(112, 488), between(21, 88), between(112, 488), between(21, 88)];
   return formula(`${a} \\times ${b} + ${c} \\times ${d}`, a * b + c * d);
 };
-/** 387 × 62 ÷ 21, where the last two nearly cancel. */
 const productThenQuotient: Kind = (between) => {
   const divisor = between(21, 48);
   const times = between(2, 9);
@@ -108,7 +95,6 @@ const timesDecimal: Kind = (between) => {
   const [a, b] = [between(1012, 3988), tenths(between(217, 933))];
   return formula(between(0, 1) ? `${a} \\times ${b}` : `${b} \\times ${a}`, a * b);
 };
-/** A number that is almost `top` / `bottom` of `whole`: 4286 is almost 3/7 of 10,000. */
 interface Part {
   top: number;
   bottom: number;
@@ -117,7 +103,6 @@ interface Part {
 const partOf = (top: number, bottom: number, digits: number[]): [string, Part][] =>
   digits.map((count) => {
     const whole = 10 ** count;
-    // 571428 is 4 × 142857, and has no digit that is rounded.
     const cut = count === 6 ? Math.floor : Math.round;
     return [`${cut(whole * top / bottom)}`, { top, bottom, whole }];
   });
@@ -147,15 +132,10 @@ const timesPart = (parts: Record<string, Part>, [low, high]: [number, number]): 
     return formula(between(0, 1) ? `${part} \\times ${n}` : `${n} \\times ${part}`, +part * n);
   };
 };
-/** 14.2857 × 637 */
 const partOfHundred = timesPart(PARTS_OF_100, [42, 882]);
-/** 142857 × 63, or 1429 × 356 */
 const seventh = timesPart(SEVENTH, [42, 688]);
-/** 428571 × 56 */
 const severalSevenths = timesPart(SEVENTHS, [42, 288]);
-/** 3333 × 246, or 8333 × 72 */
 const otherPart = timesPart(OTHER_PARTS, [42, 488]);
-/** 566 × 12 5/6 */
 const timesMixed: Kind = (between) => {
   const bottom = between(3, 10);
   const top = oneOf([1, bottom - 1], between);
@@ -172,6 +152,33 @@ const percent: Kind = (between) => {
   return { question: `What is $${part}\\%$ of $${n}$?`, exact: part * n / 100 };
 };
 
+export const NEAR_PERCENTS: Record<
+  string,
+  [words: string, top: number, bottom: number]
+> = {
+  "9.98": ["a tenth", 1, 10],
+  "10.03": ["a tenth", 1, 10],
+  "12.49": ["an eighth", 1, 8],
+  "19.97": ["a fifth", 1, 5],
+  "20.04": ["a fifth", 1, 5],
+  "24.98": ["a fourth", 1, 4],
+  "25.02": ["a fourth", 1, 4],
+  "33.3": ["a third", 1, 3],
+  "49.9": ["half", 1, 2],
+  "50.2": ["half", 1, 2],
+  "66.7": ["two thirds", 2, 3],
+  "74.9": ["three fourths", 3, 4],
+  "75.1": ["three fourths", 3, 4],
+};
+const nearPercent: Kind = (between) => {
+  const part = oneOf(Object.keys(NEAR_PERCENTS), between);
+  const n = between(41, 988) * 10 * oneOf([1, 1, 10], between);
+  return {
+    question: `What is $${part}\\%$ of $${n}$?`,
+    exact: +part * n / 100,
+  };
+};
+
 const quotient = (
   [least, most]: [number, number],
   [low, high]: [number, number],
@@ -183,7 +190,6 @@ const quotient = (
 };
 const largeQuotient = quotient([21, 49], [310, 3890]);
 const quotientOfThousands = quotient([18, 79], [210, 890]);
-/** 5616 ÷ 39.4 */
 const byDecimal: Kind = (between) => {
   const divisor =
     (between(2, 9) * 100 + oneOf([-9, -8, -7, -6, -4, -3, -2, 2, 3, 4, 6, 7, 8, 9], between)) / 10;
@@ -196,7 +202,6 @@ const root = (low: number, high: number): Kind => (between) => {
   return formula(`\\sqrt{${n}}`, Math.sqrt(n));
 };
 const smallRoot = root(1500, 9400);
-/** The roots of old elementary tests are of numbers up to 64,000. */
 const elementaryRoot = root(12_000, 98_000);
 const middleRoot = root(12_000, 940_000);
 const largeRoot = root(940_000, 9_900_000);
@@ -204,7 +209,6 @@ const cubeRoot: Kind = (between) => {
   const n = between(31_000, 980_000);
   return { question: `What is the cube root of $${n}$?`, exact: Math.cbrt(n) };
 };
-/** The numbers are so close together that their average is almost the answer. */
 const twoRoots: Kind = (between) => {
   const a = between(212, 588);
   const b = Math.round(a * between(108, 149) / 100);
@@ -214,6 +218,12 @@ const twoRoots: Kind = (between) => {
 const rootTimesCubeRoot: Kind = (between) => {
   const n = between(712, 3988);
   return formula(`\\sqrt[3]{${n}} \\times \\sqrt{${n}}`, Math.cbrt(n) * Math.sqrt(n));
+};
+const timesRoot: Kind = (between) => {
+  const n = oneOf([1, 2, 3, 4, 5, 6], between) * 100 +
+    oneOf([-3, -2, -1, 1, 2, 3], between);
+  const root = between(11, 48) * 10;
+  return formula(`${n} \\times \\sqrt{${root * root}}`, n * root);
 };
 const square: Kind = (between) => {
   const n = notRound(between(112, 488));
@@ -227,26 +237,29 @@ const fourthPower: Kind = (between) => {
   const n = notRound(between(12, 25));
   return formula(`${n}^4`, n ** 4);
 };
+const cubeBySquare: Kind = (between) => {
+  const times = oneOf([1, 1, 2, 3, 4], between);
+  const other = times === 1 ? between(63, 290) : between(21, 69);
+  const n = times === 1 ? other + oneOf([-1, 1], between) : other * times;
+  return formula(`${n}^3 \\div ${other}^2`, n ** 3 / other ** 2);
+};
 const sumOfSquares: Kind = (between) => {
   const n = between(12, 30);
   return formula(`1^2 + 2^2 + 3^2 + \\dots + ${n}^2`, n * (n + 1) * (2 * n + 1) / 6);
 };
 
-/** 21π × 1994 */
 const timesPi: Kind = (between) => {
   const [times, n] = [between(11, 29), between(1112, 4588)];
   return formula(`${times}\\pi \\times ${n}`, times * Math.PI * n);
 };
 const powerOfPi: Kind = (between) => {
   const exponent = between(4, 9);
-  // Two powers that are far apart would be the same question as one.
   if (exponent > 6 || between(0, 1)) return formula(`\\pi^${exponent}`, Math.PI ** exponent);
   return formula(
     `\\pi^${exponent} + \\pi^${exponent - 1}`,
     Math.PI ** exponent + Math.PI ** (exponent - 1),
   );
 };
-/** With π and e, the base of natural logarithms: π³ × e², or 6 × e⁴. */
 const powersOfE: Kind = (between) => {
   const power = between(2, 4);
   if (between(0, 2)) {
@@ -323,13 +336,10 @@ const squareFromDiagonal: Kind = (between) => {
   return { question: `What is the area of a square with a diagonal of $${d}$?`, exact: d * d / 2 };
 };
 
-/** How many small units are in some large ones. */
 export interface Amount {
   small: string;
   large: string;
-  /** Multiplied, how many of the small ones a large one has. */
   steps: number[];
-  /** Why, in a sentence. */
   fact: string;
   most: number;
   least: number;
@@ -458,15 +468,20 @@ const story: Kind = (between) => {
       exact: pay * hours / 100,
     };
   }
-  const [miles, gallons] = [tenths(between(212, 488)), between(13, 88)];
+  const [each, n] = [tenths(between(212, 488)), between(13, 88)];
+  const [known, asked] = oneOf([
+    ["A car goes $#$ miles on a gallon of gas.", "miles does it go on $#$ gallons?"],
+    ["A train goes $#$ miles an hour.", "miles does it go in $#$ hours?"],
+    ["A printer makes $#$ pages a minute.", "pages does it make in $#$ minutes?"],
+    ["One box weighs $#$ pounds.", "pounds do $#$ boxes weigh?"],
+    ["One board is $#$ inches long.", "inches long are $#$ boards in a row?"],
+  ], between);
   return {
-    question: `A car goes $${miles}$ miles on a gallon of gas. ` +
-      `About how many miles does it go on $${gallons}$ gallons?`,
-    exact: miles * gallons,
+    question: `${known.replace("#", `${each}`)} About how many ${asked.replace("#", `${n}`)}`,
+    exact: each * n,
   };
 };
 
-/** The kinds that each page teaches. The sum of squares has none: it needs its formula first. */
 export const PAGES: Record<string, Kind[]> = {
   estimating_sums: [fourSmall, longSum, fourLarge, sum, mixedFive],
   estimating_products: [
@@ -483,10 +498,15 @@ export const PAGES: Record<string, Kind[]> = {
     twoProducts,
     story,
   ],
-  estimating_quotients: [quotientOfThousands, largeQuotient, byDecimal, productThenQuotient],
-  estimating_percents: [percent],
+  estimating_quotients: [
+    quotientOfThousands,
+    largeQuotient,
+    byDecimal,
+    productThenQuotient,
+  ],
+  estimating_percents: [percent, nearPercent],
   estimating_parts_of_100: [partOfHundred, seventh, severalSevenths, otherPart],
-  estimating_powers: [square, cube, fourthPower],
+  estimating_powers: [square, cube, fourthPower, cubeBySquare],
   estimating_roots: [
     smallRoot,
     elementaryRoot,
@@ -495,6 +515,7 @@ export const PAGES: Record<string, Kind[]> = {
     cubeRoot,
     twoRoots,
     rootTimesCubeRoot,
+    timesRoot,
   ],
   estimating_units: [easyAmount, amount],
   estimating_shapes: [
@@ -528,13 +549,11 @@ const ask = (kind: Kind, name: string, random: RandomInt) => {
   };
 };
 
-/** The kinds of a page that elementary tests ask, or all of them where they ask none. */
 const elementaryKinds = (page: string) => {
   const asked = PAGES[page].filter((kind) => KINDS.elementary.some((kinds) => kinds.includes(kind)));
   return asked.length ? asked : PAGES[page];
 };
 
-/** Asks all kinds of a page about equally often, and no question twice. */
 export const makeEstimateQuiz = (
   page: string,
   amount: number,
@@ -554,46 +573,150 @@ export const makeEstimateQuiz = (
   return [...problems.values()];
 };
 
-/** For questions 10, 20 and so on, from easy to hard. No test has the same kind twice. */
+const twice = (kinds: Kind[]) => [...kinds, ...kinds];
+
 export const KINDS: Record<Level, Kind[][]> = {
   elementary: [
-    [fourSmall, fourLarge, longSum],
-    [mixedFive, sum, fourLarge, easyProduct],
-    [easyProduct, timesDecimal, productAndSum],
-    [byTwoDigits, percent, story, timesDecimal],
-    [byTwoDigits, easyAmount, timesMixed, quotientOfThousands],
-    [byThreeDigits, square, easyAmount],
-    [smallRoot, elementaryRoot, volumeOfBox],
-    [largeQuotient, threeProduct, sharedProducts],
+    [fourSmall, fourLarge, longSum, sum],
+    [mixedFive, sum, fourLarge, easyProduct, longSum, quotientOfThousands],
+    [easyProduct, timesDecimal, productAndSum, byTwoDigits, nearPercent, story],
+    [
+      byTwoDigits,
+      percent,
+      story,
+      timesDecimal,
+      nearPercent,
+      quotientOfThousands,
+      easyAmount,
+    ],
+    [
+      byThreeDigits,
+      easyAmount,
+      timesMixed,
+      quotientOfThousands,
+      percent,
+      timesRoot,
+      smallRoot,
+    ],
+    [
+      byThreeDigits,
+      square,
+      easyAmount,
+      elementaryRoot,
+      timesMixed,
+      timesRoot,
+      largeQuotient,
+    ],
+    [
+      smallRoot,
+      elementaryRoot,
+      volumeOfBox,
+      threeProduct,
+      sharedProducts,
+      cubeBySquare,
+      square,
+    ],
+    [
+      largeQuotient,
+      threeProduct,
+      sharedProducts,
+      timesRoot,
+      volumeOfBox,
+      cubeBySquare,
+      productThenQuotient,
+      twoProducts,
+    ],
   ],
   middle: [
     [fourLarge, mixedFive, sum, longSum],
-    [byTwoDigits, quotientOfThousands, productAndSum, sharedProducts],
-    [largeQuotient, byThreeDigits, timesDecimal, square, middleRoot, otherPart],
-    [largeRoot, byDecimal, partOfHundred, seventh, percent, story, amount],
-    [cubeRoot, twoRoots, timesMixed, largeProduct, fourthPower, severalSevenths],
+    [
+      byTwoDigits,
+      quotientOfThousands,
+      productAndSum,
+      easyProduct,
+      timesDecimal,
+      nearPercent,
+    ],
+    [
+      largeQuotient,
+      byThreeDigits,
+      timesDecimal,
+      square,
+      middleRoot,
+      middleRoot,
+      otherPart,
+      amount,
+      threeProduct,
+      twoProducts,
+    ],
+    [
+      largeRoot,
+      largeRoot,
+      byDecimal,
+      partOfHundred,
+      seventh,
+      percent,
+      nearPercent,
+      story,
+      sharedProducts,
+      threeProduct,
+      threeProduct,
+    ],
     [
       cubeRoot,
+      cubeRoot,
+      cubeRoot,
+      timesRoot,
       twoRoots,
-      throughCube,
-      squareFromDiagonal,
+      timesMixed,
+      largeProduct,
+      severalSevenths,
+      twoProducts,
+      threeProduct,
+      volumeOfBox,
+    ],
+    [
+      cubeRoot,
+      cubeRoot,
+      twoRoots,
       powerOfPi,
       powersOfE,
       productThenQuotient,
+      amount,
+      fourthPower,
     ],
-    [powersOfE, areaOfCircle, aroundCircle, volumeOfBox, cube, heightOfTriangle, timesPi, amount],
     [
+      powersOfE,
+      timesPi,
+      cube,
+      cubeBySquare,
+      threeProduct,
+      amount,
+      productThenQuotient,
+      aroundCircle,
+    ],
+    [
+      ...twice([
+        rootTimesCubeRoot,
+        story,
+        amount,
+        twoRoots,
+        timesPi,
+        powerOfPi,
+        cubeRoot,
+      ]),
+      areaOfCircle,
       outsideOfSphere,
       volumeOfSphere,
-      sumOfSquares,
-      rootTimesCubeRoot,
       outsideOfTetrahedron,
-      twoProducts,
+      throughCube,
+      squareFromDiagonal,
+      heightOfTriangle,
+      sumOfSquares,
     ],
   ],
 };
 
-/** The questions, by their places in the test. */
 export const makeEstimates = (level: Level, random: RandomInt): [number, Question][] => {
   const used = new Set<Kind>();
   return KINDS[level].map((kinds, i) => {

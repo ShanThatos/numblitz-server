@@ -1,9 +1,6 @@
-// Works out the questions that no trick's code solves: a test's warm-ups, and all estimates.
-// The steps look like those of a trick, which `steps.ts` of the function `problems` makes.
-
 import { type Methods, type Solution, type Solved, type Step, type Test, trySolve } from "../problems/steps.ts";
 import type { Question } from "./build.ts";
-import { AMOUNTS, isGoodEstimate, PARTS } from "./estimate.ts";
+import { AMOUNTS, isGoodEstimate, NEAR_PERCENTS, PARTS } from "./estimate.ts";
 import { commonDivisor, frac } from "./fractions.ts";
 
 const step = (words: string, ...math: string[]): Step => ({
@@ -11,7 +8,6 @@ const step = (words: string, ...math: string[]): Step => ({
   math: math.map((line) => `$${line}$`),
 });
 
-/** 1324 is 1000, 300, 20 and 4. */
 const partsOf = (n: number) =>
   [...String(n)].map((digit, i, { length }) => Number(digit) * 10 ** (length - 1 - i)).filter(
     Boolean,
@@ -19,18 +15,15 @@ const partsOf = (n: number) =>
 
 const zerosOf = (n: number) => /0*$/.exec(String(n))![0].length;
 
-/** "30 and 3" or "200, 80 and 2". */
 const list = (items: number[]) =>
   items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : `${items[0]}`;
 
-/** The round number just above `n`, if it is close enough to use instead: 2800 for 2789. */
 const roundAbove = (n: number) => {
   const [unit, most] = n >= 100 ? [100, 15] : [10, 2];
   const above = Math.ceil(n / unit) * unit;
   return n > 10 && above > n && above - n <= most ? above : null;
 };
 
-/** The steps that add `n` to `total`, or take it away. */
 const addOrTake = (total: number, sign: "+" | "-", n: number): Step[] => {
   const isSum = sign === "+";
   const apply = (from: number, x: number) => isSum ? from + x : from - x;
@@ -50,7 +43,6 @@ const addOrTake = (total: number, sign: "+" | "-", n: number): Step[] => {
       ),
     ];
   }
-  // First the hundreds, then the rest. Below 100, first the tens.
   const unit = n >= 100 ? 100 : 10;
   const parts = [n - n % unit, n % unit].filter(Boolean);
   const words = isSum ? `Add ${n}` : `Take away ${n}`;
@@ -67,7 +59,6 @@ const addOrTake = (total: number, sign: "+" | "-", n: number): Step[] => {
 
 const solveSum = (first: number, rest: ["+" | "-", number][]) => {
   const [[sign, n]] = rest;
-  // 3799 + 283 is as easy as 283 + 3799.
   if (rest.length === 1 && sign === "+" && roundAbove(first) && !roundAbove(n)) {
     return addOrTake(n, "+", first);
   }
@@ -150,7 +141,6 @@ const solveProduct = (a: number, b: number): Step[] => {
       ];
     }
   }
-  // With a single digit, the larger one is split.
   const [split, whole] = small < 10 ? [large, small] : [small, large];
   const parts = partsOf(split);
   return [
@@ -166,7 +156,6 @@ const solveProduct = (a: number, b: number): Step[] => {
   ];
 };
 
-/** Divides by the first number and then by the second, instead of by both at once. */
 const IN_TWO: Record<number, [number, number]> = {
   12: [2, 6],
   14: [2, 7],
@@ -245,7 +234,6 @@ const solveQuotient = (a: number, b: number): Step[] => {
 
 const solveDecimals = (a: string, sign: string, b: string) => {
   const placesOf = (text: string) => text.length - 1 - text.indexOf(".");
-  /** Without the zeros at the end, and after "=" when there were any. */
   const written = (amount: number, places: number) => {
     const all = amount.toFixed(places).replace(/^0\./, ".");
     const short = all.replace(/\.?0+$/, "");
@@ -290,7 +278,6 @@ const solveDecimals = (a: string, sign: string, b: string) => {
 };
 
 const multiplyFractions = (a: number, b: number, c: number, d: number) => {
-  // One top and the other bottom, divided by what goes into both.
   const [first, second] = [commonDivisor(a, d), commonDivisor(b, c)];
   const [w, x, y, z] = [a / first, b / second, c / second, d / first];
   const answer = x * z === 1 ? `${w * y}` : frac(w * y, x * z);
@@ -342,7 +329,6 @@ const addLikeFractions = (a: number, sign: "+" | "-", c: number, bottom: number)
   ];
 };
 
-/** The questions of fractions.ts. `null` for another one. */
 const solveFractions = (question: string) => {
   const fraction = String.raw`\\frac\{(\d+)\}\{(\d+)\}`;
   const match = (pattern: string) => new RegExp(`^${pattern}$`).exec(question)?.slice(1);
@@ -385,7 +371,6 @@ const solveFractions = (question: string) => {
   const [answer, rest] = [Math.floor(n / divisor), n % divisor];
   const parts = partsOf(answer);
   const last = parts.length - 1;
-  // What is left over stays with the last part.
   const amounts = parts.map((part, i) => part * divisor + (i === last ? rest : 0));
   const steps = parts.map((part, i) =>
     `${amounts[i]} \\div ${divisor} = ${part}${i === last ? `\\text{ R}${rest}` : ""}`
@@ -405,7 +390,6 @@ const solveFractions = (question: string) => {
   ];
 };
 
-/** The signs and numbers after the first one. */
 type Rest = ["+" | "-", number][];
 const readChain = (question: string): [first: number, rest: Rest] | null => {
   if (!/^\d+( [+-] \d+)+$/.test(question)) return null;
@@ -413,7 +397,6 @@ const readChain = (question: string): [first: number, rest: Rest] | null => {
   return [+first, rest.map((x) => [x[0] as "+" | "-", Number(x.slice(2))])];
 };
 
-/** 1867 - 1219 - 21, where the last two make a round number. */
 const isTakenTogether = (rest: Rest) =>
   rest.length === 2 && rest.every(([sign]) => sign === "-") &&
   (rest[0][1] + rest[1][1]) % 100 === 0;
@@ -456,8 +439,14 @@ const solveChain = (first: number, rest: Rest): Step[] => {
   )];
 };
 
-/** 6 × 9 + 14 - 4 × 7 */
 const solveInOrder = (question: string): Step[] | null => {
+  const brackets = /\((\d+) ([+-]) (\d+)\)/.exec(question);
+  if (brackets) {
+    const [group, a, sign, b] = brackets;
+    const inside = sign === "+" ? +a + +b : +a - +b;
+    const rest = solveInOrder(question.replace(group, `${inside}`));
+    return rest && [step("Start with the brackets.", `${a} ${sign} ${b} = ${inside}`), ...rest];
+  }
   if (!/^\d+( (\+|-|\\times) \d+)*$/.test(question)) return null;
   const terms = question.split(/ (?:\+|-) /);
   const signs: string[] = question.match(/(?<= )[+-](?= )/g) ?? [];
@@ -475,7 +464,6 @@ const solveInOrder = (question: string): Step[] | null => {
   ];
 };
 
-/** The two that are easiest to multiply first. */
 const solveThreeFactors = (factors: number[]): Step[] => {
   const [[x, y, z]] = [[0, 1, 2], [0, 2, 1], [1, 2, 0]].map((order) => order.map((i) => factors[i]))
     .sort(([a, b], [c, d]) => Number(c * d % 10 === 0) - Number(a * b % 10 === 0) || a * b - c * d);
@@ -488,7 +476,6 @@ const solveThreeFactors = (factors: number[]): Step[] => {
   ];
 };
 
-/** `null` for a kind that isn't known here. */
 const solveWarmup = (question: string): Step[] | null => {
   const withFractions = solveFractions(question);
   if (withFractions) return withFractions;
@@ -503,12 +490,10 @@ const solveWarmup = (question: string): Step[] | null => {
   return factors ? solveThreeFactors(factors) : solveInOrder(question);
 };
 
-/** How close an estimate here must be: a little closer than contests ask. */
 const CLOSE = 0.045;
 
 const roundTo = (n: number, unit: number) => Math.round(n / unit) * unit;
 
-/** `n` with only its first `digits` digits: 838 is 800 or 840. */
 const shorten = (n: number, digits: number) =>
   roundTo(n, 10 ** Math.max(0, String(Math.round(n)).length - digits));
 
@@ -516,11 +501,9 @@ const digitsOf = (n: number) => String(n).length - zerosOf(n);
 
 const isClose = (near: number, exact: number) => Math.abs(near - exact) <= exact * CLOSE;
 
-/** How far the numbers moved, so that they stay as near as they can. */
 const moved = (factors: number[], near: number[]) =>
   near.reduce((sum, x, i) => sum + Math.abs(x - factors[i]) / factors[i], 0);
 
-/** `texts` are the factors as the question shows them, such as 12 5/6 or π. */
 const roundingStep = (factors: number[], near: number[], texts = factors.map(String)) => {
   const isMixed = near.some((x, i) => x > factors[i]) && near.some((x, i) => x < factors[i]);
   const words = !isMixed
@@ -537,7 +520,6 @@ const roundingStep = (factors: number[], near: number[], texts = factors.map(Str
   );
 };
 
-/** 349² is about 350², because 35² is worth knowing, like the squares up to 25². */
 const estimateSquare = (n: number): [Step[], number] | null => {
   const near = [100, 50, 10].map((unit) => roundTo(n, unit)).find((x) =>
     (x < 260 || x % 50 === 0) && Math.abs(x * x / (n * n) - 1) < 0.036
@@ -563,21 +545,16 @@ const estimateSquare = (n: number): [Step[], number] | null => {
   ];
 };
 
-/** What a number that isn't its own rounding costs: nobody thinks of 1700 for 1519. */
 const UNEXPECTED = 2.5;
-/** `n` rounded down and up with `digits` digits, and to a 5 at the end: 24 is about 25. */
 const roundings = (n: number, digits: number) => {
   const unit = 10 ** Math.max(0, String(Math.round(n)).length - digits);
   return [unit, unit / 2].flatMap((x) => [Math.floor(n / x) * x, Math.ceil(n / x) * x]);
 };
-/** Whether `n` rounds to `near`, up or down: 1519 to 1500, 1600, 1000 or 2000. */
 const isRounding = (n: number, near: number) =>
   near === n || [1, 2, digitsOf(near)].some((digits) => roundings(n, digits).includes(near));
 
-/** Two round numbers with about the same product: 540 × 84 is about 500 × 90. */
 const roundTwo = (factors: number[], exact: number) => {
   const [a, b] = factors;
-  // One is rounded. The other is rounded too, or makes up for it.
   const pairs = [[a, b], [b, a]].flatMap(([x, y], i) =>
     [1, 2].flatMap((digits) => {
       const round = shorten(x, digits);
@@ -586,7 +563,6 @@ const roundTwo = (factors: number[], exact: number) => {
         .map((other) => i ? [other, round] : [round, other]);
     })
   ).filter((pair) => pair.every((n) => n > 0 && Number.isInteger(n)));
-  // Few digits are easy to multiply, and a number that moves little is easy to find.
   const costOf = (near: number[]) =>
     1.5 * digitsOf(near[0]) * digitsOf(near[1]) + 14 * moved(factors, near) +
     15 * Math.abs(near[0] * near[1] / exact - 1) +
@@ -596,10 +572,6 @@ const roundTwo = (factors: number[], exact: number) => {
     pairs.sort((x, y) => error(x) - error(y))[0];
 };
 
-/**
- * `exact` is given where the factors are rounded already, so that the answer stays close to the
- * right one, and `texts` as for roundingStep.
- */
 const estimateTwo = (
   factors: number[],
   exact = factors[0] * factors[1],
@@ -656,7 +628,6 @@ const estimateThree = (factors: number[]): [Step[], number] => {
   }
   const tens = (n: number) =>
     n === 25 ? [25, 20, 30] : [...new Set([Math.floor(n / 10) * 10, Math.ceil(n / 10) * 10])];
-  // Two round numbers first, and then the last one, which can make up for them.
   const choices = [[0, 1, 2], [0, 2, 1], [1, 2, 0]].flatMap(([i, j, last]) =>
     tens(factors[i]).flatMap((x) =>
       tens(factors[j]).flatMap((y) => {
@@ -715,7 +686,6 @@ const estimateQuotient = (a: number, b: number): [Step[], number] => {
       [shorten(quotient, 1), shorten(quotient, 2), roundTo(quotient, 50)].map((answer) => {
         const near = answer * divisor;
         const digits = digitsOf(answer);
-        // 14000 ÷ 28 is easy, and 16650 ÷ 37 is not. Doubling both helps with a 5 at the end.
         const isHard = divisor % 10 === 0 ? 0 : divisor % 5 === 0 ? 1.5 : digits === 1 ? 0 : 5;
         return {
           divisor,
@@ -756,7 +726,6 @@ const estimateQuotient = (a: number, b: number): [Step[], number] => {
   ];
 };
 
-/** Between which two powers a number is, and about how far from the first to the second. */
 const betweenPowers = (n: number, exponent: 2 | 3) => {
   const low = Math.floor(n ** (1 / exponent) + 1e-9);
   const [below, above] = [low ** exponent, (low + 1) ** exponent];
@@ -764,7 +733,6 @@ const betweenPowers = (n: number, exponent: 2 | 3) => {
   return { low, below, above, part };
 };
 
-/** The root of a number from 1500 to 10000, or the cube root of one from 27000 to a million. */
 const estimateBetween = (n: number, exponent: 2 | 3): [Step[], number] => {
   const isCube = exponent === 3;
   const unit = 10 ** exponent;
@@ -804,7 +772,6 @@ const estimateBetween = (n: number, exponent: 2 | 3): [Step[], number] => {
 const estimateRoot = (n: number): [Step[], number] => {
   if (n < 10_000) return estimateBetween(n, 2);
   const exact = Math.sqrt(n);
-  // Roots leave no work after them, so a closer one costs nothing.
   const isNear = (root: number) => Math.abs(root - exact) <= exact * 0.025;
   const round = roundTo(exact, 100);
   if (isNear(round)) {
@@ -833,7 +800,6 @@ const estimateRoot = (n: number): [Step[], number] => {
       below + 50,
     ];
   }
-  // The squares up to 25, and those of 35, 45 and so on, are easy too.
   const five = roundTo(exact / 10, 5);
   const root = exact > 255 && isNear(five * 10) ? five : Math.round(exact / 10);
   const short = Math.round(n / 100);
@@ -862,7 +828,6 @@ const estimateSum = (first: number, rest: ["+" | "-", number][]): [Step[], numbe
   };
   const exact = rounded(1).total;
   const hundreds = rounded(100);
-  // Small numbers need tens.
   const { unit, text, total } = isClose(hundreds.total, exact) ? hundreds : rounded(10);
   const small = [first, ...rest.map(([, n]) => n)].filter((n) => !roundTo(n, unit));
   const note = !small.length
@@ -877,7 +842,6 @@ const estimateSum = (first: number, rest: ["+" | "-", number][]): [Step[], numbe
   ];
 };
 
-/** √435 × √560: the average is only a little more. */
 const estimateTwoRoots = (a: number, b: number): [Step[], number] => {
   const average = (a + b) / 2;
   const near = Number.isInteger(average) ? average : roundTo(average, 10);
@@ -893,7 +857,6 @@ const estimateTwoRoots = (a: number, b: number): [Step[], number] => {
   ];
 };
 
-/** The cube root of a number times its square root. */
 const estimateRootTimesCubeRoot = (n: number): [Step[], number] => {
   const exact = Math.cbrt(n) * Math.sqrt(n);
   const around = (root: number) => [-2, -1, 0, 1, 2].map((x) => Math.round(root) + x);
@@ -920,13 +883,11 @@ const estimateRootTimesCubeRoot = (n: number): [Step[], number] => {
   ];
 };
 
-/** The same steps, with some words before the first one. */
 const after = (words: string, [first, ...others]: Step[]) => [
   { ...first, do: `${words} ${first.do}` },
   ...others,
 ];
 
-/** π × 576 is about 3 × 600. */
 const estimateWithPi = (n: number, exact: number): [Step[], number] => {
   const choices = [1, 2].map((digits) => shorten(exact / 3, digits));
   const near = choices.find((x) => Math.abs(3 * x / exact - 1) < 0.02) ?? choices[1];
@@ -944,7 +905,6 @@ const estimateWithPi = (n: number, exact: number): [Step[], number] => {
   ];
 };
 
-/** √3 × 909 is about 900 and three quarters of it. */
 const estimateWithRootOf3 = (n: number, exact: number): [Step[], number] => {
   const isNear = (x: number) => Math.abs(x * 1.75 / exact - 1) < 0.03;
   const choices = [...(n % 100 ? [] : [4]), 400, 200, 100, 40, 20, 4]
@@ -975,7 +935,6 @@ const nearSquare = (n: number, isForPi = false) => {
   };
 };
 
-/** 23π is about 72. */
 const timesPi = (times: number) => {
   const near = Math.round(times * Math.PI);
   const small = Math.round(times * 1.4) / 10;
@@ -999,7 +958,6 @@ const POWERS_OF_E: Record<number, [near: number, words: string]> = {
   4: [55, "The number e is about 2.7, and its square is about 7.4. Square that again."],
 };
 
-/** π³ is about 31, and π² is almost 10. */
 const PI_POWERS: Record<number, [factors: string, work: string[], near: number]> = {
   2: ["\\pi^2 ≈ 9.9", [], 9.9],
   3: ["\\pi^3 ≈ 31", [], 31],
@@ -1048,7 +1006,6 @@ const estimatePowerOfPi = (exponents: number[]): [Step[], number] => {
   ];
 };
 
-/** What the percents that are easy to take do with a number. */
 const EASY_PERCENTS = [10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90];
 const estimatePercent = (percent: number, n: number): [Step[], number] => {
   const exact = percent * n / 100;
@@ -1067,7 +1024,6 @@ const estimatePercent = (percent: number, n: number): [Step[], number] => {
       })
   ).filter(({ near }) => isClose(near, exact));
   const { p, x, near } = choices.sort((a, b) => a.cost - b.cost)[0];
-  // 16% of 3488 is hard to find as 20% of 2800, so take 1% first.
   const one = Math.round(n / 100);
   if (Math.abs(x - n) > n * 0.15 && isClose(percent * one, exact)) {
     return [
@@ -1104,7 +1060,6 @@ const estimatePercent = (percent: number, n: number): [Step[], number] => {
   return [[round, easy], near];
 };
 
-/** 14.2857 × 630 is about 630 ÷ 7 × 100, and 428571 × 63 is about 63 ÷ 7 × 3 × 1000000. */
 const estimatePart = (text: string, n: number): [Step[], number] | null => {
   const { top, bottom, whole } = PARTS[text];
   const round = roundTo(n, 10 * bottom);
@@ -1133,7 +1088,6 @@ const estimatePart = (text: string, n: number): [Step[], number] | null => {
   ];
 };
 
-/** One line instead of two steps, where there is more to do. */
 const inOneLine = (a: number, b: number, exact = a * b) => {
   const [x, y] = roundTwo([a, b], exact);
   const isSame = x === a && y === b;
@@ -1162,12 +1116,10 @@ const estimateAmount = (n: number, small: string, large: string): [Step[], numbe
   return [[start, ...steps], total];
 };
 
-/** The volume from the radius, which has an easy cube. */
 const estimateSphere = (r: number): [Step[], number] => {
   const near = r % 5 ? roundTo(r, 10) : r;
   const cube = near ** 3;
   const exact = 4 / 3 * Math.PI * r ** 3;
-  // 4.2 × 350000 is easy: 4 times it, and .2 times it.
   const unit = 10 ** String(cube).length / 20;
   const short = [unit, unit / 5].map((x) => roundTo(cube, x)).find((x) =>
     Math.abs(x * 4.2 / exact - 1) < 0.035
@@ -1233,9 +1185,31 @@ const estimateSumOfSquares = (n: number): [Step[], number] => {
   ];
 };
 
-/** The questions with words, and how to work out each one. Their numbers stand in $…$. */
+const estimateNearPercent = (percent: string, n: number): [Step[], number] | null => {
+  const [words, top, bottom] = NEAR_PERCENTS[percent] ?? [];
+  if (!words) return null;
+  const near = [1, 2, 3, 4, 5]
+    .map((digits) => roundTo(n, bottom * 10 ** Math.max(0, String(n).length - digits)))
+    .find((x) => isClose(x * top / bottom, +percent * n / 100))!;
+  const part = near / bottom;
+  return [[
+    step(
+      `${percent}% is almost ${words}. ${near === n ? "Divide" : "Round, and divide"} by ${bottom}.`,
+      `${n} \\div ${bottom} ${near === n ? "" : `≈ ${near} \\div ${bottom} `}= ${part}`,
+    ),
+    ...(top > 1 ? [step(`Multiply by ${top}.`, `${part} \\times ${top} = ${part * top}`)] : []),
+  ], part * top];
+};
+
 const IN_WORDS: [RegExp, (...numbers: string[]) => [Step[], number] | null][] = [
-  [/^What is \$(\d+)\\%\$ of \$(\d+)\$\?$/, (p, n) => estimatePercent(+p, +n)],
+  [
+    /^What is \$(\d+\.\d+)\\%\$ of \$(\d+)\$\?$/,
+    (p, n) => estimateNearPercent(p, +n),
+  ],
+  [
+    /^What is \$(\d+)\\%\$ of \$(\d+)\$\?$/,
+    (p, n) => estimatePercent(+p, +n),
+  ],
   [/^What is the cube root of \$(\d+)\$\?$/, (n) => estimateBetween(+n, 3)],
   [
     /^What is the cube root of \$(\d+)\$ times the square root of \$\1\$\?$/,
@@ -1250,8 +1224,8 @@ const IN_WORDS: [RegExp, (...numbers: string[]) => [Step[], number] | null][] = 
     (pay, hours) => estimateTwo([+pay, +hours], +pay * +hours, [pay, hours]),
   ],
   [
-    /goes \$([\d.]+)\$ miles on a gallon.* on \$(\d+)\$ gallons\?$/,
-    (miles, gallons) => estimateTwo([+miles, +gallons]),
+    /^(?:A|One) [a-z ]+ \$([\d.]+)\$ [a-z ]+\. About how many [a-z ]+ \$(\d+)\$ [a-z ]+\?$/,
+    (each, n) => estimateTwo([+each, +n]),
   ],
   [
     /^What is the area of a circle with a radius of \$(\d+)\$\?$/,
@@ -1339,7 +1313,6 @@ const formulaOf = (question: string) => /^\$([^$]+)\$$/.exec(question)?.[1];
 
 const MIXED = String.raw`(\d+)\\frac\{(\d+)\}\{(\d+)\}`;
 
-/** The formulas that not only join whole numbers. */
 const estimateFormula = (formula: string): [Step[], number] | null => {
   const match = (pattern: string) => new RegExp(`^${pattern}$`).exec(formula)?.slice(1);
   const parts = match(String.raw`([\d.]+) \\times ([\d.]+)`);
@@ -1371,6 +1344,42 @@ const estimateFormula = (formula: string): [Step[], number] | null => {
   if (both) return estimateRootTimesCubeRoot(+both[0]);
   const roots = match(String.raw`\\sqrt\{(\d+)\} \\times \\sqrt\{(\d+)\}`)?.map(Number);
   if (roots) return estimateTwoRoots(roots[0], roots[1]);
+  const timesRoot = match(String.raw`(\d+) \\times \\sqrt\{(\d+)\}`)?.map(
+    Number,
+  );
+  if (timesRoot) {
+    const [n, square] = timesRoot;
+    const root = Math.sqrt(square);
+    const near = roundTo(n, 100);
+    return [[
+      step("The root is a whole number.", `\\sqrt{${square}} = ${root}`),
+      step(
+        "Round the other number, and multiply.",
+        `${n} \\times ${root} ≈ ${near} \\times ${root} = ${near * root}`,
+      ),
+    ], near * root];
+  }
+  const cubeBySquare = match(String.raw`(\d+)\^3 \\div (\d+)\^2`)?.map(Number);
+  if (cubeBySquare) {
+    const [n, other] = cubeBySquare;
+    if (n % other === 0) {
+      const times = n / other;
+      const [steps, near] = estimateTwo([times * times, n]);
+      return [[
+        step(
+          `${n} is ${times} times ${other}, so dividing by ${other} twice leaves ${times} twice.`,
+          `${n}^3 \\div ${other}^2 = ${times}^2 \\times ${n}`,
+        ),
+        ...steps,
+      ], near];
+    }
+    return [[
+      step(
+        `${n} and ${other} are almost the same, so two of the three factors almost cancel.`,
+        `${n}^3 \\div ${other}^2 ≈ ${n}^3 \\div ${n}^2 = ${n}`,
+      ),
+    ], n];
+  }
   const fourth = match(String.raw`(\d+)\^4`)?.map(Number);
   if (fourth) {
     const [n] = fourth;
@@ -1397,7 +1406,6 @@ const estimateFormula = (formula: string): [Step[], number] | null => {
     const power = /\^(\d)/.exec(first)?.[1];
     const times = power ? PI_POWERS[+power][2] : +first;
     const exact = (power ? Math.PI ** +power : times) * Math.E ** +exponent;
-    // 7.4 is short enough to multiply by.
     const round = [10, 5, 1].map((unit) => roundTo(times, unit)).find((x) => isClose(x * near, exact))!;
     const product = Math.round(round * near);
     const [steps, total] = power || exponent !== "2"
@@ -1507,16 +1515,13 @@ const isCarried = (x: number, sign: string, y: number) =>
     return sign === "-" ? b > a : a + b > 9;
   });
 
-/** Warm-ups with a shortcut, such as 34 × 25, 735 ÷ 15, 60 ÷ 2.5, or 57 + 98, which is 57 + 100 - 2. */
 const hasShortcut = (formula: string) => {
   const alike = /^\\frac\{(\d+)\}\{(\d+)\} ([+-]) \\frac\{(\d+)\}\{\2\}$/.exec(formula);
   if (alike) {
-    // 2/7 + 3/7 needs none.
     const [first, bottom, second] = [alike[1], alike[2], alike[4]].map(Number);
     const top = alike[3] === "+" ? first + second : first - second;
     return top > bottom || commonDivisor(top, bottom) > 1;
   }
-  // 60 ÷ 2.5
   if (/^\d+ \\div \d+\.5$/.test(formula)) return true;
   const chain = readChain(formula);
   if (chain && isTakenTogether(chain[1])) return true;
@@ -1535,22 +1540,16 @@ const hasShortcut = (formula: string) => {
     );
   }
   if (sign === "-" && y > x) return true;
-  // Without carrying or borrowing, as in 79 - 38, the ordinary way is easier.
   if (!isCarried(x, sign, y)) return false;
   return roundAbove(y) !== null && (sign === "+" || roundAbove(y)! <= x) ||
     sign === "+" && roundAbove(x) !== null;
 };
 
-/** The steps for an estimate, or `null` if they don't lead close to the exact answer. */
 const solveEstimate = (question: string, exact: number): Step[] | null => {
   const [steps, near] = estimate(question) ?? [];
   return steps && isGoodEstimate(near!, exact) ? steps : null;
 };
 
-/**
- * The same for a problem of a quiz. Its page teaches rounding, so sums have steps too. `title` is the
- * page's.
- */
 export const solveQuizEstimate = (
   { question, answer }: Pick<Solved, "question" | "answer">,
   title?: string,
@@ -1560,10 +1559,6 @@ export const solveQuizEstimate = (
   return steps && [{ ...(title && { name: title }), steps }];
 };
 
-/**
- * The steps for a warm-up or an estimate. `null` for another question, and for plain schoolwork,
- * such as 57 + 62, 3/4 × 8/9 or a sum to round. On paper every warm-up is plain.
- */
 export const solvePlain = (
   { name, question, exact }: Pick<Question, "name" | "question" | "exact">,
   test: Test = "number sense",
@@ -1578,7 +1573,6 @@ export const solvePlain = (
   return solveEstimate(question, exact);
 };
 
-/** How to work out any question of a test, or `null` where only the answer helps. */
 export const solutionsFor = (
   methods: Map<string, Methods>,
   question: Question,
@@ -1586,16 +1580,12 @@ export const solutionsFor = (
 ): Solution[] | null => {
   const { written } = question;
   const asked = written ? { ...question, choices: null, answer: written } : question;
-  // Only general math has choices beside an answer that is written out.
   const where = test ?? (written ? "general math" : "number sense");
-  // Its maker has the solution, also where only tests ask it: then it isn't a part of its trick, or it
-  // has no trick at all.
   const own = asked.made && methods.get(asked.made.by);
   if (own?.parts.length) {
     return trySolve({ ...own, title: methods.get(asked.name)?.title }, asked, where);
   }
   const steps = solvePlain(asked, where);
-  // The page of an estimate. A warm-up has none.
   const title = methods.get(asked.name)?.title;
   return steps
     ? [{ ...(title && { name: title }), steps }]

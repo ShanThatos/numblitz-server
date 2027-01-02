@@ -1,21 +1,3 @@
-// A parent says yes once, right after the account is made, to everything in NumBlitz: learning, tests,
-// competitions and the tutor (the owner's wish, December 29, 2026). US law (COPPA) wants it before we save
-// anything about a child. Parents have no account: a link in an email opens their page.
-//
-//   GET  /contest/parent                      whether the account has the yes, or whom we asked
-//   POST /contest/parent/ask { email }        emails the parent a code, and a link that does the same. Once we know
-//                                             the parent's address, it goes there, whatever is sent
-//        or { is_adult }                    the same to the account's own address, for an adult who uses it alone
-//   POST /contest/parent/enter { id, code }   takes the code. None is needed where the email went to the address
-//                                             that a new account just signed in with
-//   GET  /contest/parent/allow?token=         which account asks. Says no yes, because mail programs open links
-//   POST /contest/parent/allow { token }      the yes, from that link
-//   POST /contest/parent/link { email } or { link }  emails a new link to the parent's page
-//   GET  /contest/parent/page?link=           the page: progress, the tutor and the emails of each student
-//   POST /contest/parent/change { link, student, … }  one of: tutor, mails, clear_tutor, delete_account
-//
-// The last five need no sign-in: only the parent's emails have the token and the link.
-
 import { secureRandomInt } from "../problems/random.ts";
 import { hashOf, readBody, readEmail, Refusal } from "./http.ts";
 import { type Mail, type Mailer, OutOfMail } from "./mail.ts";
@@ -23,31 +5,21 @@ import { askParentMail, confirmParentMail, HOURS_OF_LINK, parentLinkMail } from 
 
 const MOST_MAILS_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
-/** Above this, codes come first: the free plan of our mail service sends 100 emails a day. */
 const BUSY_MAIL_DAY = 60;
-/** So that whoever opens the competitions doesn't wait long. */
 const CONFIRMS_AT_ONCE = 10;
 const HOUR_MS = 3_600_000;
 
-/** Where an account stands. */
 export interface ParentsYes {
   agreed: boolean;
-  /** From the yes, or from an older one to only competitions or only the tutor. */
   parent_email: string | null;
-  /** What the account signs in with. */
   account_email: string | null;
-  /** Whether it was made less than a day ago. */
   is_new: boolean;
-  /** Whether nothing may be saved, and the account goes, until a parent agrees. */
   waits: boolean;
-  /** The latest email that nobody answered yet, and whom it went to. */
   request: string | null;
   asked: string | null;
-  /** Whether that email or the yes is from an adult who uses the account alone. */
   is_adult: boolean;
 }
 
-/** The two older yeses, each to only one thing, are from before December 30, 2026. */
 export type AgreedTo = "everything" | "competitions" | "tutor";
 
 export interface Unconfirmed {
@@ -59,24 +31,18 @@ export interface Unconfirmed {
 }
 
 export interface ParentsStudent {
-  /** Of the account. */
   id: string;
   name: string;
   grade: number | null;
   topics: { done: number; all: number };
   tests: { title: string; taken_at: string; score: number }[];
-  /** `needs_yes` where a parent agreed only to competitions, so that the switch can't open it. */
   tutor: { is_on: boolean; needs_yes: boolean; has_data: boolean };
-  /** Null before there is a student who could compete. */
   mails: boolean | null;
-  /** Whether they are an adult who uses the account alone. */
   is_adult: boolean;
-  /** Only the buyer can end that, at Apple. */
   pays_apple: boolean;
 }
 
 export interface ParentStore {
-  /** With `marks`, a new account waits for the yes from now on. */
   parentsYes(account: string, marks: boolean): Promise<ParentsYes>;
   addRequest(request: {
     id: string;
@@ -88,36 +54,26 @@ export interface ParentStore {
     sent_at: string;
   }): Promise<void>;
   forgetRequest(id: string): Promise<void>;
-  /** When this account or for this address someone asked since then, newest first. */
   requestsSent(account: string, email: string, since: string): Promise<string[]>;
-  /** Counts one more try. Null if the code is another account's, too old or tried too often. */
   tryRequest(account: string, id: string): Promise<{ hash: string; email: string } | null>;
-  /** The request in a parent's email. */
   requestWith(token: string): Promise<{ id: string; account_id: string } | null>;
-  /** Saves the yes. False if the request is gone. */
   agree(request: string): Promise<boolean>;
-  /** Yeses from a day ago or more without a second email, oldest first. */
   parentsToConfirm(count: number): Promise<Unconfirmed[]>;
   parentConfirmed(yes: Unconfirmed, mail: string): Promise<void>;
   addLink(link: { token: string; email: string; made_at: string }): Promise<void>;
   forgetLink(token: string): Promise<void>;
   linkWith(token: string): Promise<{ email: string; made_at: string } | null>;
   linksSent(email: string, since: string): Promise<string[]>;
-  /** All students with this parent. */
   parentsPage(email: string): Promise<ParentsStudent[]>;
   setTutor(account: string, isOn: boolean): Promise<void>;
-  /** The reminders and results of competitions. */
   setMails(account: string, isOn: boolean): Promise<void>;
-  /** Deletes all conversations with their photos, and the tutor's note. */
   clearTutor(account: string): Promise<void>;
   forget(student: { account_id: string; parent_email: string }): Promise<void>;
 }
 
 export const createParents = (
   store: ParentStore,
-  /** Null without a key for the mail service. */
   mailer: Mailer | null,
-  /** Sends one, and says so if the address is refused or there can be no more today. */
   sendMail: (to: Mailer, mail: Mail) => Promise<void>,
   readId: (value: unknown) => string,
   now: () => number,
@@ -179,10 +135,8 @@ export const createParents = (
     async ask(request: Request, account: string) {
       const yes = await store.parentsYes(account, true);
       if (yes.agreed) throw new Refusal(409, "A parent already gave permission");
-      // Or else a student could make someone else the parent. A parent changes it with a code: /profile/parent.
       const body = await readBody(request);
       const is_adult = body.is_adult === true && !yes.parent_email;
-      // An adult confirms the account's own address, whatever is sent (the owner's wish, December 30, 2026).
       const typed = is_adult ? yes.account_email?.toLowerCase() : readEmail(body.email);
       const email = yes.parent_email?.toLowerCase() ?? typed;
       if (!email) throw new Refusal(422, "Check the email address");
@@ -273,10 +227,6 @@ export const createParents = (
       return await show(opened);
     },
 
-    /**
-     * The law wants a second email some time after the yes, also after an older one. This one has the link to
-     * the parent's page.
-     */
     async sendConfirms() {
       if (!mailer) return;
       for (const yes of await store.parentsToConfirm(CONFIRMS_AT_ONCE)) {

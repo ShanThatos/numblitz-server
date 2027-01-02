@@ -1,5 +1,4 @@
-// Talks to Supabase with the service key, which passes all access rules.
-
+import { readPages } from "../problems/pages.ts";
 import { retry } from "../problems/retry.ts";
 
 export class RequestError extends Error {
@@ -36,6 +35,7 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
   };
   const read = <Row>(path: string) =>
     retry(async () => (await (await send(path)).json()) as Row[]);
+  const readAll = <Row>(path: string) => readPages<Row>(path, read);
   const readOne = async <Row>(path: string) => (await read<Row>(path)).at(0) ?? null;
   /** Safe to repeat, because it sets the same values again. */
   const change = (path: string, body: unknown) =>
@@ -55,7 +55,6 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
       signal: AbortSignal.timeout(5000),
     });
 
-  /** The account that sent the request, or null when it isn't signed in. */
   const userId = async (request: Request): Promise<string | null> => {
     const authorization = request.headers.get("Authorization");
     if (!authorization) return null;
@@ -72,5 +71,5 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
     return id ?? null;
   };
 
-  return { send, read, readOne, change, remove, auth, userId };
+  return { send, read, readAll, readOne, change, remove, auth, userId };
 };

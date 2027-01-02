@@ -1,17 +1,12 @@
-// Grades a test the way number sense contests do, or general math contests.
-
 import type { Question } from "./build.ts";
 import { isGoodEstimate } from "./estimate.ts";
 
-/** What an answer adds to the score. */
 export interface Points {
   right: number;
   wrong: number;
   skipped: number;
 }
-/** Skipping costs as much as a wrong answer. */
 export const NUMBER_SENSE_POINTS: Points = { right: 5, wrong: -4, skipped: -4 };
-/** From the TMSCA mathematics tests of 2026-27. */
 export const MATH_POINTS: Points = { right: 5, wrong: -2, skipped: 0 };
 
 export type Mark = "right" | "wrong" | "skipped" | "not reached";
@@ -19,9 +14,7 @@ export type Mark = "right" | "wrong" | "skipped" | "not reached";
 export interface Grade {
   score: number;
   right: number;
-  /** Wrong or skipped. */
   missed: number;
-  /** The last question with an answer, counting from 1, or 0 without answers. */
   reached: number;
   marks: Mark[];
 }
@@ -32,10 +25,6 @@ const FRACTION = /^([1-9]\d*)?\\frac\{([1-9]\d*)\}\{([1-9]\d*)\}$/;
 
 const commonDivisor = (a: bigint, b: bigint): bigint => b ? commonDivisor(b, a % b) : a;
 
-/**
- * The top and bottom of a number that is written as contests ask: fractions in lowest terms, and
- * no zero that could be left out. Null for any other text, such as 0.5, .50, 2/4 or 1 3/2.
- */
 const readNumber = (text: string): [bigint, bigint] | null => {
   const [, minus, digits] = /^\$(-?)(.+)\$$/.exec(text) ?? [];
   if (!digits) return null;
@@ -75,7 +64,6 @@ const isRight = (given: string, question: Question) => {
   return !!whole && isGoodEstimate(Number(whole[1]), exact);
 };
 
-/** Questions after the last answer cost nothing. */
 export const gradeTest = (
   questions: Question[],
   answers: string[],
@@ -94,7 +82,6 @@ export const gradeTest = (
   return { score, right, missed: wrong + skipped, reached, marks };
 };
 
-/** A custom quiz has no points. Every question counts, so one that was never reached is skipped too. */
 export const gradeQuiz = (questions: Question[], answers: string[]) => {
   const { right, marks } = gradeTest(questions, answers);
   return {

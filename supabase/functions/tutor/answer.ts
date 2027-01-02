@@ -1,6 +1,3 @@
-// Compares answers, and notices when the tutor is about to give one away.
-
-/** 1/2 for \frac{1}{2}, and no dollar signs, spaces, commas in numbers or signs that stand for units. */
 export const plain = (text: string) =>
   text
     .toLowerCase()
@@ -32,14 +29,12 @@ export const isSameAnswer = (one: string, other: string) => {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Whether `text` has the answer in it, as a number or word of its own. */
 export const names = (text: string, answer: string) => {
   const wanted = compact(answer);
   if (!wanted) return false;
   const pattern = /^[-\d./]+$/.test(wanted)
     ? `(?<![\\d./]|\\d-)${escape(wanted)}(?![\\d/]|\\.\\d)`
     : `(?<![a-z\\d])${escape(wanted)}(?![a-z\\d])`;
-  // Words are compared without their spaces only when the answer has none to compare.
   return new RegExp(pattern).test(plain(text)) || new RegExp(pattern).test(plain(text).replace(/\s*([-+=×/])\s*/g, "$1"));
 };
 
@@ -49,11 +44,9 @@ export const withoutChoices = (problem: string) => problem.replace(/\(?\bA\)[^]*
 /** The tutor's words without the "1." before each step of a topic, which would look like the answer 1. */
 export const withoutStepNumbers = (said: string) => said.replace(/^\s*\d\.\s+/gm, "");
 
-/** Whether the student said it, in any form: 76.8 for 384/5. */
 export const says = (text: string, answer: string) =>
   names(text, answer) ||
   (numberIn(answer) !== null && (plain(text).match(/-?\d*\.?\d+(?:\/\d+)?/g) ?? []).some((x) => isSameAnswer(x, answer)));
 
-/** Whether the tutor would be the first to say the answer. `known` is the problem and the student's words. */
 export const givesAway = (said: string, answer: string, known: string) =>
   names(said, answer) && !says(known, answer);

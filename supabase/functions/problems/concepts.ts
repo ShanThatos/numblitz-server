@@ -1,14 +1,9 @@
-// Reads the problems of the concept pages, such as arcs of a circle or matrices. It works like
-// strategies.ts, which holds the pages about solving problems.
-
 import type { Strategy } from "./strategies.ts";
 
 const N = String.raw`(\d+)`;
-/** A fraction or a decimal, too. */
 const ANY = String.raw`(\d+\/\d+|\d*\.\d+|\d+)`;
 const make = (pattern: string) => new RegExp(pattern.replaceAll("ANY", ANY).replaceAll("NUM", N));
 
-/** `What the words say` with NUM or ANY for each number, and the kind of question they ask. */
 const said = (pattern: string, kind: string, shown: (...x: string[]) => string, order?: number[]): Strategy => [
   make(pattern),
   (_, m) => {
@@ -30,7 +25,6 @@ const PLACE = "((?:ten |hundred )?thousand|whole number|thousandth|hundredth|ten
 
 const TIMES = ["", "", "twice", "three", "four", "five", "six", "seven", "eight", "nine"];
 
-/** Minutes since midnight. */
 const TIME = String.raw`(\d+):(\d\d) ?([ap])\.? ?m\b\.?`;
 const LONG = String.raw`(?:(\d+) hours?)?(?: and)? ?(?:(\d+) min(?:ute)?s?)?`;
 const minutes = (hour: string, minute: string, half: string) =>
@@ -45,7 +39,6 @@ const MONEY_WORDS = /\b(?:money|pay|earn|price|tax|cost|costs|business|expense|b
 const CIRCLE_PARTS = /\b(?:circle|radii)\b/;
 
 export const CONCEPTS: Strategy[] = [
-  // Circles
   [/^do you call (.*)$/, (_, m) => CIRCLE_PARTS.test(m[1]) ? ["circle_word", ["0"], "the name of a part of a circle"] : null],
   said("radius of a circle is NUM.*longest chord", "circle_longest", (r) => `the longest chord of a circle with the radius ${r}`),
   said("longest chord of a circle is NUM long.*long is the radius", "circle_radius_of", (d) => `the radius of a circle with a chord of up to ${d}`),
@@ -73,10 +66,9 @@ export const CONCEPTS: Strategy[] = [
   said("chords cross inside a circle.*parts of NUM and NUM\\..*is NUM", "chord_parts", (a, b, c) => `chords with the parts ${a} and ${b}, ${c} and x`),
   said("two secants start.*after NUM and its far side after NUM\\..*after NUM", "secant_parts", (a, b, c) => `secants with the parts ${a} and ${b}, ${c} and x`),
   said("tangent and a secant start.*after NUM and its far side after NUM", "tangent_length", (a, b) => `a tangent beside a secant with ${a} and ${b}`),
-  said("tangent is NUM long.*secant reaches the circle after NUM", "secant_far", (t, p) => `a secant beside a tangent of ${t}`),
+  said("tangent is NUM long.*secant reaches the circle after NUM", "secant_far", (t) => `a secant beside a tangent of ${t}`),
   [/two tangents to a circle start at the same point.* is (\d+) long.* is (\d*)x(?: ?\+ ?(\d+))? long/, (_, m) =>
     ["equal_tangents", [m[1], m[2] || "1", m[3] ?? "0"], `two tangents from the same point`]],
-  // The equation of a circle
   ...([
     ["how long is its radius|what is its radius", "circle_radius"],
     ["area is kπ", "circle_area"],
@@ -85,7 +77,6 @@ export const CONCEPTS: Strategy[] = [
     new RegExp(String.raw`equation of a circle is .*y.*= (\d+)\..*(?:${words})`),
     (_, m) => [kind, [m[1]], `a circle whose equation ends in ${m[1]}`],
   ])),
-  // How long is the radius of (x - 4)^2 + (y + 7)^2 = 36?
   [/\b(radius|area|circumference) of (?:the circle )?.*x.*\^2 \+ .*y.*\^2 = (\d+)\b(?!.*\bk\b)/, (_, m) =>
     [{ radius: "circle_radius", area: "circle_area", circumference: "circle_around" }[m[1]]!, [m[2]], `the ${m[1]} of a circle whose equation ends in ${m[2]}`]],
   [/equation of a circle is (?:\(x ([-+]) (\d+)\)|x)\^2 \+ (?:\(y ([-+]) (\d+)\)|y)\^2 = (\d+)\..*\b([xy])-coordinate/, (_, m) => {
@@ -93,7 +84,6 @@ export const CONCEPTS: Strategy[] = [
     return ["circle_center", [m[6] === "x" ? "1" : "2", signed(sign === "-" ? "+" : "-", n), m[5]], "the center of a circle from its equation"];
   }],
   [/center at \(.*radius of (\d+)\..*equation is/, (_, m) => ["circle_square", [m[1]], `the equation of a circle with the radius ${m[1]}`]],
-  // Triangles
   [new RegExp(String.raw`opposite angle a is (\d+).*next to it is (\d+).*hypotenuse is (\d+).*what is ${TRIG} a\b`), (_, m) =>
     ["trig_sides", [String(FUNCTIONS.indexOf(m[4])), m[1], m[2], m[3]], `${m[4]} A with the sides ${m[1]}, ${m[2]} and ${m[3]}`]],
   [new RegExp(String.raw`(sin|cos|tan) a = ?${ANY} ?\. what is ${TRIG} a\b`), (_, m) => {
@@ -115,7 +105,6 @@ export const CONCEPTS: Strategy[] = [
     return ["centroid_point", [String(at), m[at], m[at + 2], m[at + 4]], "the centroid of a triangle"];
   }],
   [/\btriangle\b.*what is it called/, () => ["triangle_center", ["0"], "the name of a center of a triangle"]],
-  // Whole numbers and decimals
   [make(`digit is in the ${PLACE} place of ANY`), (_, m) => ["place_digit", [PLACES[m[1]], m[2]], `the ${m[1]}s digit of ${m[2]}`]],
   said("much is the NUM worth in ANY", "place_worth", (d, n) => `what the ${d} is worth in ${n}`),
   [make(`^round ANY (?:to|off to) the nearest ${PLACE}`), (_, m) => ["round_to", [PLACES[m[2]], m[1]], `${m[1]} rounded to the nearest ${m[2]}`]],
@@ -135,7 +124,6 @@ export const CONCEPTS: Strategy[] = [
     const size = ["three", "four", "five", "six", "seven", "eight"].indexOf(m[1]) + 3;
     return ["palindrome_count", [size > 2 ? size : m[1]], `the ${m[1]}-digit palindromes`];
   }],
-  // Powers
   said("^i ?\\^ ?NUM\\??$", "power_of_i", (n) => `i^${n}`),
   said("^i ?\\^ ?NUM ?\\* ?i ?\\^ ?NUM\\??$", "i_powers", (a, b) => `i^${a} × i^${b}`),
   [/^(\d+)i ?\* ?(\d+)i\??$/, (_, m) => ["i_times", [m[1], m[2]], `${m[1]}i × ${m[2]}i`]],
@@ -149,7 +137,6 @@ export const CONCEPTS: Strategy[] = [
   said("has NUM people.*shrinks by NUM ?% every year.*after 2 years", "shrinks_percent", (p, x) => `${p} shrinking by ${x}% twice`),
   said("(?:growth|decay) factor .*y = \\d+\\(ANY\\)\\^x", "growth_factor", (b) => `the factor of (${b})^x`),
   said("(?:growth|decay) rate .*y = \\d+\\(ANY\\)\\^x", "growth_rate", (b) => `the rate of (${b})^x`),
-  // Fractions with x
   [/^\(x\^2 ([-+]) (\d*)x ([-+]) (\d+)\) ?\/ ?\(x ([-+]) (\d+)\)/, (_, m) =>
     ["x_fraction_three", [signed(m[1], m[2] || "1"), signed(m[3], m[4]), signed(m[5], m[6])], `(x^2 ${m[1]} ${m[2]}x ${m[3]} ${m[4]}) ÷ (x ${m[5]} ${m[6]})`]],
   [/^\(x\^2 - (\d+)\) ?\/ ?\(x ([-+]) (\d+)\)/, (_, m) =>
@@ -160,7 +147,6 @@ export const CONCEPTS: Strategy[] = [
     ["x_fraction_zero", [signed(m[1], m[2])], `a fraction with the bottom x ${m[1]} ${m[2]}`]],
   [/^\(?(\d+)\)? ?\/ ?\(?x\)? \+ \(?(\d+)\)? ?\/ ?\(?(\d+)x\)? = \(?k\)? ?\/ ?\(?\3x/, (_, m) =>
     ["x_fraction_add", [m[1], m[2], m[3]], `{${m[1]}/x} + {${m[2]}/${m[3]}x}`]],
-  // Equations and functions
   [/^(\d+)\((\d*)x ([-+]) (\d+)\) ([-+]) (\d+)x = kx/, (_, m) =>
     ["like_terms", [m[1], m[2] || "1", signed(m[3], m[4]), signed(m[5], m[6])], `${m[1]}(${m[2]}x ${m[3]} ${m[4]}) ${m[5]} ${m[6]}x`]],
   [/^sqrt ?(\d*)x ([-+]) (\d+) = (\d+)\b/, (_, m) =>
@@ -190,7 +176,6 @@ export const CONCEPTS: Strategy[] = [
     const x = m[5] === "largest" ? Math.max(...xs) : Math.min(...xs);
     return ["range_list", [m[1], signed(m[2], m[3]), String(x)], `the ${m[5]} value of ${m[1]}x ${m[2]} ${m[3]}`];
   }],
-  // Powers, squares and figurate numbers
   [/^(\d+)\^2 - (\d+)\^2 \+ (\d+)\^2 - (\d+)\^2$/, (_, m) =>
     ["squares_in_turn", m.slice(1, 5), `${m[1]}^2 − ${m[2]}^2 + ${m[3]}^2 − ${m[4]}^2`]],
   [/^(\d+) ?\^-(\d+)$/, (_, m) => ["negative_power", [m[1], "1", m[2]], `${m[1]} to the power −${m[2]}`]],
@@ -203,7 +188,6 @@ export const CONCEPTS: Strategy[] = [
   said("nth triangular number is NUM\\b", "polygon_which", (t) => `which triangular number is ${t}`),
   [make("^first three digits after the decimal point in ANY"), (_, m) => ["first_digits", [m[1], "3"], `the first three digits of {${m[1]}} as a decimal`]],
   [make("^write ANY as a decimal\\. stop after four decimal places"), (_, m) => ["first_decimals", [m[1], "4"], `the first decimal places of {${m[1]}}`]],
-  // Trades, plots and parallel lines
   [/^(one|\d+) [a-z]+ trades? for (\d+) [a-z]+, and (one|\d+) [a-z]+ trades? for (\d+) [a-z]+\..* for (\d+) [a-z]+/, (_, m) =>
     ["trades", [m[1] === "one" ? "1" : m[1], m[2], m[3] === "one" ? "1" : m[3], m[4], m[5]], `two trades with ${m[5]}`]],
   [/box plot .*end at (\d+) and (\d+)\..*from (\d+) to (\d+), with a line at (\d+)\..*?\b(interquartile range|range|median)\b/, (_, m) =>
@@ -215,7 +199,6 @@ export const CONCEPTS: Strategy[] = [
       [m[1]], `the ${m[2]} angle of ${m[1]}°`]],
   [/parallel lines are crossed .*corresponding angles are (\d+)x ?° and (\d*)x \+ (\d+) ?°/, (_, m) =>
     ["parallel_letters", [m[1], m[2] || "1", m[3]], `${m[1]}x = ${m[2]}x + ${m[3]}`]],
-  // Clock times
   [new RegExp(`minutes (?:is it )?from ${TIME} to ${TIME}`), (_, m) =>
     ["clock_minutes", [minutes(m[1], m[2], m[3]), minutes(m[4], m[5], m[6])], `the minutes from ${m[1]}:${m[2]} to ${m[4]}:${m[5]}`]],
   [new RegExp(`(?:leaves|starts) at ${TIME} .*?(?:lasts|for) ${LONG}\\. when`), (_, m) =>
@@ -224,18 +207,15 @@ export const CONCEPTS: Strategy[] = [
     m[1] || m[2] ? ["clock_start", [minutes(m[3], m[4], m[5]), lasting(m[1], m[2])], `${lasting(m[1], m[2])} minutes before ${m[3]}:${m[4]}`] : null],
   [new RegExp(`${TIME} written on a 24-hour clock`), (_, m) =>
     ["clock_to_24", [minutes(m[1], m[2], m[3])], `${m[1]}:${m[2]} on a 24-hour clock`]],
-  // Matrices
   [new RegExp(`(?=.*determinant).*?${MATRIX}`), (_, m) => ["determinant", m.slice(1, 5), "the determinant of a matrix"]],
   [new RegExp(`${MATRIX} and b = ${MATRIX}.*row (\\d), column (\\d) of a ?([-+]?) ?b\\b`), (_, m) =>
     [m[11] === "+" ? "matrix_plus" : m[11] === "-" ? "matrix_minus" : "matrix_product", m.slice(1, 11), `A ${m[11]} B of two matrices`]],
   [new RegExp(`${MATRIX}.*row (\\d), column (\\d) of (\\d*)a\\b`), (_, m) =>
     m[7] ? ["matrix_times", [m[7], ...m.slice(1, 7)], `${m[7]} times a matrix`] : ["matrix_entry", m.slice(1, 7), "a number in a matrix"]],
-  // What's left
   said("has NUM .*(?:gives away|loses|spends|eats|uses) ANY of them.*left", "left_of", (total, f) => `what is left of ${total} without {${f}}`),
   said("(?:gives away|loses|spends|eats|uses) ANY of .*then ANY of the rest\\. .*?NUM are left", "left_twice", (f, g, rest) => `the whole when ${rest} are left after {${f}} and {${g}} of the rest`),
   said("(?:gives away|loses|spends|eats|uses) ANY of .*then NUM are left", "left_whole", (f, rest) => `the whole when ${rest} are left after {${f}}`),
   said("sells NUM ?% of .*then NUM are left", "left_percent", (p, rest) => `the whole when ${rest} are left after ${p}%`),
-  // Fractions in other forms
   [/^(?:write |simplify |reduce )?(\d+)\/(\d+) (?:in|to) (?:lowest terms|(?:its )?simplest form)$|^(?:simplify|reduce) (\d+)\/(\d+)$/, (_, m) => {
     const [top, bottom] = [m[1] ?? m[3], m[2] ?? m[4]];
     return +top && +bottom ? ["lowest_terms", [top, bottom], `{${top}/${bottom}} in lowest terms`] : null;
@@ -246,21 +226,17 @@ export const CONCEPTS: Strategy[] = [
     +m[1] < +m[2] ? ["percent_less", [m[1], m[2]], `${m[1]} is what percent less than ${m[2]}?`] : null],
   [make("^NUM (?:is|=) (?:what|how many) ?% (?:more|greater) than NUM$"), (_, m) =>
     +m[1] > +m[2] && +m[2] ? ["percent_more", [m[1], m[2]], `${m[1]} is what percent more than ${m[2]}?`] : null],
-  // Sets
   [/\ba ?(?:cup|∪|union) ?b\b|\bunion of a and b\b/, () => ["set_union", ["0"], "the union of two sets"]],
   [/\ba ?(?:cap|∩|intersect(?:ion)?) ?b\b|\bintersection of a and b\b/, () => ["set_intersection", ["0"], "the intersection of two sets"]],
   [/\b(?:[ab] ?=|set).*\b(?:a - b|b - a|complement of a)\b/, () => ["set_rest", ["0"], "what is left of a set"]],
-  // Perfect, abundant and deficient numbers
   said("^NUM(?: a)? (?:perfect|abundant|deficient)(?:,? (?:or )?(?:perfect|abundant|deficient))*(?: number)?$", "number_kind", (n) => `is ${n} perfect, abundant or deficient?`),
   said("^(?:sum of )?(?:the |all )*proper (?:divisors|factors) of NUM$", "proper_divisor_sum", (n) => `the sum of the proper divisors of ${n}`),
-  // Polynomials
   [/^when (\d*)x\^3 ([-+]) (\d*)x\^2 ([-+]) (\d*)x ([-+]) (\d+) is ÷ (?:by )?x ([-+]) (\d+), the quotient is ax\^2 \+ bx \+ c\. what is ([abc])$/, (_, m) =>
     ["quotient_cubic", [m[1] || "1", signed(m[2], m[3] || "1"), signed(m[4], m[5] || "1"), signed(m[6], m[7]), signed(m[8] === "-" ? "+" : "-", m[9]), String("abc".indexOf(m[10]))],
       `(${m[1]}x^3 ${m[2]} ${m[3]}x^2 ${m[4]} ${m[5]}x ${m[6]} ${m[7]}) ÷ (x ${m[8]} ${m[9]})`.replaceAll("-", "−")]],
   [/^when (\d*)x\^2 ([-+]) (\d*)x ([-+]) (\d+) is ÷ (?:by )?x ([-+]) (\d+), the quotient is ax \+ b\. what is ([ab])$/, (_, m) =>
     ["quotient_square", [m[1] || "1", signed(m[2], m[3] || "1"), signed(m[4], m[5]), signed(m[6] === "-" ? "+" : "-", m[7]), String("ab".indexOf(m[8]))],
       `(${m[1]}x^2 ${m[2]} ${m[3]}x ${m[4]} ${m[5]}) ÷ (x ${m[6]} ${m[7]})`.replaceAll("-", "−")]],
-  // Financial math
   [/^do you call (.*)$/, (_, m) => MONEY_WORDS.test(m[1]) ? ["financial_term", ["0"], "a financial term"] : null],
   [/kind of expense is that$|called in a list of net worth$|^balance of .* bank account goes from \d+ to \d+ dollars\. what did|dollars (?:that you save )?called$|store call the \d+ dollars that it adds$/, () =>
     ["term_example", ["0"], "an example of a financial term"]],

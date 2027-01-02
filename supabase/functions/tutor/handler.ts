@@ -1,30 +1,3 @@
-// A tutor for competition math, which guides a student with questions. It is for members, once a parent
-// has said yes: see permission.ts. The database function `tutor_access_of` decides who gets in.
-//
-//   GET  /tutor?chat=…                   what this account may do (`access`). With access also a
-//                                        conversation, or the latest, and whether the model can be reached
-//   GET  /tutor/chats                    the names of all conversations, the newest first
-//   GET  /tutor/photo?id=…               a photo in a conversation
-//   POST /tutor/say { chat, text, photo }  the next message. Without `chat` it starts a
-//                                        conversation, whose id the app may choose as `id`
-//
-// A message is saved before the tutor thinks, so whoever leaves finds it again. Until the answer is there,
-// the last message has `waiting`, and `failed` if none came. Sending it again then takes its place.
-//
-// One model has the whole conversation: see talk.ts. A conversation is about one request. What else a student
-// brings isn't answered there, and the answer has `new_chat` with what to ask in a new conversation.
-//
-// With a code from an email to the parent, all of it can be cleared at once, never one conversation (the owner's wish, December 2026). Deleting
-// the account does the same, and so can a parent on their page (parent.ts of `contest`).
-//
-// Three more are for looking after it. They need a pass in the header `x-tutor-pass`: a row in
-// private.tutor_passes, which only someone who can write to the database can make, good for a day.
-//
-//   POST /tutor/try { chat, text, photo, teacher, instructions, note }  like `say`, but saves nothing and shows `talk`
-//   POST /tutor/ask { model, … }         one `Order` to a model, to try new words before a deploy
-//
-// The makers and sellers of the models have rules about children, and so does the law: see anthropic.ts.
-
 import { HEADERS, readBody, Refusal, reply } from "../contest/http.ts";
 import type { Mailer } from "../contest/mail.ts";
 import type { Engine, Page } from "./library.ts";
@@ -36,76 +9,51 @@ import { converse, keep, type Kept, type Message, recall, shorten, transcript } 
 
 const MOST_LETTERS = 4000;
 const MOST_MESSAGES = 200;
-/** In base64. The app makes photos smaller first. */
 const MOST_PHOTO = 4_000_000;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 /** Supabase ends a request after 150 seconds. */
 const MOST_MS = 140_000;
-/** After that no answer comes any more, also if the function was stopped in the middle. */
 const MOST_WAIT_MS = 160_000;
 
 export interface Setup {
-  /** The model that has the whole conversation. */
   teacher: string;
   instructions: string;
 }
 
-/** For a student whose parent asked us to turn the tutor off. */
 const TURNED_OFF = "A parent asked us to turn the tutor off. To turn it on again, they can email support@numblitz.app";
 
-/**
- * `member` is for someone without the membership, also when nobody is signed in, and `permission` for a
- * member whose parent hasn't said yes. `off` is for a member whose parent emailed us to turn the tutor off:
- * the migration `turn_off_tutor_for_parents` in numblitz-app says how.
- */
 export interface Access {
   access: "member" | "off" | "permission" | "open";
-  /** The parent's address, if one signed up a student. */
   parent_email: string | null;
-  /** The student's first name, if we know it. */
   name: string | null;
-  /** Only with access. */
   setup: Setup | null;
 }
 
 export interface Chat {
   id: string;
   title: string;
-  /** What the model knows of it. Missing for a conversation from before, and where nobody needs it. */
   talk?: Kept | null;
   messages: Message[];
 }
 
 export interface Store extends PermissionStore {
   userId(request: Request): Promise<string | null>;
-  /** Null for someone who isn't signed in. */
   access(user: string | null): Promise<Access>;
-  /** Counts one message of an account. `reached` says which limit of today doesn't allow it. */
   count(user: string): Promise<{ reached: "messages" | "dollars" | null; most: number }>;
-  /** Tests, which use a pass, have a limit of their own. */
   mayTest(): Promise<boolean>;
-  /** What an answer of the model cost. Null for a test. */
   spend(user: string | null, dollars: number): Promise<void>;
   latest(user: string): Promise<Chat | null>;
   chat(user: string, id: string): Promise<Chat | null>;
-  /** What the model knows of one, which is long. */
   talk(user: string, id: string): Promise<Kept | null>;
-  /** Makes a new conversation. Fails if another account has one with this id. */
   begin(user: string, chat: Chat): Promise<void>;
-  /** Changes one of this account. Without `talk` that stays as it was. If it was deleted, it stays away. */
   save(user: string, chat: Chat): Promise<void>;
   chats(user: string): Promise<{ id: string; title: string; updated_at: string }[]>;
-  /** Only from a conversation of this account. */
   photo(user: string, id: string): Promise<Photo | null>;
   savePhoto(chat: string, id: string, photo: Photo): Promise<void>;
-  /** The tutor's note about a student. Empty when there is none yet. */
   note(user: string): Promise<string>;
-  /** Changes nothing for an account without one. */
   saveNote(user: string, note: string): Promise<void>;
   pages(): Promise<Page[]>;
-  /** What a page teaches, as plain text. */
   lesson(name: string): Promise<string | null>;
-  /** What a try with this pass runs with, or null if the pass isn't good. */
   setupFor(pass: string): Promise<Setup | null>;
 }
 
@@ -134,7 +82,6 @@ const withoutData = (jpeg: string) => {
   if (kept !== "\xff\xd8") return jpeg;
   while (jpeg.charCodeAt(at) === 0xff && at + 4 <= jpeg.length) {
     const marker = jpeg.charCodeAt(at + 1);
-    // From here on it is the picture itself.
     if (marker === 0xda) break;
     const end = at + 2 + jpeg.charCodeAt(at + 2) * 256 + jpeg.charCodeAt(at + 3);
     const isData = marker === 0xfe || (marker > 0xe0 && marker <= 0xef && marker !== 0xe2 && marker !== 0xee);
@@ -164,7 +111,6 @@ const isId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f-
 export const createHandler = (
   store: Store,
   engine: Engine,
-  /** Null without a key. */
   createModel: ((name: string, spend: (dollars: number) => Promise<void>) => Claude) | null,
   mailer: Mailer | null = null,
   now = Date.now,
@@ -177,7 +123,6 @@ export const createHandler = (
     return sent || failed ? "failed" : null;
   };
 
-  /** What the app may see: neither the answer nor what the tutor thinks of the student. */
   const show = ({ id, title, messages }: Chat, pages: Page[]) => ({
     id,
     title,
@@ -204,19 +149,14 @@ export const createHandler = (
   };
 
   const spendFor = (user: string | null) => (dollars: number) =>
-    // The student gets the answer all the same.
     store.spend(user, dollars).catch((error) => console.error("a cost wasn't counted", error));
 
-  /** The conversation after the student's next message, not saved yet. */
   const goOn = async (
-    /** Null for a test. */
     user: string | null,
     setup: Setup,
     chat: Pick<Chat, "messages" | "talk"> & { title?: string },
     body: Record<string, unknown>,
-    /** Its photo as it will be kept, and where. */
     kept?: { id: string; photo: Photo },
-    /** Saves the student's message, before anything that takes long. */
     begin?: (asked: Message) => Promise<void>,
   ) => {
     if (!createModel) throw new Refusal(409, "The tutor has no key for its AI model yet");
@@ -241,11 +181,9 @@ export const createHandler = (
     const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(kept && { photo: kept.id }) }) };
     await begin?.(asked);
 
-    // A photo that can't be saved isn't kept in the conversation either.
     const photos = new Map(user && photo ? [[photo.data, kept?.id ?? ""]] : []);
     const past = chat.talk ?? { knows: 0, talk: [] };
     const [note, pages, before] = await Promise.all([
-      // The tutor can do without it.
       user
         ? store.note(user).catch((error) => {
           console.error("the note wasn't read", error);
@@ -328,19 +266,16 @@ export const createHandler = (
         saved = { ...asked };
         if (kept)
           await store.savePhoto(chat.id, kept.id, kept.photo).catch((error) => {
-            // The conversation goes on without it.
             console.error("the photo wasn't kept", error);
           });
       });
       await store.save(user, { id: chat.id, ...next });
-      // Not if all was cleared while the tutor was thinking.
       if (note && await store.chat(user, chat.id))
         await store.saveNote(user, note).catch((error) => console.error("the note wasn't saved", error));
       return show({ id: chat.id, ...next }, await store.pages());
     } catch (error) {
       if (saved)
         await store.save(user, saveWith({ ...saved as Message, failed: true })).catch((error) => {
-          // After a while it counts as failed anyway.
           console.error("a failure wasn't saved", error);
         });
       throw error;
@@ -373,7 +308,6 @@ export const createHandler = (
       const route = `${request.method} ${path}`;
       const user = await store.userId(request);
       const { access, setup, ...parent } = await store.access(user);
-      // For everyone with a parent's address, also without the tutor.
       if (user && request.method === "POST" && /^\/(parent|delete)\//.test(path)) {
         const { id, code, email } = await readBody(request);
         if (path === "/delete/code") return reply(await permission.sendDeleteCode(user, parent));

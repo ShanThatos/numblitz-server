@@ -1,21 +1,15 @@
-// The two emails about a parent's one yes to everything in NumBlitz (the owner's wish, December 29, 2026).
-// US law (COPPA, 16 CFR 312.4(c)(1) and 312.5(b)(2)(viii)) says what the first must have, and that a second
-// one confirms the yes and says how to take it back.
-
 import { type Mail, write } from "./mail.ts";
 import type { AgreedTo, Unconfirmed } from "./parent.ts";
 
 const SITE = "https://numblitz.app";
 const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
 
-/** How long the parent has to answer. A new account waits as long, and the database then deletes it. */
 export const DAYS_TO_ANSWER = 7;
 export const HOURS_OF_LINK = 48;
 
 /**
- * What we save, who sees it and who gets it. In both emails: an iPhone that fills in the code can delete the
- * first one (the owner saw it, December 30, 2026), and the FTC wants the second to have all of it again (COPPA
- * FAQ, I.4). So nothing that a parent needs later may stand only in an email with a code.
+ * In both emails: an iPhone that fills in the code can delete the first one,
+ * and the FTC wants the second to have all of it again (COPPA FAQ, I.4).
  */
 const factsOf = (isAdult: boolean, about: AgreedTo = "everything") => {
   const work = {
@@ -36,15 +30,15 @@ const factsOf = (isAdult: boolean, about: AgreedTo = "everything") => {
   ];
 };
 
-/** Everything the law wants a parent to know before the yes, so check it before making it shorter. */
+/**
+ * The law (16 CFR 312.4(c)(1)) wants a parent to know all of this before the
+ * yes, so check it before making it shorter.
+ */
 export const askParentMail = (
   { account, email, isWaiting, isAdult }: {
-    /** The address that the student signs in with. */
     account: string;
     email: string;
-    /** Whether the account is new. It is then deleted without a yes. */
     isWaiting: boolean;
-    /** Someone who said to be 18 or older. They get the same facts, in case that isn't true. */
     isAdult: boolean;
   },
   { id, code, token }: { id: string; code: string; token: string },
@@ -75,14 +69,12 @@ export const askParentMail = (
     links: isAdult ? [PRIVACY] : [["Give permission", `${SITE}/parent/allow?token=${token}`], PRIVACY],
   });
 
-/** What each yes was for. This email may not claim more. */
 const AGREED_TO = {
   everything: "use NumBlitz and its AI math tutor",
   competitions: "take part in NumBlitz virtual competitions in number sense and general math",
   tutor: "use the AI math tutor on NumBlitz",
 };
 
-/** The confirming email, a day after the yes, with everything worth keeping. */
 export const confirmParentMail = (
   { name, email, is_adult: isAdult, agreed_to }: Omit<Unconfirmed, "account_id">,
   link: string,

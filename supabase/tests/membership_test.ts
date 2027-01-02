@@ -1,5 +1,3 @@
-// The membership, with a store in memory and a stand-in for Stripe that keeps track of time.
-
 import { deepStrictEqual as same, ok } from "node:assert/strict";
 import type { Membership } from "../functions/contest/handler.ts";
 import { createApple, PRODUCT, readNotice } from "../functions/membership/apple.ts";
@@ -27,7 +25,6 @@ interface FakeSubscription {
   cancels: boolean;
 }
 
-/** Answers like Stripe, as far as we use it. */
 const fakeStripe = (now: () => number) => {
   const requests: { route: string; form: URLSearchParams; once: string | null }[] = [];
   const customers = new Map<string, URLSearchParams>();
@@ -51,7 +48,6 @@ const fakeStripe = (now: () => number) => {
       return { id: `price_${made}` };
     }
     if (kind === "webhook_endpoints") {
-      // Stripe tells the secret only when it is made.
       if (method === "GET") return { data: hooks.map(({ secret: _, ...hook }) => hook) };
       if (method === "DELETE") return hooks.splice(hooks.findIndex((hook) => hook.id === id), 1)[0];
       hooks.push({
@@ -135,7 +131,6 @@ const fakeStripe = (now: () => number) => {
     hooks,
     send,
     state,
-    /** A parent pays on the page. */
     pay(url: string) {
       const page = [...pages.values()].find((x) => x.url === url)!;
       const subscription = {
@@ -155,7 +150,6 @@ const fakeStripe = (now: () => number) => {
 
 const encode64 = (value: unknown) =>
   btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-/** As Apple writes it, but signed by nobody. */
 const signed = (value: unknown) => `${encode64({ alg: "ES256" })}.${encode64(value)}.c2lnbmVk`;
 
 interface FakePurchase {
@@ -178,7 +172,6 @@ const pem = `-----BEGIN PRIVATE KEY-----\n${
   btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("pkcs8", appleKeys.privateKey))))
 }\n-----END PRIVATE KEY-----`;
 
-/** Answers like Apple, as far as we use it. */
 const fakeApple = (now: () => number) => {
   const purchases = new Map<string, FakePurchase>();
   const passes: string[] = [];
@@ -310,7 +303,6 @@ const setUp = ({ key = "sk_test_1", is_live = false, sells = true } = {}) => {
     const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
     return `t=${seconds},v1=${"0".repeat(64)},v1=${hex},v0=${hex},payload=1`;
   };
-  /** A message from Stripe. */
   const tell = async (object: unknown, signature?: string) => {
     const body = JSON.stringify({ data: { object } });
     const headers = {
@@ -344,7 +336,6 @@ const setUp = ({ key = "sk_test_1", is_live = false, sells = true } = {}) => {
     free,
     gifts,
     payments,
-    /** Signs up and pays. */
     join: async (user: string) => {
       const subscription = fake.pay((await checkout(user)).body.url);
       await call(user, "/check", {});
@@ -376,12 +367,10 @@ Deno.test("takes a payment and gives the membership", async () => {
   const { call, checkout, customers, hooks, member, pay, payments, portals, requests } = setUp();
   same((await call(null, "/check", {})).status, 401);
   same((await call("ann", "/checkout", { ...ORDER, plan: "free" })).status, 422);
-  // Nobody pays without agreeing first.
   for (const terms of [undefined, true, "yes"])
     same((await call("ann", "/checkout", { plan: "month", terms })).status, 422);
   same(requests.length, 0);
   const { url } = (await checkout("ann")).body;
-  // Another tap gives the same page.
   same((await checkout("ann")).body.url, url);
   same([customers.size, hooks.map((hook) => hook.url), portals.length], [1, [HOOK], 1]);
   same([...customers.values()][0].get("email"), "ann@example.com");
@@ -451,7 +440,7 @@ Deno.test("sends people back only to our own websites", async () => {
 Deno.test("charges nobody until the switch is on, and never mixes test and real money", async () => {
   for (const [key, is_on, is_live, status] of [
     ["sk_test_1", false, false, 403],
-    ["sk_test_1", true, false, 200], // A tester.
+    ["sk_test_1", true, false, 200],
     ["sk_test_1", true, true, 403],
     ["sk_live_1", false, false, 403],
     ["sk_live_1", true, false, 403],
@@ -470,14 +459,12 @@ Deno.test("renews, and ends when nobody pays", async () => {
   const { call, join, member, payments, tell, wait } = setUp();
   const subscription = await join("ann");
   const { customer } = subscription;
-  // Stripe takes the payment within hours. Nobody is locked out until then.
   wait(32);
   same(await member("ann"), true);
   Object.assign(subscription, { start: subscription.end, end: subscription.end + 28 * DAY });
   await tell({ customer });
   same(payments[0].renews_at, new Date(START + 59 * DAY).toISOString());
 
-  // The next payment fails. The new month has begun, but it isn't free.
   wait(28);
   Object.assign(subscription, {
     start: subscription.end,
@@ -490,7 +477,6 @@ Deno.test("renews, and ends when nobody pays", async () => {
   same((await call("ann", "/checkout", ORDER)).status, 409);
   wait(6);
   same(await member("ann"), false);
-  // If Stripe is set to keep trying, another unpaid month gives no other week.
   wait(26);
   Object.assign(subscription, { start: subscription.end, end: subscription.end + 30 * DAY });
   await tell({ customer });
@@ -498,7 +484,6 @@ Deno.test("renews, and ends when nobody pays", async () => {
   subscription.status = "canceled";
   await tell({ customer });
   same((await call("ann", "")).body.payment, null);
-  // Then she can come back, as the same customer.
   same((await call("ann", "/checkout", ORDER)).status, 200);
 });
 
@@ -515,7 +500,7 @@ Deno.test("keeps what was paid for after canceling", async () => {
 });
 
 Deno.test("believes nothing that a stranger says about a payment", async () => {
-  const { call, checkout, member, requests, tell } = setUp();
+  const { checkout, member, requests, tell } = setUp();
   await checkout("ann");
   const before = requests.length;
   for (const object of [{ customer: "cus_999" }, { customer: "cus_1&x=1" }, { customer: 5 }, {}])
@@ -536,7 +521,6 @@ Deno.test("stops the payments of a deleted account", async () => {
   await join("ann");
   await checkout("bob");
   payments.forEach((payment) => payment.account_id = null);
-  // If Stripe is down, the next hour tries again.
   state.isDown = true;
   await quietly(() => call(null, "/chores", {}));
   same(payments.length, 2);
@@ -551,7 +535,6 @@ Deno.test("ends a membership when the bank is asked for the money back", async (
   const { join, member, state, tell } = setUp();
   const [ann, bob] = [await join("ann"), await join("bob")];
   state.disputes = ann.customer;
-  // Only Stripe says whose payment it is.
   await tell({ id: "dp_1", customer: bob.customer });
   same([ann.status, bob.status], ["canceled", "active"]);
   same([await member("ann"), await member("bob")], [false, true]);
@@ -563,7 +546,6 @@ Deno.test("ends it too when the bank's news comes before the payment's", async (
   const { checkout, member, pay, payments, state, tell } = setUp();
   const { body } = await checkout("ann");
   state.disputes = payments[0].customer!;
-  // Nobody has paid yet, so Stripe has to tell us again.
   same(await quietly(() => tell({ id: "dp_1" })), 500);
   const subscription = pay(body.url);
   same(await tell({ id: "dp_1" }), 200);
@@ -626,7 +608,6 @@ Deno.test("mends Stripe's messages when they are off or not ours", async () => {
   await call(null, "/chores", {});
   same(hooks.map((hook) => hook.id === "we_other" || hook.status === "enabled"), [true, true]);
   same([hooks.length, hooks.includes(first), await tell({})], [2, false, 200]);
-  // A setup from before we saved the secret.
   forgetHook();
   same(await tell({}), 400);
   wait(1);
@@ -659,7 +640,6 @@ Deno.test("lets only the owner give free access", async () => {
   const group = { note: "Class of Ms. Lee", places: 30, months: 1 };
   const made = (await call("owner", "/give", group)).body.codes[0];
   ok(/^[A-HJKMNP-Z2-9]{8}$/.test(made.code));
-  // Two taps must not make two codes.
   same((await call("owner", "/give", group)).status, 409);
   same((await call("owner", "/stop", { code: made.code })).body.codes, []);
   same(codes.length, 1);
@@ -698,10 +678,8 @@ Deno.test("gives the membership for a purchase in the iPhone app", async () => {
     ends_at: null,
   }]);
   same(await member("ann"), true);
-  // Nobody pays twice, and only Apple can cancel it.
   same([(await checkout("ann")).status, (await call("ann", "/manage", {})).status], [409, 409]);
 
-  // Apple takes only a pass that our key signed.
   const [head, claims, signature] = atApple.passes[0].split(".");
   const read = (text: string) => atob(text.replaceAll("-", "+").replaceAll("_", "/"));
   same(JSON.parse(read(head)), { alg: "ES256", kid: "KEY", typ: "JWT" });
@@ -728,13 +706,11 @@ Deno.test("keeps a purchase with the account that bought it", async () => {
   atApple.purchases.set("100", purchase);
   same((await call("bob", "/apple", { transaction: "100" })).status, 409);
   same([await member("ann"), await member("bob")], [true, false]);
-  // Ann deletes the account, which deletes the row, and makes another one.
   bought.length = 0;
   accounts.delete("ann");
   same((await call("bob", "/apple", { transaction: "100" })).status, 200);
   same((await call("cat", "/apple", { transaction: "100" })).status, 409);
   same([await member("bob"), await member("cat")], [true, false]);
-  // Something else, or from another app.
   atApple.purchases.set("200", { ...purchase, product: "other" });
   atApple.purchases.set("300", { ...purchase, app: "other.app" });
   for (const transaction of ["200", "300"])
@@ -753,18 +729,15 @@ Deno.test("hears from Apple about renewals, failures, cancellations and refunds"
   };
   same(readNotice(notice), "100");
   const tell = async () => (await call(null, "/apple/notice", notice)).status;
-  // It works even if the app was closed before it could tell us.
   same([await tell(), await member("ann")], [200, true]);
   for (const nonsense of [{}, { signedPayload: "x" }, { signedPayload: signed({}) }, { signedPayload: 1 }])
     same((await call(null, "/apple/notice", nonsense)).status, 200);
 
-  // We heard nothing of the renewal, so the hourly job asks.
   wait(31);
   purchase.end += 31 * DAY;
   await call(null, "/chores", {});
   same(bought[0].renews_at, new Date(START + 61 * DAY).toISOString());
 
-  // The next payment fails.
   wait(31);
   purchase.status = 3;
   await tell();
@@ -772,14 +745,12 @@ Deno.test("hears from Apple about renewals, failures, cancellations and refunds"
   wait(7);
   same(await member("ann"), false);
 
-  // Paid again, then canceled: the month that was paid stays.
   Object.assign(purchase, { status: 1, end: START + 99 * DAY, renews: false });
   await call("ann", "/check", {});
   same((await call("ann", "")).body.payment.ends_at, new Date(START + 99 * DAY).toISOString());
   same(await member("ann"), true);
   wait(31);
   same(await member("ann"), false);
-  // Refunded.
   Object.assign(purchase, { status: 5, end: START + 200 * DAY });
   await tell();
   same([await member("ann"), (await call("ann", "")).body.payment], [false, null]);

@@ -1,50 +1,6 @@
-// The contest API. The server keeps the clock and the answers, so a browser can't cheat with either.
-//
-//   GET  /contest                        the tournaments, and the account's student and tests
-//   POST /contest/code   { email }                emails a code that signs in, also for the first time
-//   POST /contest/enter  { id, code }             takes the code, and signs in
-//   POST /contest/student { name, grade }         saves who uses the account, once a parent said yes
-//   /contest/parent …                    a parent's yes to everything, and the parent's page: see parent.ts
-//   POST /contest/access { code }        gives the account the membership for free, until a date
-//   POST /contest/mail                   sends the reminders and results emails that are due
-//   POST /contest/make                   makes the questions of one contest that has none yet
-//   POST /contest/mail-stop?token=       the parent stops those two emails, and nothing else
-//   POST /contest/mail-allow?token=      the parent wants them again
-//   POST /contest/start      { contest }          starts a test, or goes on with one
-//   POST /contest/practice   { subject }          for members: starts a practice test, or goes on
-//                                        with one. The subject is number_sense if it is left out
-//   POST /contest/save       { entry, changes, seconds }   keeps new and changed answers, by question
-//                                        counting from 0. An answer in number sense stays. The
-//                                        seconds are for each question so far, and can be left out
-//   POST /contest/finish     { entry, changes, seconds }   ends and grades the test
-//   GET  /contest/review?entry=          the score, and all the rest once results are out. A
-//                                        practice test has no results to wait for
-//   GET  /contest/ranking?contest=       everyone's place, once results are out
-//   GET  /contest/progress               for members: the tricks to work on, and past scores
-//   GET  /contest/prints                 the tests that the account made to print
-//   GET  /contest/prints?id=             one of them, with its questions and answers, and a test's steps
-//   GET  /contest/prints?id=&file=       its stored PDF, or null: "test", "key", "all" or, for a
-//                                        worksheet, "lessons"
-//   POST /contest/prints/files { id, files }  stores the PDFs, which the browser draws
-//   POST /contest/prints     { level }   makes another, general math with { subject: "math" } too
-//   POST /contest/prints     { topics, shuffled, level }  makes a worksheet with problems of these
-//                                        topics: [{ name, count }], at most 5 with 50 problems. For the
-//                                        level "elementary" only those that its tests could ask
-//   POST /contest/prints/delete { id }   deletes one, with its files
-//   GET  /contest/quizzes                the custom quizzes that the account saved, and each time one was taken
-//   POST /contest/quizzes    { topics, shuffled, level }  for members: saves one, with at most 20 problems
-//   POST /contest/quizzes/start  { id }   takes one with new questions, or goes on with it
-//   POST /contest/quizzes/save   { entry, changes }  keeps new and changed answers. Any can change
-//   POST /contest/quizzes/finish { entry, changes }  ends and grades it
-//   GET  /contest/quizzes/review?entry=  every question with its answer and solution
-//   POST /contest/quizzes/delete { id }   deletes one, with its results
-//
-// A client that can show drawings says so with `figures: 1` in the body or `&figures=1` in the address of
-// `start`, `practice`, `prints` and `quizzes`. Others get no question that needs one.
-//
-// The first four and those with `mail` need no sign-in: only the parent's emails have the code and
-// the tokens, and `mail` sends nothing that isn't due, however often it is asked. `make` needs none
-// either: it says only whether it made one, and does nothing once all have questions.
+// These need no sign-in: `GET /contest`, `code`, `enter`, `make`, and those
+// with `mail`. Only the parent's emails have the code and the tokens, and the
+// others do nothing that isn't due, however often they are asked.
 
 import { FIGURES } from "../problems/figure.ts";
 import { hasFigure, type Trick } from "../problems/generator.ts";
@@ -55,7 +11,6 @@ import {
   type Level,
   MATH_LENGTH,
   type Question,
-  RECENT_TESTS,
   TEST_LENGTH,
   type TestKind,
   type Version,
@@ -79,19 +34,15 @@ import { solutionsFor } from "./plain.ts";
 import { FORGET_MS, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
 import { makeWorksheet, MOST_PROBLEMS, MOST_TOPICS, readTopics, type Topic } from "./worksheet.ts";
 
-/** For answers that were sent in time but took a while to arrive. */
 const GRACE_MS = 10_000;
-/** How often to try when another device saves at the same moment. */
 const MOST_SAVES = 5;
-/** How long a tournament stays listed after its results. */
 const LISTED_MS = 14 * 24 * 3_600_000;
 const DAY_MS = 24 * 3_600_000;
 /** So that nobody can fill a stranger's inbox. */
 const MOST_CODES_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
-/** The free plan of our mail service sends 100 emails a day. Above this, the codes come first. */
+/** The free plan of our mail service sends 100 emails a day. */
 const BUSY_MAIL_DAY = 60;
-/** More than a day's worth on the free plan. The job that asks for them waits a minute at most. */
 const NEWS_AT_ONCE = 50;
 /** So that nobody can guess a code. */
 const MOST_TRIES = 5;
@@ -103,24 +54,16 @@ const CODE_REFUSALS: Record<Exclude<CodeUse, "used">, [status: number, message: 
   wait: [429, "Too many tries. Try again tomorrow"],
 };
 /**
- * The grades that can take each level. NumBlitz is for no others. The database has the same: the
- * function `private.can_compete`, and a check on each column `grade`.
+ * The database has the same: the function `private.can_compete`, and a check on
+ * each column `grade`.
  */
 const GRADES: Record<Level, [number, number]> = { elementary: [3, 5], middle: [6, 8] };
-/**
- * How many practice tests of each subject we keep of each student. A new one replaces the oldest,
- * unless that one is less than a day old. So this is also the most that a student can take in a day.
- * Of the older ones we keep the date and the score, for the progress page.
- */
+/** The privacy policy names this number. */
 export const KEPT_PRACTICES = 10;
-/** Of each account, against abuse. People only hear of it when they reach it. */
 export const MOST_PRINTS_A_DAY = 30;
-/** Custom quizzes on screen: how many problems each has, and how many an account keeps, so that the list stays short (both the owner's wishes). */
 export const MOST_QUIZ_PROBLEMS = 20;
 export const MOST_SAVED_QUIZZES = 20;
-/** Taken, against abuse. */
 export const MOST_QUIZZES_A_DAY = 30;
-/** For this long, printed tests don't repeat a contest that is over, nor a new contest a printed test. */
 const PRINT_REST_MS = 30 * DAY_MS;
 
 export interface Contest {
@@ -130,96 +73,71 @@ export interface Contest {
   level: Level;
   minutes: number;
   opens_at: string;
-  /** The last moment to start. Tests go on for `minutes` after it. */
   closes_at: string;
   /** Until then students see only their own score. After the last test, and `GRACE_MS`, are over. */
   results_at: string;
   hidden: boolean;
-  /** Accounts that can use the contest while it is hidden. */
   testers: string[];
   members_only: boolean;
 }
 
-/** Each account has one student, from the parent's yes and a name and grade on. That is all it takes to compete. */
 export interface Student {
   id: string;
   account_id: string;
   name: string;
   grade: number;
   parent_email: string;
-  /** When the parent said yes. */
   agreed_at: string;
 }
 
-/** An email about a competition that is due: a reminder before it, or a note once results are out. */
 export interface News extends Pick<Contest, "opens_at"> {
   student_id: string;
   contest_id: string;
   kind: "reminder" | "results";
   name: string;
   parent_email: string;
-  /** Can only stop or allow these emails. */
   mail_token: string;
-  /** The tests of the competition for this student, number sense first. */
   tests: Pick<Contest, "subject" | "closes_at" | "minutes">[];
 }
 
-/**
- * What an account may do. The database function `membership_of` works it out: see the migration
- * `add_memberships` in numblitz-app.
- */
 export interface Membership {
-  /** When free access ends. Null without free access. */
   free_until: string | null;
-  /** Until when a payment counts. Null for those who don't pay. */
   paid_until: string | null;
-  /** Whether this account sees the membership. While it is off, only testers do. */
   is_on: boolean;
-  /** Whether everyone does, so that people can really pay. */
   is_live: boolean;
-  /** Whether it can give others free access. */
   is_owner: boolean;
-  /** Whether only members can make tests to print. */
   prints_locked: boolean;
 }
 
-/** What came of using an access code. "wait" is for too many wrong ones in a day. */
 export type CodeUse = "used" | "wrong" | "ended" | "full" | "wait";
 
-/** A code that we emailed. Kept for a day at most. */
 export interface Code {
   id: string;
   email: string;
   hash: string;
   tries: number;
   sent_at: string;
-  /** Who asked for it, if they were signed in. */
   account_id: string | null;
 }
 
-/** What a test is about. A competition is all the contests that open at the same time. */
 export type Subject = "number_sense" | "math";
 
 export interface Entry {
   id: string;
-  /** Null for a practice test. */
   contest_id: string | null;
   subject: Subject;
   student_id: string;
   questions: Question[];
   answers: string[];
-  /** How long the student spent on each question so far. Empty when the app didn't say. */
   seconds: number[];
   started_at: string;
   finished_at: string | null;
-  /** The student's grade at that time. Null for older tests. */
   grade: number | null;
   score: number | null;
   correct: number | null;
   missed: number | null;
 }
 
-/** What a student did in a test. */
 export type Work = Pick<Entry, "answers" | "seconds">;
 
 export type Result = Pick<Entry, "score" | "correct" | "missed"> & { finished_at: string };
@@ -229,17 +147,14 @@ export type EntrySummary = Pick<
   "id" | "contest_id" | "student_id" | "finished_at" | "score"
 >;
 
-/** A test with what it takes to tell whether its results are out. */
 export type PastEntry = Entry & { contest: Contest | null };
 
-/** All that is left of a practice test that made room for a newer one. */
 export interface PracticeScore {
   subject: Subject;
   taken_at: string;
   score: number;
 }
 
-/** What people print. The questions are saved, so that it and its key can be printed again. */
 interface PrintBase {
   id: string;
   account_id: string;
@@ -250,7 +165,6 @@ export interface PrintedTest extends PrintBase {
   subject: Subject;
   level: Level;
 }
-/** Problems of the topics that someone picked, for any grade. */
 export interface Worksheet extends PrintBase {
   subject: "worksheet";
   level: null;
@@ -260,21 +174,15 @@ export interface Worksheet extends PrintBase {
 export type Print = PrintedTest | Worksheet;
 type NewPrint = Omit<PrintedTest, "id" | "created_at"> | Omit<Worksheet, "id" | "created_at">;
 
-/** The PDFs: the test or worksheet, the key with the solutions, a worksheet's explanations, and all together. */
 export const PRINT_FILES = ["test", "key", "lessons", "all"] as const;
 export type PrintFile = (typeof PRINT_FILES)[number];
 /** As zipped base64. Real ones have about 100,000 characters or fewer. */
 const MOST_FILE_LENGTH = 400_000;
 
-/** `length` is the number of questions. */
 export type PrintSummary = (Omit<PrintedTest, "account_id" | "questions"> | Omit<Worksheet, "account_id" | "questions">) & {
   length: number;
 };
 
-/**
- * What someone picked for a quiz on screen. Only the plan is saved, and each time it is taken it has
- * new questions (the owner's wish, December 29, 2026).
- */
 export interface CustomQuiz {
   id: string;
   account_id: string;
@@ -283,7 +191,6 @@ export interface CustomQuiz {
   shuffled: boolean;
 }
 
-/** One time that a student took a custom quiz. There is no clock. */
 export interface QuizEntry {
   id: string;
   quiz: CustomQuiz;
@@ -294,7 +201,6 @@ export interface QuizEntry {
 
 export type QuizSummary = CustomQuiz & {
   created_at: string;
-  /** Newest first. `length` is the number of questions. */
   entries: (Pick<QuizEntry, "id" | "finished_at"> & {
     started_at: string;
     correct: number | null;
@@ -306,46 +212,29 @@ export interface RankedEntry {
   score: number;
   missed: number;
   correct: number;
-  /** At the time of the test. */
   grade: number | null;
   student: Pick<Student, "account_id" | "name" | "grade">;
 }
 
 export interface Store extends ParentStore {
-  /** The account that sent the request, or null when it isn't signed in. */
   userId(request: Request): Promise<string | null>;
   contest(id: string): Promise<Contest | null>;
-  /** The newest ones, newest first. */
   contests(): Promise<Contest[]>;
   studentOf(user: string): Promise<Student | null>;
-  /** Saves the name and grade of whoever uses the account, for competitions too. */
   saveStudent(user: string, student: Pick<Student, "name" | "grade">): Promise<void>;
-  /** Deletes the student's whole account with all its scores, and the codes sent to the parent. */
   forget(student: Pick<Student, "account_id" | "parent_email">): Promise<void>;
-  /** The account that signs in with this email address. */
   accountWith(email: string): Promise<string | null>;
-  /** What the account of this parent's child signs in with. Null unless there is exactly one. */
   childEmail(parentEmail: string): Promise<string | null>;
   /** Finds or makes the account. Gives a single-use token that signs a browser in to it. */
   signIn(email: string): Promise<string>;
   addCode(code: Omit<Code, "tries">): Promise<void>;
   code(id: string): Promise<Code | null>;
-  /** When each was sent, newest first. */
   codesFor(email: string): Promise<Pick<Code, "sent_at">[]>;
-  /** Counts one more try. False if another try came in between. */
   countTry(code: Code): Promise<boolean>;
-  /** For a code that couldn't be sent. */
   forgetCode(id: string): Promise<void>;
-  /** Deletes the codes sent before this time, with the names in them. */
   forgetCodes(before: string): Promise<void>;
-  /**
-   * The next email that is due, marked as sent. The database decides, and has the switch that keeps
-   * these emails off: see the migration `add_competition_mail` in numblitz-app.
-   */
   claimNews(): Promise<News | null>;
-  /** For an email that couldn't be sent, so that it goes out later. */
   unclaimNews(news: News): Promise<void>;
-  /** Stops these emails to a parent, or allows them again with null. False if nobody has the token. */
   setNews(token: string, stopped_at: string | null): Promise<boolean>;
   entriesOf(student: string): Promise<EntrySummary[]>;
   student(id: string): Promise<Student | null>;
@@ -353,78 +242,44 @@ export interface Store extends ParentStore {
   entryOf(contest: string, student: string): Promise<Entry | null>;
   membership(user: string): Promise<Membership>;
   useAccessCode(user: string, code: string): Promise<CodeUse>;
-  /** The next contest without questions. */
   unmade(): Promise<Pick<Contest, "id" | "subject" | "level"> | null>;
   versions(kind: TestKind): Promise<Version[]>;
-  /** The latest tests of a subject and level, newest first. */
   recentTests(subject: Subject, level: Level, count: number): Promise<Question[][]>;
-  /** Changes nothing if the contest has questions. */
   saveQuestions(contest: string, questions: Question[]): Promise<void>;
-  /** What everyone in the contest is asked. */
   questions(contest: string): Promise<Question[] | null>;
-  /** Null if the student already has an entry, or a practice test of the subject that isn't finished. */
   addEntry(
     entry: Pick<Entry, "contest_id" | "subject" | "student_id" | "questions" | "grade">,
   ): Promise<Entry | null>;
-  /** The practice tests of a student in a subject, newest first. */
   practicesOf(student: string, subject: Subject): Promise<Entry[]>;
-  /** Keeps only the date and the score of each. */
   forgetPractices(ids: string[]): Promise<void>;
-  /** Of the practice tests that made room, oldest first. */
   practiceScores(student: string): Promise<PracticeScore[]>;
-  /** What the contests ask whose results come out after this time, hidden ones too. */
   secretQuestions(now: string): Promise<Question[]>;
-  /**
-   * Changes nothing once the entry is finished, or when its answers aren't `before` any more, such
-   * as after a save from a second device. False then.
-   */
   saveAnswers(entry: string, before: string[], work: Work): Promise<boolean>;
-  /** Changes nothing once the entry is finished. */
   finish(entry: string, work: Work, result: Result): Promise<void>;
   unfinished(contest: string): Promise<Entry[]>;
-  /** Finished entries only. */
   ranked(contest: string): Promise<RankedEntry[]>;
-  /** All tests of a student, practice tests too, oldest first. */
   testsOf(student: string): Promise<PastEntry[]>;
-  /** The latest quizzes and practices that the account saved. */
   quizzesOf(user: string): Promise<Quiz[]>;
-  /** How to work out problems, for the tricks that have it: see steps.ts of the problems function. */
   methods(): Promise<Map<string, Methods>>;
-  /** The names of the tricks that have a page. */
   trickNames(): Promise<string[]>;
-  /** All tricks, also the hidden ones. */
   tricks(): Promise<Map<string, Trick & { hidden: boolean }>>;
-  /** How hard the problems of these tricks are for elementary school. */
   levelRows(tricks: string[]): Promise<LevelRow[]>;
-  /** What the account made to print, newest first. */
   printsOf(user: string): Promise<PrintSummary[]>;
   print(id: string): Promise<Print | null>;
-  /** The questions of an account's latest tests of this kind, newest first. */
-  recentPrints(user: string, test: Pick<PrintedTest, "subject" | "level">, count: number): Promise<Question[][]>;
-  /** What the latest tests made after this time ask, whoever made them. Worksheets don't count. */
   printedQuestions(since: string): Promise<Question[]>;
   printFile(id: string, file: PrintFile): Promise<string | null>;
-  /** Keeps the ones that are stored already. */
   addPrintFiles(id: string, files: Partial<Record<PrintFile, string>>): Promise<void>;
   addPrint(print: NewPrint): Promise<Print>;
-  /** With its files. */
   forgetPrint(id: string): Promise<void>;
   addQuiz(quiz: Omit<CustomQuiz, "id">): Promise<CustomQuiz>;
   quiz(id: string): Promise<CustomQuiz | null>;
-  /** Of an account, newest first. */
   customQuizzesOf(user: string): Promise<QuizSummary[]>;
-  /** With what was taken of it. */
   forgetQuiz(id: string): Promise<void>;
-  /** Null if the student is in the middle of this quiz. */
   addQuizEntry(entry: { quiz_id: string; student_id: string; questions: Question[] }): Promise<Pick<QuizEntry, "id"> | null>;
   quizEntry(id: string): Promise<QuizEntry | null>;
-  /** The one that isn't finished. */
   openQuizEntry(quiz: string, student: string): Promise<QuizEntry | null>;
-  /** The ones that a student finished after this time. */
   finishedQuizzes(student: string, since: string): Promise<QuizEntry[]>;
-  /** As `saveAnswers`. */
   saveQuizAnswers(entry: string, before: string[], answers: string[]): Promise<boolean>;
-  /** Changes nothing once the entry is finished. */
   finishQuiz(entry: string, result: { answers: string[]; correct: number; finished_at: string }): Promise<void>;
 }
 
@@ -434,7 +289,6 @@ const readId = (value: unknown) => {
   return value;
 };
 
-/** By question, counting from 0. An empty answer takes one back. */
 type Changes = Map<number, string>;
 
 const readChanges = ({ changes }: Record<string, unknown>): Changes => {
@@ -448,10 +302,7 @@ const readChanges = ({ changes }: Record<string, unknown>): Changes => {
   }));
 };
 
-/**
- * Number sense is written with a pen, so an answer that was entered stays. In general math and custom
- * quizzes any answer can change. The app has the same rule (lib/tournament/paper.ts).
- */
+/** The app has the same rule (lib/tournament/paper.ts). */
 const withChanges = (
   { answers, questions, subject }: Pick<Entry, "answers" | "questions"> & { subject: Subject | "quiz" },
   changes: Changes,
@@ -467,8 +318,8 @@ const withChanges = (
 };
 
 /**
- * The app counts the seconds, because only it knows which question the student is at. They change no
- * score, so what can't be read is left out. A total never goes down, such as on a second device.
+ * The app counts the seconds, because only it knows which question the student
+ * is at. They change no score, so what can't be read is left out.
  */
 const withSeconds = (
   { seconds: before, questions }: Pick<Entry, "seconds" | "questions">,
@@ -512,13 +363,11 @@ const withoutAnswers = (questions: Question[]) =>
 const withoutFigures = (versions: Version[]) =>
   versions.filter(({ makers }) => !makers.some(hasFigure));
 
-/** What a test needs to know about its contest. */
 type Rules = Pick<Contest, "title" | "minutes"> & {
   id: string | null;
   results_at: string | null;
 };
 
-/** Nobody else takes the same practice test, so its results are out at once. */
 const PRACTICE: Record<Subject, Rules & { questions: number }> = {
   number_sense: {
     id: null,
@@ -541,11 +390,9 @@ const POINTS: Record<Subject, Points> = { number_sense: NUMBER_SENSE_POINTS, mat
 const gradeEntry = ({ questions, subject }: Pick<Entry, "questions" | "subject">, answers: string[]) =>
   gradeTest(questions, answers, POINTS[subject]);
 
-/** In general math, where only right and wrong answers change the score. */
 const wrongOf = ({ score, correct }: Pick<RankedEntry, "score" | "correct">) =>
   (correct * MATH_POINTS.right - score) / -MATH_POINTS.wrong;
 
-/** The part of the answers that are right, which breaks ties in TMSCA's general math contests. */
 const accuracyOf = ({ correct, missed }: Pick<RankedEntry, "correct" | "missed">) =>
   correct ? correct / (correct + missed) : 0;
 
@@ -570,12 +417,11 @@ const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
 export const buildClear = (
   versions: Version[],
   kind: TestKind,
-  recent: Question[][],
   secret: Question[],
   avoided: Question[],
   steps?: Map<string, Methods>,
 ) => {
-  const build = (old: Question[]) => buildTest(versions, kind, recent, old, secureRandomInt, steps);
+  const build = (old: Question[]) => buildTest(versions, kind, old, secureRandomInt, steps);
   try {
     return build([...secret, ...avoided]);
   } catch (error) {
@@ -584,7 +430,8 @@ export const buildClear = (
   }
 };
 
-/** Without a way to send mail, nobody can register or sign in with a code. */
+const RECENT_TESTS = 4;
+
 export const createHandler = (
   store: Store,
   mailer: Mailer | null,
@@ -607,7 +454,6 @@ export const createHandler = (
     return { entry, contest };
   };
 
-  /** Too late for more answers. The ones saved in time count, even if the test was left open. */
   const isOver = (entry: Entry, rules: Rules) =>
     !!entry.finished_at || now() > deadlineOf(entry, rules) + GRACE_MS;
 
@@ -620,7 +466,6 @@ export const createHandler = (
     await store.finish(entry.id, { answers, seconds }, { score, correct: right, missed, finished_at });
   };
 
-  /** What the browser may know during the test: no answers, and the time left by the server's clock. */
   const running = (entry: Entry, contest: Rules) => ({
     entry: entry.id,
     milliseconds_left: Math.max(0, deadlineOf(entry, contest) - now()),
@@ -636,13 +481,8 @@ export const createHandler = (
         isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
     );
 
-  /**
-   * The law wants the name and email deleted when no parent says yes. This runs whenever someone
-   * opens the tournament page, and the daily check of the website opens that page.
-   */
   const forgetCodes = () => store.forgetCodes(new Date(now() - DAY_MS).toISOString());
 
-  /** Few enough that codes can still go out: the database counts them, and `BUSY_MAIL_DAY` helps. */
   const sendNews = async () => {
     if (!mailer) return;
     for (let sent = 0; sent < NEWS_AT_ONCE; sent++) {
@@ -668,8 +508,8 @@ export const createHandler = (
   };
 
   /**
-   * Makes the test of a new contest once, so that everyone gets the same questions. One at a time, because
-   * several are more work than Supabase allows for a request. A contest stays hidden until someone has read them.
+   * One at a time, because several are more work than Supabase allows for a
+   * request.
    */
   const makeTest = async () => {
     const contest = await store.unmade();
@@ -681,14 +521,15 @@ export const createHandler = (
       // Not `methods`: this can wait until the steps can be read, and the choices need them.
       subject === "math" ? store.methods() : undefined,
       store.recentTests(subject, level, RECENT_TESTS),
-      // A whole class may have seen these, with their answers.
       store.printedQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
     ]);
-    await store.saveQuestions(id, buildClear(versions, kind, recent, [], printed, steps));
+    await store.saveQuestions(
+      id,
+      buildClear(versions, kind, [], [...recent.flat(), ...printed], steps),
+    );
     return { made: true };
   };
 
-  /** Tests that were left open are graded once their time is over, so that the student sees a score. */
   const testsOf = async (student: Student, contests: Contest[]) => {
     const isLate = async ({ id, contest_id, finished_at }: EntrySummary) => {
       const contest = !finished_at && contests.find((x) => x.id === contest_id);
@@ -702,10 +543,8 @@ export const createHandler = (
     return late.includes(true) ? await store.entriesOf(student.id) : entries;
   };
 
-  /** Works without signing in too, so that anyone can see what is coming. */
   const list = async (user: string | null) => {
     await forgetCodes().catch(console.error);
-    // An hourly job asks for the list, so that these go out even when nobody opens the page.
     await parents.sendConfirms().catch(console.error);
     const contests = await visibleContests(user);
     const student = user && (await store.studentOf(user));
@@ -725,7 +564,6 @@ export const createHandler = (
           closes_at: contest.closes_at,
           results_at: contest.results_at,
           members_only: contest.members_only,
-          /** Whether it is for the student's grade. */
           suits: !!student && canTake(student, contest),
           entry: entry
             ? { id: entry.id, finished: !!entry.finished_at, score: entry.score }
@@ -734,7 +572,6 @@ export const createHandler = (
       });
     return {
       member: !!membership && isMember(membership),
-      /** When free access ends. Null without free access. */
       free_until: membership ? membership.free_until : null,
       student: student
         ? {
@@ -802,7 +639,6 @@ export const createHandler = (
     return { id };
   };
 
-  /** A parent who signs in with their own email wants their child's account, not a second one. */
   const emailToSignIn = async (email: string) =>
     (await store.accountWith(email)) ? email : (await store.childEmail(email)) ?? email;
 
@@ -818,7 +654,6 @@ export const createHandler = (
       throw new Refusal(422, "That's not the right code. Check our latest email");
     if (code.account_id && code.account_id !== user) throw new Refusal(403, "Sign in again first");
 
-    // Who was signed in when asking keeps that account.
     return { token: code.account_id ? null : await store.signIn(await emailToSignIn(code.email)) };
   };
 
@@ -851,7 +686,6 @@ export const createHandler = (
       if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "It's too late to start this test");
       if (contest.members_only && !isMember(await store.membership(user)))
         throw new Refusal(402, "This competition is for members");
-      // Changing the grade must not give a second test.
       const others = (await store.contests())
         .filter(({ id, subject, opens_at }) =>
           id !== contest.id && subject === contest.subject &&
@@ -863,7 +697,6 @@ export const createHandler = (
         throw new Refusal(409, "You already took the test for another grade in this competition");
       const questions = await store.questions(contest.id);
       if (!questions) throw new Refusal(403, "This test isn't ready yet. Try again later");
-      // Before the clock starts.
       refuseUndrawn(questions, body.figures);
       entry =
         (await store.addEntry({
@@ -922,22 +755,17 @@ export const createHandler = (
     const { score, ...grade } = gradeEntry(entry, answers);
     const { id, title, results_at } = contest;
     const early = { contest: id, title, results_at, score, points: POINTS[entry.subject] };
-    // Others may still take the same test.
     if (!isOut(contest)) return { ...early, out: false };
     const known = await methods();
     return {
       ...early,
       out: true,
       ...grade,
-      /** The trick to learn for each question. Those without a page are a "warmup" or an "estimate". */
       tricks: questions.map(({ name }) => name),
       questions: questions.map(withoutNumbers),
       answers,
-      /** From start to finish. */
       time: Math.round((Date.parse(entry.finished_at) - Date.parse(entry.started_at)) / 1000),
-      /** For each question, or empty for tests from before we counted them. */
       seconds,
-      /** For every question, how to work it out, or null where only the answer helps. */
       solutions: questions.map((question) => solutionsFor(known, question)),
     };
   };
@@ -945,13 +773,11 @@ export const createHandler = (
   const ranking = async (url: URL, user: string) => {
     const contest = await contestFor(readId(url.searchParams.get("contest")), user);
     if (now() < Date.parse(contest.results_at)) throw new Refusal(403, "The results aren't out yet");
-    // Tests that were left open still count, with the answers saved in time.
     for (const entry of await store.unfinished(contest.id))
       await finish(entry, entry, deadlineOf(entry, contest));
     const isMath = contest.subject === "math";
     const entries = (await store.ranked(contest.id)).map((entry) => ({
       ...entry,
-      // Skipping is free in general math, so only wrong answers break a tie.
       missed: isMath ? wrongOf(entry) : entry.missed,
     }));
     return {
@@ -980,7 +806,6 @@ export const createHandler = (
       store.practiceScores(student.id),
       store.finishedQuizzes(student.id, new Date(now() - FORGET_MS).toISOString()),
     ]);
-    // Until the results are out, a list of mistakes would tell others the questions.
     const past = tests.flatMap(({ contest, ...test }) =>
       contest && isOut(contest) ? [{ ...test, contest }] : []
     );
@@ -1001,10 +826,8 @@ export const createHandler = (
         running: practiced.filter(isSubject).length < practices.filter(isSubject).length,
         tests: practiced.filter(isSubject).flatMap((test) => {
           const { reached, score } = gradeEntry(test, test.answers);
-          // One that was only opened says nothing.
           return reached ? [{ entry: test.id, started_at: test.started_at, score }] : [];
         }),
-        /** Those that made room for newer ones. They can't be opened any more. */
         older: older.filter(isSubject).map(({ taken_at, score }) => ({ taken_at, score })),
       };
     };
@@ -1031,13 +854,11 @@ export const createHandler = (
     };
   };
 
-  /** Nothing else is asked of a member: no registering (the owner's wish, December 29, 2026). */
   const memberOf = async (user: string) => {
     const student = await store.studentOf(user);
     return student && isMember(await store.membership(user)) ? student : null;
   };
 
-  /** `what` is for members. A member without a student hears what is missing. */
   const refuseStranger = async (user: string, what: string): Promise<Student> => {
     const student = await memberOf(user);
     if (student) return student;
@@ -1075,21 +896,18 @@ export const createHandler = (
       store.secretQuestions(new Date(now()).toISOString()),
       isMath ? methods() : undefined,
     ]);
-    const recent = tests.slice(0, RECENT_TESTS).map(({ questions }) => questions);
     const drawn = canDraw(figures) ? versions : withoutFigures(versions);
-    const questions = buildTest(drawn, kind, recent, secret, secureRandomInt, steps);
+    const questions = buildTest(drawn, kind, secret, secureRandomInt, steps);
     const { id: student_id, grade } = student;
     const entry = (await store.addEntry({ contest_id: null, subject, student_id, questions, grade })) ??
       // Two taps at once: the first one made the test.
       (await store.practicesOf(student.id, subject)).at(0);
     if (!entry || entry.finished_at) throw new Error("the new practice test is missing");
     const old = tests.slice(KEPT_PRACTICES - 1).map(({ id }) => id);
-    // The test can start without this, and the next one tries again.
     if (old.length) await store.forgetPractices(old).catch(console.error);
     return running(entry, rules);
   };
 
-  /** The ones made before can always be printed again. */
   const isPrintLocked = (membership: Membership) =>
     membership.prints_locked && !isMember(membership);
 
@@ -1102,7 +920,6 @@ export const createHandler = (
 
   const methods = () =>
     store.methods().catch((error) => {
-      // Everything else matters more than the steps.
       console.error(error);
       return new Map<string, Methods>();
     });
@@ -1122,7 +939,6 @@ export const createHandler = (
     return file;
   };
 
-  /** Only the account that sent the files ever gets them back. */
   const savePrintFiles = async (request: Request, user: string) => {
     const { id, files } = await readBody(request);
     const print = await printOf(id, user);
@@ -1152,18 +968,15 @@ export const createHandler = (
     const file = url.searchParams.get("file");
     if (file !== null) return { pdf: await store.printFile(print.id, readPrintFile(file)) };
     refuseUndrawn(print.questions, url.searchParams.get("figures"));
-    // A worksheet comes with the explanations of its topics instead (the owner's wish).
     if (print.subject === "worksheet") return showPrint(print);
     // Without the steps this must fail, because the website stores the solutions that it draws.
     const known = await store.methods();
     return {
       ...showPrint(print),
-      /** For each question, how to work it out, or null without steps. */
       solutions: print.questions.map((question) => solutionsFor(known, question)),
     };
   };
 
-  /** Problems of the topics that someone picked, on paper or on screen. */
   const readPick = async (body: Record<string, unknown>, most: number) => {
     const topics = readTopics(body.topics, most);
     if (!topics) throw new Refusal(422, `Pick 1 to ${MOST_TOPICS} topics, and at most ${most} problems`);
@@ -1172,7 +985,6 @@ export const createHandler = (
       store.tricks(),
       level === "elementary" ? store.levelRows(topics.map(({ name }) => name)) : null,
     ]);
-    // Hidden tricks are unfinished, or parts of a group.
     if (topics.some(({ name }) => tricks.get(name)?.hidden !== false))
       throw new Refusal(422, "One of these topics is gone. Please pick again");
     const shuffled = body.shuffled === true;
@@ -1197,15 +1009,14 @@ export const createHandler = (
     const { level } = body;
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
     const kind = kindOf(subject, level);
-    const [versions, steps, recent, secret, old] = await Promise.all([
+    const [versions, steps, secret, old] = await Promise.all([
       store.versions(kind),
       isMath ? methods() : undefined,
-      store.recentPrints(user, { subject, level }, RECENT_TESTS),
       store.secretQuestions(new Date(now()).toISOString()),
       store.secretQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
     ]);
     const drawn = canDraw(body.figures) ? versions : withoutFigures(versions);
-    const questions = buildClear(drawn, kind, recent, secret, old, steps);
+    const questions = buildClear(drawn, kind, secret, old, steps);
     return { account_id: user, subject, level, questions };
   };
 
@@ -1225,7 +1036,6 @@ export const createHandler = (
 
   const lastUse = ({ created_at, entries }: QuizSummary) => Date.parse(entries.at(0)?.started_at ?? created_at);
 
-  /** The one that was made or taken last comes first. */
   const quizzes = async (user: string) => ({
     quizzes: (await store.customQuizzesOf(user)).sort((a, b) => lastUse(b) - lastUse(a)).map(({ id, topics, level, shuffled, entries }) => ({
       id,
@@ -1334,7 +1144,6 @@ export const createHandler = (
   const progress = async (user: string) => {
     const student = await memberOf(user);
     if (student) return await progressOf(student);
-    // The website then leads a member to the parent's permission, not to the membership.
     return { member: false, needs_student: isMember(await store.membership(user)) };
   };
 

@@ -1,15 +1,3 @@
-// The public problem API. It returns finished problems only, never a trick's code.
-//
-//   GET /problems                                      is it up?
-//   GET /problems/generate/model/<trick>?amount=20     a quiz. `&figures=1` says that the app can show
-//                                                      drawings: see FIGURES in figure.ts. The website
-//                                                      gets some topics only for members (402).
-//                                                      `&level=elementary` has only what elementary
-//                                                      tests could ask: see level.ts
-//   GET /problems/search?text=32x25                    the tricks that work on a problem
-//   POST /problems/steps { trick, problems }           how to work out problems, step by step. Only
-//                                                      for someone who has their answers already
-
 import { makeEstimateQuiz } from "../contest/estimate.ts";
 import type { Membership } from "../contest/handler.ts";
 import { solveQuizEstimate } from "../contest/plain.ts";
@@ -19,6 +7,7 @@ import { generateQuiz, hasFigure, type Made, type Trick } from "./generator.ts";
 import { LEVEL_ROWS, type LevelRow, makersOf } from "./level.ts";
 import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
+import { readPages } from "./pages.ts";
 import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
 import { methodsOf, type Solved, trySolve } from "./steps.ts";
@@ -36,22 +25,21 @@ const HEADERS = {
 const reply = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: HEADERS });
 
-/** Reads a table, and keeps what it read for a minute, or longer when the database is down. */
 const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result) => {
   let cached: { result: Result; at: number } | null = null;
   return async (): Promise<Result> => {
     if (cached && Date.now() - cached.at < CACHE_MS) return cached.result;
     try {
       const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-      const read = async () => {
-        const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${query}`, {
+      const readPage = async (page: string) => {
+        const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${page}`, {
           headers: { apikey: key, Authorization: `Bearer ${key}` },
           signal: AbortSignal.timeout(5000),
         });
         if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
         return (await response.json()) as Row[];
       };
-      // With older tricks at hand, use those rather than keep people waiting.
+      const read = () => readPages(query, readPage);
       cached = { result: convert(await (cached ? read() : retry(read))), at: Date.now() };
     } catch (error) {
       if (!cached) throw error;
@@ -63,11 +51,10 @@ const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result
 
 type Tricks = Map<string, Trick & { hidden: boolean }>;
 const loadTricks = cachedRows(
-  "mathgen_models?select=name,code,format,units,rtl,hidden",
+  "mathgen_models?select=name,code,format,units,rtl,hidden&order=name",
   (rows: (Trick & { hidden: boolean })[]): Tricks => new Map(rows.map((x) => [x.name, x])),
 );
 
-/** The pages about estimating ask what the tests ask, and have no code. */
 const isEstimate = ({ format }: Trick) => format === "estimate";
 
 const loadSearchRules = cachedRows(
@@ -77,7 +64,7 @@ const loadSearchRules = cachedRows(
 );
 
 const loadTitles = cachedRows(
-  "tricks_view?select=name,title",
+  "tricks_view?select=name,title&order=name",
   (rows: { name: string; title: string }[]) => new Map(rows.map((x) => [x.name, x.title])),
 );
 
@@ -85,7 +72,7 @@ const levelRowsOf = new Map<string, () => Promise<LevelRow[]>>();
 /** How hard a topic's problems are. Without it a quiz has them all, because quizzes matter more. */
 const loadLevelRows = (name: string) => {
   const load = levelRowsOf.get(name) ??
-    cachedRows(`${LEVEL_ROWS}&trick=eq.${name}`, (rows: LevelRow[]) => rows);
+    cachedRows(`${LEVEL_ROWS}&trick=eq.${name}&order=version`, (rows: LevelRow[]) => rows);
   levelRowsOf.set(name, load);
   return load().catch((error) => {
     console.error(`${name}: can't read what is for elementary school`, error);
@@ -93,9 +80,8 @@ const loadLevelRows = (name: string) => {
   });
 };
 
-/** The topics whose practice and quizzes are for members. None while the lock is off. */
 const loadLocked = cachedRows(
-  "tricks_view?select=name&for_members=is.true",
+  "tricks_view?select=name&for_members=is.true&order=name",
   (rows: { name: string }[]) => new Set(rows.map(({ name }) => name)),
 );
 /** Without the list everything is open, because quizzes matter more than the lock. */
@@ -140,7 +126,6 @@ const isSolved = (x: unknown): x is Solved => {
     .every((text) => typeof text === "string" && text.length <= MAX_TEXT);
 };
 
-/** `null` for each problem that has no steps. */
 const steps = async (request: Request) => {
   const body = await request.json().catch(() => null) as { trick?: unknown; problems?: unknown } | null;
   const { trick, problems } = body ?? {};
@@ -149,7 +134,6 @@ const steps = async (request: Request) => {
   if (!isFine) return reply({ detail: "The problems can't be read" }, 422);
   try {
     const [tricks, titles] = await Promise.all([loadTricks(), loadTitles()]);
-    // Hidden tricks are unfinished, or parts of a group.
     const shown = tricks.get(trick);
     const isShown = shown?.hidden === false;
     if (isShown && isEstimate(shown)) {
@@ -193,7 +177,6 @@ Deno.serve(async (request) => {
 
   try {
     const tricks = await loadTricks();
-    // Hidden tricks are unfinished, or parts of a group.
     const trick = tricks.get(name);
     if (trick?.hidden !== false) return reply({ detail: "Model not found" }, 404);
     if (await isLockedFor(request, name, lockedTopics, isMember))

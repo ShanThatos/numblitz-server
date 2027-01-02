@@ -1,22 +1,3 @@
-// The lines of a trick that say how to solve its problems (generator.ts):
-//
-//   @step Take {x} from {b}.     a step in words
-//   @math ${b} - {x} = {b - x}$  its work, each line on its own
-//   @lines [f"${i}$" for i in range(x)]      the same, for a number of lines that changes
-//   @by multiplying_by_11 {x} \times 111 = {x * 111}
-//                                work that another topic teaches. Its own steps come along, one level
-//                                deep, so they are written only there
-//   @sofar __[{x}]               the answer's boxes so far, as in a lesson of numblitz-app
-//   @name Regular way            starts another solution. The first one has the trick's title, unless
-//                                it starts with a @name too. Without a name when it isn't the trick
-//   @var x = 100 - a
-//   @condition a < 100           without it, this way doesn't fit
-//   @if x > 9                    lines for some problems only. @else is optional
-//   @else
-//   @end
-//
-// A step or a line without any text is left out, and so is a solution without steps.
-
 import {
   compileExpression,
   compileTemplate,
@@ -26,7 +7,6 @@ import {
   truthy,
 } from "./language.ts";
 
-/** The same as in a lesson of numblitz-app (lib/trickPage.ts). */
 export interface Step {
   do: string;
   math: string[];
@@ -41,21 +21,17 @@ export interface Borrowed {
 }
 type DraftStep = Step & { by?: Borrowed };
 
-/** One way to work out a problem, from beginning to end. */
 export interface Solution {
-  /** Its heading, such as the title of its trick. Without it, no trick was used. */
   name?: string;
   steps: Step[];
 }
 
 export type Draft = Omit<Solution, "steps"> & { steps: DraftStep[] };
 
-/** `false` when the way doesn't fit. */
 export type Line = (scope: Scope, solutions: Draft[]) => boolean | void;
 
 const NAME = /^([A-Za-z_]\w*)\s*=(?!=)(.*)$/s;
 
-/** `x = 100 - a` */
 export const compileVar = (text: string) => {
   const [, name, source] = NAME.exec(text) ?? [];
   if (!name) throw new Error("@var needs a name and a value");
@@ -122,14 +98,12 @@ const LINES: Record<string, (text: string) => Line> = {
   },
 };
 
-/** One line of a trick: `@name text`. */
 export interface Source {
   name: string;
   text: string;
 }
 const WITHOUT_TEXT = ["way", "else", "end", "name"];
 
-/** The lines of a trick. Empty ones and comments, which start with #, are left out. */
 export const readLines = (code: string): Source[] =>
   code
     .split(/\r\n|\r|\n/)
@@ -147,7 +121,6 @@ export const runLines = (lines: Line[], scope: Scope, solutions: Draft[]) =>
 
 export const compileLines = (sources: Source[]): Line[] => {
   let at = 0;
-  /** Up to the @else or @end of the @if they are in. */
   const block = (isInside: boolean): Line[] => {
     const lines: Line[] = [];
     for (; at < sources.length; at++) {
@@ -171,7 +144,6 @@ export const compileLines = (sources: Source[]): Line[] => {
   return block(false);
 };
 
-/** Without the steps and lines that have no text. `title` is the trick's own. */
 export const tidy = (solutions: Draft[], title = ""): Draft[] =>
   solutions
     .map(({ name = title, steps }) => ({
