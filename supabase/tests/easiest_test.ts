@@ -77,6 +77,25 @@ Deno.test("a test shows the easiest way, whichever topic made the question", () 
   same(solve(ask(49, 51, { name: "middle_square" })), ["middle_square", "middle_square"]);
 });
 
+Deno.test("when the work is the same, only a much more specific topic takes over", () => {
+  const ways = TRICKS.find(({ name }) => name === "middle_square")!;
+  const methods = new Map(["general", "special"].map((name) => {
+    const copy = { ...ways, name };
+    return [name, methodsOf(new Map([[name, copy]]), name, name)];
+  }));
+  const shown = (name: string, ranks: [general: 1 | 2 | 3, special: 1 | 2 | 3]) => {
+    const topics = ["general", "special"].map((topicName, i): SolvingTopic => {
+      const { rules: [rule], ...rest } = topic(topicName, "True");
+      return { ...rest, rules: [{ ...rule, rank: ranks[i] }] };
+    });
+    const test = { questions: [ask(49, 51, { name })], subject: "number_sense", level: "middle" as const };
+    return solveTest(methods, topics, test).tricks[0];
+  };
+  same(shown("general", [3, 1]), "special");
+  same(shown("general", [2, 1]), "general");
+  same(shown("special", [3, 1]), "special");
+});
+
 Deno.test("only topics that suit the test take part", () => {
   const topics = [PAPER, { ...SQUARE, isElementary: false }];
   same(solve(ask(49, 51), topics, "number_sense", "elementary"), ["paper", "paper"]);
