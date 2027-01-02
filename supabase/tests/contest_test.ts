@@ -20,6 +20,7 @@ import {
   withoutChoices,
   withoutNumbers,
 } from "../functions/contest/build.ts";
+import { commitIn } from "../functions/problems/commit.ts";
 import { readTopics } from "../functions/contest/worksheet.ts";
 import { withChoices } from "../functions/contest/choices.ts";
 import { isGoodEstimate } from "../functions/contest/estimate.ts";
@@ -1213,6 +1214,32 @@ Deno.test("makes the questions of a contest only when asked for that", async () 
   same(kinds.length, 1);
   same((await call(null, "/make", {})).body, { made: false });
   same(kinds.length, 1);
+});
+
+Deno.test("checks that each kind of test can be made, without showing or saving it", async () => {
+  const { call, entries, kinds, prints, wait } = setUp();
+  for (const [kind, questions] of [["middle", 80], ["elementary", 80], ["quiz", 30]]) {
+    same(await call(null, `/check?kind=${kind}`), { status: 200, body: { questions } });
+  }
+  same(kinds, ["middle", "elementary"]);
+  await call(null, "/check?kind=middle");
+  same(kinds.length, 2);
+  wait(31_000);
+  await call(null, "/check?kind=middle");
+  same(kinds.length, 3);
+  same((await call(null, "/check?kind=other")).status, 422);
+  same([entries.length, prints.length], [0, 0]);
+});
+
+Deno.test("a kind of test that can't be made fails the check", async () => {
+  const { call } = setUp({}, true);
+  same((await call(null, "/check?kind=middle")).status, 500);
+});
+
+Deno.test("knows which commit is live", () => {
+  const commit = "b68828e41f9f9009e37e2e92436617126865b687";
+  same(commitIn(`https://raw.githubusercontent.com/a/b/${commit}/supabase/functions/problems/commit.ts`), commit);
+  same(commitIn("file:///home/me/commit.ts"), "unknown");
 });
 
 Deno.test("runs a contest from start to ranking", async () => {

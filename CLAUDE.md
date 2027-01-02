@@ -14,7 +14,9 @@ This file and those in the folders say how to work here. The business rules, suc
 ## The Edge Function
 
 - Every function reads the database's secret key with `readSecretKey` and sends it only as `apikey`, never as `Authorization`: Supabase's newer keys aren't sign-ins.
-- **Merging does not deploy it.** After merging, deploy with the Supabase connector: function `problems`, entrypoint `index.ts`, `verify_jwt` off because installed apps send no key. Then take a quiz on the live site.
+- **Merging does not deploy it.** The workflow `deploy-functions.yml`, started by hand on `main`, puts all functions here live at one commit, then uses the live site. It stops while a competition runs and when the commit's checks haven't passed. With an older commit as `commit` it undoes a release. It needs the secret `SUPABASE_ACCESS_TOKEN`. Until the owner has added it, deploy with the Supabase connector: an `index.ts` with only `import "https://raw.githubusercontent.com/ShanThatos/numblitz-server/<commit>/supabase/functions/<name>/index.ts";` and `verify_jwt` off, because installed apps send no key.
+- The header `X-Commit` of every answer says which commit is live (`commit.ts`).
+- After a deploy, and after adding many questions or topics, run `scripts/healthcheck.js` of `numblitz-app`. `GET /contest/check?kind=math` makes a test without saving or showing it, so that we notice at once when one kind can't be made.
 - Always change it here first, so that this repo matches what is live.
 - `supabase/functions/problems/TRICKS.md` explains the language that tricks are written in, with its drawings, solutions and kinds of questions.
 - `GET /generate/model/<trick>?amount=20` makes a quiz. `figures=1` says that the app can show drawings, and `level=elementary` asks for what elementary tests could ask (`level.ts`). The website gets some topics only for members (`lock.ts`, 402).
