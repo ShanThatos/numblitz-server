@@ -90,10 +90,12 @@ export const createParents = (
     is_new && account_email === email && !isAdult;
 
   const refuseTooMany = (sent: string[]) => {
-    if (sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS)
+    if (sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS) {
       throw new Refusal(429, "Wait a minute before asking for another email");
-    if (sent.length >= MOST_MAILS_A_DAY)
+    }
+    if (sent.length >= MOST_MAILS_A_DAY) {
       throw new Refusal(429, `We already sent ${MOST_MAILS_A_DAY} emails today. Try again tomorrow`);
+    }
   };
 
   const send = async (mail: Mail) => {
@@ -129,8 +131,16 @@ export const createParents = (
       const yes = await store.parentsYes(account, true);
       const { agreed, parent_email, waits, request, asked, is_adult } = yes;
       if (agreed) return { state: "agreed", email: parent_email, waits, is_adult };
-      if (request && asked)
-        return { state: "asked", email: asked, waits, is_adult, id: request, needs_code: !needsNoCode(yes, asked, is_adult) };
+      if (request && asked) {
+        return {
+          state: "asked",
+          email: asked,
+          waits,
+          is_adult,
+          id: request,
+          needs_code: !needsNoCode(yes, asked, is_adult),
+        };
+      }
       return { state: "none", email: parent_email, waits };
     },
 
@@ -176,8 +186,9 @@ export const createParents = (
       if (!needsNoCode(yes, yes.asked, yes.is_adult)) {
         const found = await store.tryRequest(account, id);
         if (!found) throw new Refusal(429, "Too many tries. Ask for a new code");
-        if (typeof body.code !== "string" || (await hashOf(id, body.code)) !== found.hash)
+        if (typeof body.code !== "string" || (await hashOf(id, body.code)) !== found.hash) {
           throw new Refusal(422, "That's not the right code. Check our latest email");
+        }
       }
       if (!(await store.agree(id))) throw new Refusal(410, "This code no longer works. Ask for a new one");
       return { agreed: true };

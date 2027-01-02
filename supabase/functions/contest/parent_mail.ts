@@ -94,13 +94,15 @@ export const confirmParentMail = (
         "If this wasn’t you, delete the account there, or reply to this email.",
       ]
       : [
-      `You gave permission for ${name ? who : "your student"} to ${AGREED_TO[agreed_to]}. You don’t need to do anything.`,
-      "On your parent page, you can see their progress, turn the tutor or our emails off, and delete the tutor " +
-      "chats or the whole account.",
-      `The link works for ${HOURS_OF_LINK} hours. After that, open it again and we’ll email you a new one.`,
-      ...factsOf(false, agreed_to),
-      "If this wasn’t you, delete the account there, or reply to this email.",
-    ],
+        `You gave permission for ${name ? who : "your student"} to ${
+          AGREED_TO[agreed_to]
+        }. You don’t need to do anything.`,
+        "On your parent page, you can see their progress, turn the tutor or our emails off, and delete the tutor " +
+        "chats or the whole account.",
+        `The link works for ${HOURS_OF_LINK} hours. After that, open it again and we’ll email you a new one.`,
+        ...factsOf(false, agreed_to),
+        "If this wasn’t you, delete the account there, or reply to this email.",
+      ],
     links: [[isAdult ? "Open your page" : "Open your parent page", `${SITE}/parent?link=${link}`], PRIVACY],
   });
 };

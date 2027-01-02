@@ -15,9 +15,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     userId,
     mayEmail,
     access: async (account) => {
-      const response = await retry(() =>
-        send("rpc/tutor_access_of", { method: "POST", body: { account } })
-      );
+      const response = await retry(() => send("rpc/tutor_access_of", { method: "POST", body: { account } }));
       const [{ access, parent_email, name, ...setup }] = (await response.json()) as (Omit<Access, "setup"> & Setup)[];
       return { access, parent_email, name, setup: access === "open" ? setup : null };
     },
@@ -55,8 +53,9 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           prefer: "resolution=ignore-duplicates,return=representation",
         })).json()
       );
-      if (!made.length && !(await readOne(`${CHATS}&account_id=eq.${account_id}&id=eq.${id}`)))
+      if (!made.length && !(await readOne(`${CHATS}&account_id=eq.${account_id}&id=eq.${id}`))) {
         throw new Error("another account has a conversation with this id");
+      }
     },
     talk: async (user, id) =>
       (await readOne<{ talk: Kept | null }>(`tutor_chats?select=talk&account_id=eq.${user}&id=eq.${id}`))?.talk ?? null,
@@ -67,8 +66,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         ...(talk && { talk }),
         updated_at: new Date().toISOString(),
       }),
-    chats: (user) =>
-      read(`tutor_chats?select=id,title,updated_at&account_id=eq.${user}&order=updated_at.desc`),
+    chats: (user) => read(`tutor_chats?select=id,title,updated_at&account_id=eq.${user}&order=updated_at.desc`),
     photo: async (user, id) => {
       const found = await readOne<Photo>(
         `tutor_photos?select=type,data,tutor_chats!inner(account_id)&id=eq.${id}&tutor_chats.account_id=eq.${user}`,
@@ -83,7 +81,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           prefer: "resolution=merge-duplicates",
         })
       )),
-    note: async (user) => (await readOne<{ note: string }>(`tutor_notes?select=note&account_id=eq.${user}`))?.note ?? "",
+    note: async (user) =>
+      (await readOne<{ note: string }>(`tutor_notes?select=note&account_id=eq.${user}`))?.note ?? "",
     saveNote: async (account_id, note) =>
       void (await retry(() =>
         send("tutor_notes?on_conflict=account_id", {
@@ -100,11 +99,12 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     setupFor: async (pass) =>
       (await (await send("rpc/tutor_setup_for", { method: "POST", body: { pass } })).json())[0] ?? null,
     async pages() {
-      if (!pages || Date.now() - pages.at > PAGES_MS)
+      if (!pages || Date.now() - pages.at > PAGES_MS) {
         pages = {
           rows: await read<Page>("tricks_view?select=name,title,category_name,inside&order=name"),
           at: Date.now(),
         };
+      }
       return pages.rows;
     },
     async lesson(name) {

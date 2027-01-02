@@ -38,8 +38,9 @@ Deno.test("sends nothing without the id of a waiting email", async () => {
   same(none.calls.length, 1);
 
   const wrong = setUp();
-  for (const query of ["", "?id=1", `?id=${ID}%26x=1`])
+  for (const query of ["", "?id=1", `?id=${ID}%26x=1`]) {
     same((await wrong.ask(query)).status, 404);
+  }
   same((await wrong.ask(`?id=${ID}`, { method: "GET" })).status, 404);
   same(wrong.calls.length, 0);
 });

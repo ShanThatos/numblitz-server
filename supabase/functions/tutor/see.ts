@@ -27,8 +27,12 @@ export const toSvg = (figure: Figure): string => {
   const tint = (color: Color | undefined, ink: string) => color ? COLORS[color] : ink;
   const drawn = strokes.map(({ path, width, dash, ink, color }) =>
     width
-      ? `<path d="${path}" fill="none" stroke="${tint(color, ink === "faint" ? INK.faint : INK.fg)}" stroke-width="${width}" ` +
-        `stroke-linejoin="round" stroke-opacity="${ink === "faint" ? 0.6 : 1}"${dash ? ` stroke-dasharray="${dash} ${dash * 0.8}"` : ""}/>`
+      ? `<path d="${path}" fill="none" stroke="${
+        tint(color, ink === "faint" ? INK.faint : INK.fg)
+      }" stroke-width="${width}" ` +
+        `stroke-linejoin="round" stroke-opacity="${ink === "faint" ? 0.6 : 1}"${
+          dash ? ` stroke-dasharray="${dash} ${dash * 0.8}"` : ""
+        }/>`
       : `<path d="${path}" fill="${tint(color, ink === "shade" ? INK.shade : INK.fg)}" fill-rule="evenodd" ` +
         `fill-opacity="${ink === "shade" && color ? 0.35 : 1}"/>`
   );

@@ -22,8 +22,7 @@ const HEADERS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Cache-Control": "no-store",
 };
-const reply = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: HEADERS });
+const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
 
 const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result) => {
   let cached: { result: Result; at: number } | null = null;
@@ -160,8 +159,9 @@ Deno.serve(async (request) => {
   if (path === "/search") {
     try {
       const text = url.searchParams.get("text") ?? "";
-      return reply(search(text, await loadSearchRules(), (name, error) =>
-        console.error(`${name}: a search rule failed`, error)));
+      return reply(
+        search(text, await loadSearchRules(), (name, error) => console.error(`${name}: a search rule failed`, error)),
+      );
     } catch (error) {
       console.error("search", error);
       return reply({ detail: "Internal Server Error" }, 500);
@@ -172,22 +172,29 @@ Deno.serve(async (request) => {
   if (!name) return reply({ detail: "Not Found" }, 404);
 
   const amount = Number(url.searchParams.get("amount") ?? 10);
-  if (!Number.isInteger(amount) || amount < 1 || amount > MAX_AMOUNT)
+  if (!Number.isInteger(amount) || amount < 1 || amount > MAX_AMOUNT) {
     return reply({ detail: `amount must be from 1 to ${MAX_AMOUNT}` }, 422);
+  }
 
   try {
     const tricks = await loadTricks();
     const trick = tricks.get(name);
     if (trick?.hidden !== false) return reply({ detail: "Model not found" }, 404);
-    if (await isLockedFor(request, name, lockedTopics, isMember))
+    if (await isLockedFor(request, name, lockedTopics, isMember)) {
       return reply({ detail: "Practice and quizzes on this topic are for members" }, 402);
+    }
     const isElementary = url.searchParams.get("level") === "elementary";
-    if (isEstimate(trick))
+    if (isEstimate(trick)) {
       return reply({ problems: makeEstimateQuiz(name, amount, secureRandomInt, isElementary) });
+    }
     const canDraw = Number(url.searchParams.get("figures")) >= FIGURES;
     const makers = makersOf(tricks, name, canDraw, isElementary ? await loadLevelRows(name) : []);
-    const problems = generateQuiz(makers, amount, undefined, (error) =>
-      console.warn(`${name}: skipped one attempt`, error));
+    const problems = generateQuiz(
+      makers,
+      amount,
+      undefined,
+      (error) => console.warn(`${name}: skipped one attempt`, error),
+    );
     return reply({ problems });
   } catch (error) {
     console.error(name, error);

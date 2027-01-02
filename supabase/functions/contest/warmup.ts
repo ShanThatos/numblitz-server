@@ -68,20 +68,19 @@ const productPlus: Kind = (between) => {
   const [a, b, c] = [between(12, 29), between(4, 9), between(11, 89)];
   return [`${a} \\times ${b} + ${c}`, a * b + c];
 };
-const longSum =
-  (products: number, numbers: number, low: number, high: number): Kind => (between) => {
-    const terms = shuffle([
-      ...Array.from({ length: products }, (): [string, number] => {
-        const [a, b] = [between(low, high), between(low, high)];
-        return [`${a} \\times ${b}`, a * b];
-      }),
-      ...Array.from({ length: numbers }, (): [string, number] => {
-        const n = between(low, high);
-        return [`${n}`, n];
-      }),
-    ], between);
-    return [terms.map(([text]) => text).join(" + "), terms.reduce((sum, [, n]) => sum + n, 0)];
-  };
+const longSum = (products: number, numbers: number, low: number, high: number): Kind => (between) => {
+  const terms = shuffle([
+    ...Array.from({ length: products }, (): [string, number] => {
+      const [a, b] = [between(low, high), between(low, high)];
+      return [`${a} \\times ${b}`, a * b];
+    }),
+    ...Array.from({ length: numbers }, (): [string, number] => {
+      const n = between(low, high);
+      return [`${n}`, n];
+    }),
+  ], between);
+  return [terms.map(([text]) => text).join(" + "), terms.reduce((sum, [, n]) => sum + n, 0)];
+};
 const productsApart: Kind = (between) => {
   const [a, b, c, d] = [between(18, 39), between(12, 29), between(6, 17), between(4, 11)];
   return [`${a} \\times ${b} - ${c} \\times ${d}`, a * b - c * d];

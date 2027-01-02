@@ -2,9 +2,9 @@ import { HEADERS, readBody, Refusal, reply } from "../contest/http.ts";
 import type { Mailer } from "../contest/mail.ts";
 import type { Engine, Page } from "./library.ts";
 import { createPermission, type PermissionStore } from "./permission.ts";
-import { type Claude, askOnce } from "./anthropic.ts";
+import { askOnce, type Claude } from "./anthropic.ts";
 import { ModelError, type Order, type Photo } from "./model.ts";
-import { see as drawn, type See } from "./see.ts";
+import { type See, see as drawn } from "./see.ts";
 import { converse, keep, type Kept, type Message, recall, shorten, transcript } from "./talk.ts";
 
 const MOST_LETTERS = 4000;
@@ -66,8 +66,9 @@ const MODEL_WORDS = {
 const readPhoto = (value: unknown): Photo | undefined => {
   if (value === undefined || value === null) return undefined;
   const { type, data } = value as Record<string, unknown>;
-  if (typeof type !== "string" || !PHOTO_TYPES.includes(type) || typeof data !== "string")
+  if (typeof type !== "string" || !PHOTO_TYPES.includes(type) || typeof data !== "string") {
     throw new Refusal(422, "The photo can’t be read");
+  }
   if (data.length > MOST_PHOTO) throw new Refusal(422, "The photo is too large");
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Refusal(422, "The photo can’t be read");
   return { type, data };
@@ -165,17 +166,26 @@ export const createHandler = (
     const photo = kept?.photo ?? readPhoto(body.photo);
     if (!text && !photo) throw new Refusal(422, "Type something first");
     if (text.length > MOST_LETTERS) throw new Refusal(422, "This message is too long");
-    if (chat.messages.length >= MOST_MESSAGES)
+    if (chat.messages.length >= MOST_MESSAGES) {
       throw new Refusal(422, "This conversation is too long. Start a new one");
+    }
 
     const end = now() + MOST_MS;
     const timeLeft = () => Math.max(1000, end - now());
     if (user) {
       const { reached, most } = await store.count(user);
-      if (reached === "messages")
-        throw new Refusal(429, `You’ve reached today’s limit of ${most} messages. You can go on after midnight, Central Time`);
-      if (reached)
-        throw new Refusal(429, "The tutor has reached its limit for today, for everyone. It’s back after midnight, Central Time");
+      if (reached === "messages") {
+        throw new Refusal(
+          429,
+          `You’ve reached today’s limit of ${most} messages. You can go on after midnight, Central Time`,
+        );
+      }
+      if (reached) {
+        throw new Refusal(
+          429,
+          "The tutor has reached its limit for today, for everyone. It’s back after midnight, Central Time",
+        );
+      }
     }
 
     const asked: Message = { who: "student", text, ...(photo && { has_photo: true, ...(kept && { photo: kept.id }) }) };
@@ -189,7 +199,9 @@ export const createHandler = (
           console.error("the note wasn't read", error);
           return null;
         })
-        : typeof body.note === "string" ? body.note : null,
+        : typeof body.note === "string"
+        ? body.note
+        : null,
       store.pages(),
       recall(past, async (id) => {
         const found = user && id ? await store.photo(user, id) : null;
@@ -264,20 +276,23 @@ export const createHandler = (
         const waiting = saveWith({ ...asked, sent: new Date(now()).toISOString() });
         await (found ? store.save(user, waiting) : store.begin(user, waiting));
         saved = { ...asked };
-        if (kept)
+        if (kept) {
           await store.savePhoto(chat.id, kept.id, kept.photo).catch((error) => {
             console.error("the photo wasn't kept", error);
           });
+        }
       });
       await store.save(user, { id: chat.id, ...next });
-      if (note && await store.chat(user, chat.id))
+      if (note && await store.chat(user, chat.id)) {
         await store.saveNote(user, note).catch((error) => console.error("the note wasn't saved", error));
+      }
       return show({ id: chat.id, ...next }, await store.pages());
     } catch (error) {
-      if (saved)
+      if (saved) {
         await store.save(user, saveWith({ ...saved as Message, failed: true })).catch((error) => {
           console.error("a failure wasn't saved", error);
         });
+      }
       throw error;
     }
   };
@@ -286,9 +301,12 @@ export const createHandler = (
     const setup = isId(pass) ? await store.setupFor(pass) : null;
     if (!setup) return null;
     if (!["POST /try", "POST /ask"].includes(route) || !createModel) return null;
-    const { chat, model, teacher = model ?? setup.teacher, instructions = setup.instructions, ...body } = await request.json();
+    const { chat, model, teacher = model ?? setup.teacher, instructions = setup.instructions, ...body } = await request
+      .json();
     if (!(await store.mayTest())) throw new Refusal(429, "Today’s limit for tests is reached");
-    if (route === "POST /ask") return { answer: await askOnce(createModel(teacher, spendFor(null)), { ...body, instructions } as Order) };
+    if (route === "POST /ask") {
+      return { answer: await askOnce(createModel(teacher, spendFor(null)), { ...body, instructions } as Order) };
+    }
     return goOn(null, { ...setup, teacher, instructions }, chat ?? { messages: [] }, body);
   };
 

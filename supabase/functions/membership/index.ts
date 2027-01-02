@@ -12,9 +12,7 @@ Deno.serve(
   createHandler(
     createStore(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""),
     stripeKey ? createStripe(stripeKey) : null,
-    issuer && id && secret
-      ? createApple({ app: "com.shanthatos.numblitz", issuer, id, secret })
-      : null,
+    issuer && id && secret ? createApple({ app: "com.shanthatos.numblitz", issuer, id, secret }) : null,
     `${url}/functions/v1/membership/stripe`,
   ),
 );

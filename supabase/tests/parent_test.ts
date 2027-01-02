@@ -40,7 +40,15 @@ const setUp = () => {
   const codeOf = (mail: Mail) => /Your code is (\d{6})/.exec(mail.text)![1];
   const linkOf = (mail: Mail) => /\?(?:link|token)=(\S+)/.exec(mail.text)![1];
   return {
-    ...kept, parents, mails, mailbox, post, at, refused, codeOf, linkOf,
+    ...kept,
+    parents,
+    mails,
+    mailbox,
+    post,
+    at,
+    refused,
+    codeOf,
+    linkOf,
     wait: (ms: number) => void (time += ms),
     ask: (email = "mom@example.com") => parents.ask(post({ email }), ID),
     agree: async () => {
@@ -59,7 +67,14 @@ Deno.test("a new account waits until the parent's code comes", async () => {
   const { id, needs_code } = await ask();
   same(needs_code, true);
   same(mails[0].to, "mom@example.com");
-  same(await parents.state(ID), { state: "asked", email: "mom@example.com", waits: true, is_adult: false, id, needs_code: true });
+  same(await parents.state(ID), {
+    state: "asked",
+    email: "mom@example.com",
+    waits: true,
+    is_adult: false,
+    id,
+    needs_code: true,
+  });
   const code = codeOf(mails[0]);
   same(await refused(parents.enter(post({ id, code: code === "000000" ? "111111" : "000000" }), ID)), 422);
   same(await refused(parents.enter(post({ id, code }), "someone else")), 410);
@@ -78,11 +93,20 @@ Deno.test("the first email says what the law wants", async () => {
   const [{ text }] = mails;
   // 16 CFR 312.4(c)(1): where the address is from, that the yes is needed, what we save and why, who gets it,
   // that the tutor can be left out, the policy, how to say yes, and what happens without an answer.
-  for (const words of [
-    /maya@example\.com signed up/, /your email as their parent/, /need a parent’s permission/, /name, grade, sign-in email/,
-    /others see a first name and initial/, /Anthropic/, /turn the tutor off and keep everything else/,
-    /numblitz\.app\/privacy/, /parent\/allow\?token=/, /delete both email addresses within 7 days/,
-  ]) match(text, words);
+  for (
+    const words of [
+      /maya@example\.com signed up/,
+      /your email as their parent/,
+      /need a parent’s permission/,
+      /name, grade, sign-in email/,
+      /others see a first name and initial/,
+      /Anthropic/,
+      /turn the tutor off and keep everything else/,
+      /numblitz\.app\/privacy/,
+      /parent\/allow\?token=/,
+      /delete both email addresses within 7 days/,
+    ]
+  ) match(text, words);
   const old = setUp();
   old.accounts.set(ID, { email: "maya@example.com", made: 0 });
   await old.ask();
@@ -203,8 +227,9 @@ Deno.test("an older yes gets the same second email, which claims no more than th
 
 Deno.test("sends the second emails a few at a time, and leaves emails for codes", async () => {
   const { parents, mails, mailbox, older, links } = setUp();
-  for (let i = 0; i < 25; i++)
+  for (let i = 0; i < 25; i++) {
     older.push({ account_id: `x${i}`, email: `x${i}@b.co`, name: null, is_adult: false, agreed_to: "competitions" });
+  }
   await parents.sendConfirms();
   same(mails.length, 10);
   mailbox.today = 57;
@@ -226,6 +251,7 @@ Deno.test("a busy connection gets no more emails, and never learns whose parent 
   connection.isBusy = false;
   await agree();
   connection.isBusy = true;
-  for (const email of ["mom@example.com", "stranger@example.com"])
+  for (const email of ["mom@example.com", "stranger@example.com"]) {
     same(await refused(parents.sendLink(post({ email }))), 429);
+  }
 });

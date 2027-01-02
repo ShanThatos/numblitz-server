@@ -4,8 +4,7 @@ import { retry } from "../problems/retry.ts";
 import type { ApplePurchase, Gift, GroupCode, Payment, Store } from "./handler.ts";
 import type { Setup } from "./stripe.ts";
 
-const PAYMENTS =
-  "memberships?select=id,account_id,customer,checkout,subscription,status,paid_until,renews_at,ends_at";
+const PAYMENTS = "memberships?select=id,account_id,customer,checkout,subscription,status,paid_until,renews_at,ends_at";
 const PURCHASES = "apple_purchases?select=id,account_id,is_test,status,paid_until,renews_at,ends_at";
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
@@ -13,17 +12,13 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   const payment = (user: string) => readOne<Payment>(`${PAYMENTS}&account_id=eq.${user}`);
   /** Safe to repeat, because it leaves the same row. */
   const put = (path: string, body: unknown, resolution: "ignore" | "merge") =>
-    retry(async () =>
-      void (await send(path, { method: "POST", body, prefer: `resolution=${resolution}-duplicates` }))
-    );
+    retry(async () => void (await send(path, { method: "POST", body, prefer: `resolution=${resolution}-duplicates` })));
   const email = (address: string) => encodeURIComponent(address);
 
   return {
     userId,
     membership: async (user) => {
-      const response = await retry(() =>
-        send("rpc/membership_of", { method: "POST", body: { account: user } })
-      );
+      const response = await retry(() => send("rpc/membership_of", { method: "POST", body: { account: user } }));
       return ((await response.json()) as Membership[])[0];
     },
     payment,
@@ -43,8 +38,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     lostPayments: (count) => read<Payment>(`${PAYMENTS}&account_id=is.null&limit=${count}`),
     removePayment: (id) => remove(`memberships?id=eq.${id}`),
     applePurchase: (id) => readOne<ApplePurchase>(`${PURCHASES}&id=eq.${id}`),
-    applePurchases: (user) =>
-      read<ApplePurchase>(`${PURCHASES}&account_id=eq.${user}&order=renews_at.desc`),
+    applePurchases: (user) => read<ApplePurchase>(`${PURCHASES}&account_id=eq.${user}&order=renews_at.desc`),
     saveApplePurchase: (purchase) => put("apple_purchases?on_conflict=id", purchase, "merge"),
     lateApplePurchases: (now, count) =>
       read<ApplePurchase>(
@@ -57,9 +51,8 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         return ok;
       }),
     async payerEmail(user) {
-      const parent: string | null = await (await retry(() =>
-        send("rpc/parent_email_of", { method: "POST", body: { account: user } })
-      )).json();
+      const parent: string | null =
+        await (await retry(() => send("rpc/parent_email_of", { method: "POST", body: { account: user } }))).json();
       if (parent) return parent;
       return retry(async () => {
         const answer = await auth(`admin/users/${user}`);

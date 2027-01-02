@@ -22,16 +22,40 @@ const NO_ENGINE: Engine = {
 type Body = Parameters<Claude>[0];
 const PNG = { type: "image/png", data: "QUJD" };
 
-const messageOf = ({ tools, ...said }: { tools?: [name: string, input: object][] }) => ({
-  stop_reason: tools ? "tool_use" : "end_turn",
-  content: tools
-    ? tools.map(([name, input], i) => ({ type: "tool_use", id: `${name}${i}`, name, input }))
-    : [{ type: "text", text: JSON.stringify({ answer: "144", equations: [], show_drawing: false, page: "", new_chat: "", title: "Twelve squared", ...said }) }],
-}) as unknown as Awaited<ReturnType<Claude>>;
+const messageOf = ({ tools, ...said }: { tools?: [name: string, input: object][] }) =>
+  ({
+    stop_reason: tools ? "tool_use" : "end_turn",
+    content: tools ? tools.map(([name, input], i) => ({ type: "tool_use", id: `${name}${i}`, name, input })) : [{
+      type: "text",
+      text: JSON.stringify({
+        answer: "144",
+        equations: [],
+        show_drawing: false,
+        page: "",
+        new_chat: "",
+        title: "Twelve squared",
+        ...said,
+      }),
+    }],
+  }) as unknown as Awaited<ReturnType<Claude>>;
 
 const heard = (body: Body) => JSON.stringify(body.messages.at(-1));
 
-const start = (answers: unknown[], { most = 100, reached = "messages" as "messages" | "dollars", mayTest = true, engine = NO_ENGINE, hasKey = true, isBusy = false, see = () => Promise.resolve(PNG), now = Date.now, until = Promise.resolve(), access = {} as Record<string, Partial<Access>> } = {}) => {
+const start = (
+  answers: unknown[],
+  {
+    most = 100,
+    reached = "messages" as "messages" | "dollars",
+    mayTest = true,
+    engine = NO_ENGINE,
+    hasKey = true,
+    isBusy = false,
+    see = () => Promise.resolve(PNG),
+    now = Date.now,
+    until = Promise.resolve(),
+    access = {} as Record<string, Partial<Access>>,
+  } = {},
+) => {
   const orders: Body[] = [];
   const chats = new Map<string, Chat & { user: string }>();
   const notes = new Map<string, string>();
@@ -39,7 +63,10 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
   const spent: [string | null, number][] = [];
   let asked = 0;
   const mails: Mail[] = [];
-  const codes = new Map<string, { id: string; account_id: string; email: string; hash: string; sent_at: string; tries: number }>();
+  const codes = new Map<
+    string,
+    { id: string; account_id: string; email: string; hash: string; sent_at: string; tries: number }
+  >();
   const permissions = new Map<string, string>();
   const changed: [account: string, email: string][] = [];
   const deletable: string[] = [];
@@ -48,7 +75,10 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
     addCode: (code) => Promise.resolve(void codes.set(code.id, { ...code, tries: 0 })),
     forgetCode: (id) => Promise.resolve(void codes.delete(id)),
     codesSent: (account, email) =>
-      Promise.resolve([...codes.values()].filter((x) => x.account_id === account || x.email === email).map((x) => x.sent_at).reverse()),
+      Promise.resolve(
+        [...codes.values()].filter((x) => x.account_id === account || x.email === email).map((x) => x.sent_at)
+          .reverse(),
+      ),
     tryCode: (account, id) => {
       const code = codes.get(id);
       return Promise.resolve(code?.account_id === account && code.tries++ < 5 ? code : null);
@@ -83,11 +113,15 @@ const start = (answers: unknown[], { most = 100, reached = "messages" as "messag
       return Promise.resolve(void chats.set(chat.id, { ...structuredClone(chat), user }));
     },
     save: (user, chat) => {
-      if (chats.get(chat.id)?.user === user) chats.set(chat.id, { ...chats.get(chat.id)!, ...structuredClone(chat), user });
+      if (chats.get(chat.id)?.user === user) {
+        chats.set(chat.id, { ...chats.get(chat.id)!, ...structuredClone(chat), user });
+      }
       return Promise.resolve();
     },
     chats: (user) =>
-      Promise.resolve([...chats.values()].filter((x) => x.user === user).map(({ id, title }) => ({ id, title, updated_at: "" }))),
+      Promise.resolve(
+        [...chats.values()].filter((x) => x.user === user).map(({ id, title }) => ({ id, title, updated_at: "" })),
+      ),
     photo: (user, id) => {
       const found = photos.get(id);
       return Promise.resolve(found && chats.get(found.chat)?.user === user ? found.photo : null);
@@ -156,7 +190,12 @@ Deno.test("asks our solution engine and reads our pages", async () => {
     steps: (_, __, answer) => Promise.resolve(answer === "144" ? "From the engine" : null),
   };
   const { send, orders } = start([
-    { tools: [["worked_steps", { problem: "12 x 12", answer: "144" }], ["worked_steps", { problem: "12 x 12", answer: "142" }]] },
+    {
+      tools: [["worked_steps", { problem: "12 x 12", answer: "144" }], ["worked_steps", {
+        problem: "12 x 12",
+        answer: "142",
+      }]],
+    },
     { tools: [["read_page", { name: "squares" }], ["read_page", { name: "secret" }]] },
     { ...SAID, page: "squares" },
   ], { engine });
@@ -259,7 +298,10 @@ Deno.test("keeps a note about a student from one chat to the next", async () => 
 Deno.test("clears everything at once, also while an answer is on its way", async () => {
   let done = () => {};
   const until = new Promise<void>((resolve) => done = resolve);
-  const { send, chats, notes, mails, permissions } = start([{ ...SAID, note: "Knows squares." }], { until, access: { [OWNER]: { name: "Maya" } } });
+  const { send, chats, notes, mails, permissions } = start([{ ...SAID, note: "Knows squares." }], {
+    until,
+    access: { [OWNER]: { name: "Maya" } },
+  });
   notes.set(OWNER, "Knows cubes.");
   chats.set(CHILD, { id: CHILD, title: "Someone else's", messages: [], user: "other" });
   same((await send("/clear/code", {}, null)).status, 401);
@@ -267,7 +309,9 @@ Deno.test("clears everything at once, also while an answer is on its way", async
   permissions.set(OWNER, "parent@x.test");
   const { id, email } = (await send("/clear/code", { email: "child@x.test" })).body;
   same([email, mails[0].to], ["parent@x.test", "parent@x.test"]);
-  for (const words of ["Maya", "all chats", "photos", "can't be undone", "nothing is deleted"]) ok(mails[0].text.includes(words), words);
+  for (const words of ["Maya", "all chats", "photos", "can't be undone", "nothing is deleted"]) {
+    ok(mails[0].text.includes(words), words);
+  }
   const code = mails[0].subject.slice(0, 6);
   const answer = send("/say", { text: "12 x 12", photo: PHOTO });
   while (chats.size < 2) await new Promise((next) => setTimeout(next));
@@ -366,7 +410,9 @@ Deno.test("looks at a photo again each time, which is saved only once", async ()
   await send("/say", { chat: id, text: "ok" });
   same(orders[1].messages[0], orders[0].messages[0]);
   ok(JSON.stringify(orders[1].messages[0]).includes(PHOTO.data));
-  chats.get(id)!.talk = JSON.parse(JSON.stringify(chats.get(id)!.talk).replace(/("type":"photo","id":")[^"]+/, "$1gone"));
+  chats.get(id)!.talk = JSON.parse(
+    JSON.stringify(chats.get(id)!.talk).replace(/("type":"photo","id":")[^"]+/, "$1gone"),
+  );
   await send("/say", { chat: id, text: "ok" });
   ok(JSON.stringify(orders[2].messages[0]).includes("wasn't kept"));
 });
@@ -384,7 +430,9 @@ Deno.test("goes on with a conversation from before, and with a message that got 
   old.chats.set(id, chats.get(id)!);
   await old.send("/say", { chat: id, text: "third" });
   same(old.orders[0].messages.length, 1);
-  for (const words of ["STUDENT: 12 x 12", `YOU: ${SAID.say.replaceAll("\\", "\\\\")}`, "third"]) ok(heard(old.orders[0]).includes(words), words);
+  for (const words of ["STUDENT: 12 x 12", `YOU: ${SAID.say.replaceAll("\\", "\\\\")}`, "third"]) {
+    ok(heard(old.orders[0]).includes(words), words);
+  }
 });
 
 Deno.test("with a pass, the tutor can be tried without saving", async () => {
@@ -425,7 +473,12 @@ Deno.test("tests count apart from what people use", async () => {
 });
 
 Deno.test("knows what an answer cost", () => {
-  const usage = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 9_000, cache_creation_input_tokens: 0 };
+  const usage = {
+    input_tokens: 1000,
+    output_tokens: 100,
+    cache_read_input_tokens: 9_000,
+    cache_creation_input_tokens: 0,
+  };
   same(costOf("claude-haiku-5-5", usage).toFixed(6), "0.000240");
   same(costOf("someone/new", usage).toFixed(6), "0.003900");
 });
@@ -438,7 +491,16 @@ Deno.test("marks digits in the way that the app can draw", () => {
 
 Deno.test("reads a page as plain text", () => {
   same(
-    lessonText({ idea: "Share.", sections: [{ label: "Mean", formula: ["$m$"], problem: "$1, 3$", steps: [{ do: "Add.", math: ["$4$"] }], answer: "$2$" }] }),
+    lessonText({
+      idea: "Share.",
+      sections: [{
+        label: "Mean",
+        formula: ["$m$"],
+        problem: "$1, 3$",
+        steps: [{ do: "Add.", math: ["$4$"] }],
+        answer: "$2$",
+      }],
+    }),
     "Share.\n## Mean\nFormula: $m$\nExample: $1, 3$\n1. Add. $4$\nAnswer: $2$",
   );
 });
@@ -459,7 +521,10 @@ Deno.test("keeps a message while the tutor thinks, and after it failed", async (
   const busy = new ModelError("busy", "");
   let isLate = false;
   const { promise: until, resolve: think } = Promise.withResolvers<void>();
-  const { send, chats, orders } = start([SAID, busy, busy, SAID, busy, busy, SAID], { until, now: () => Date.now() + (isLate ? 200_000 : 0) });
+  const { send, chats, orders } = start([SAID, busy, busy, SAID, busy, busy, SAID], {
+    until,
+    now: () => Date.now() + (isLate ? 200_000 : 0),
+  });
   const id = crypto.randomUUID(), text = "12 x 12";
   const photo = { type: "image/jpeg", data: btoa("large") };
   const saying = send("/say", { id, text, photo });
@@ -481,7 +546,11 @@ Deno.test("keeps a message while the tutor thinks, and after it failed", async (
   const again = (await send("/say", { chat: id, text: "120" })).body.messages;
   same(again.slice(2), [{ who: "student", text: "120" }, { who: "tutor", text: SAID.say }]);
   await send("/say", { chat: id, text: "130" });
-  same((await send("/say", { chat: id, text: "or 140" })).body.messages.slice(4).map((x: { text: string }) => x.text), ["130", "or 140", SAID.say]);
+  same((await send("/say", { chat: id, text: "or 140" })).body.messages.slice(4).map((x: { text: string }) => x.text), [
+    "130",
+    "or 140",
+    SAID.say,
+  ]);
 
   chats.get(id)!.messages.push({ who: "student", text: "144", sent: new Date().toISOString() });
   same((await send(`?chat=${id}`)).body.chat.messages.at(-1).waiting, true);
@@ -501,10 +570,12 @@ Deno.test("a conversation that was deleted while the tutor thinks stays away", a
 });
 
 Deno.test("compares answers", () => {
-  for (const [a, b] of [["$\\frac{1}{2}$", ".5"], ["1,200", "1200"], ["36\\%", "36"], ["$x + 1$", "x+1"]])
+  for (const [a, b] of [["$\\frac{1}{2}$", ".5"], ["1,200", "1200"], ["36\\%", "36"], ["$x + 1$", "x+1"]]) {
     ok(isSameAnswer(a, b), `${a} is ${b}`);
-  for (const [a, b] of [["12", "120"], ["1/2", "1/3"], ["-4", "4"], ["x+1", "x+2"]])
+  }
+  for (const [a, b] of [["12", "120"], ["1/2", "1/3"], ["-4", "4"], ["x+1", "x+2"]]) {
     ok(!isSameAnswer(a, b), `${a} isn't ${b}`);
+  }
 });
 
 Deno.test("notices an answer that is given away", () => {
@@ -554,12 +625,33 @@ Deno.test("puts labels where nothing else is", () => {
 });
 
 Deno.test("draws a repeated thing once, in its last color", () => {
-  same(drawn("line (0, 0), (1, 1)", "red line (0, 0), (1, 1)"), [{ type: "line", points: [[0, 0], [1, 1]], color: "red" }]);
+  same(drawn("line (0, 0), (1, 1)", "red line (0, 0), (1, 1)"), [{
+    type: "line",
+    points: [[0, 0], [1, 1]],
+    color: "red",
+  }]);
 });
 
 Deno.test("draws graphs and clocks", () => {
   const texts = (...lines: string[]) => wordsIn(draw({ about: "", lines })).split("\n");
-  same(texts("plane 0, 30, 0, 20"), ["5", "10", "15", "20", "25", "30", "2", "4", "6", "8", "10", "12", "14", "16", "18", "20"]);
+  same(texts("plane 0, 30, 0, 20"), [
+    "5",
+    "10",
+    "15",
+    "20",
+    "25",
+    "30",
+    "2",
+    "4",
+    "6",
+    "8",
+    "10",
+    "12",
+    "14",
+    "16",
+    "18",
+    "20",
+  ]);
   same(texts("clock (0, 0), 5, 3, 40").length, 12);
   const items = drawn("plane 0, 60, 0, 400", "red line (0, 0), (60, 400)");
   const last = items.at(-1);
@@ -567,7 +659,14 @@ Deno.test("draws graphs and clocks", () => {
 });
 
 Deno.test("says what is wrong with a drawing", () => {
-  const broken = ["line (0, 0)", "cat (0, 0)", "line p, q", "x = sqrt(0 - 1)", 'text (0, 0), "' + "x".repeat(50) + '"', "a = 1"];
+  const broken = [
+    "line (0, 0)",
+    "cat (0, 0)",
+    "line p, q",
+    "x = sqrt(0 - 1)",
+    'text (0, 0), "' + "x".repeat(50) + '"',
+    "a = 1",
+  ];
   for (const line of broken) {
     try {
       drawn(line);
@@ -608,7 +707,10 @@ Deno.test("keeps a photo as large as the model gets it, for its own account, wit
   }
   // Safari puts a part with data into every picture that it draws. Only that part goes.
   const part = (marker: number, words: string) => `\xff${String.fromCharCode(marker, 0, words.length + 2)}${words}`;
-  const jpeg = (...parts: string[]) => ({ type: "image/jpeg", data: btoa(`\xff\xd8${parts.join("")}\xff\xda\xff\xe1 picture`) });
+  const jpeg = (...parts: string[]) => ({
+    type: "image/jpeg",
+    data: btoa(`\xff\xd8${parts.join("")}\xff\xda\xff\xe1 picture`),
+  });
   const safari = jpeg(part(0xe0, "JFIF\0"), part(0xe1, "Exif\0\0size"), part(0xfe, "me"), part(0xe2, "ICC_PROFILE\0"));
   const said = (await send("/say", { chat: body.id, text: "and", photo: safari })).body.messages.at(-2);
   same((await send(`/photo?id=${said.photo}`)).body, jpeg(part(0xe0, "JFIF\0"), part(0xe2, "ICC_PROFILE\0")));
@@ -620,31 +722,63 @@ Deno.test("mends drawings that would mislead", () => {
   const bar = draw({ about: "", lines: ["b = cells(0, 0, 5, 1, 1, 1)", "red shaded b[0:2]"] });
   same(bar.items.filter((x) => x.type === "outline").length, 5);
   const [a, m, b] = [[0, 0], [2, 0], [2, 3]];
-  const corner = draw({ about: "", lines: ["line (0, 0), (2, 0), (2, 3)", "corner (2, 0), (2, 3), (0, 0)"] }).items.find((x) => x.type === "corner");
+  const corner = draw({ about: "", lines: ["line (0, 0), (2, 0), (2, 3)", "corner (2, 0), (2, 3), (0, 0)"] }).items
+    .find((x) => x.type === "corner");
   same(corner, { type: "corner", points: [b, m, a] });
   same(draw({ about: "", lines: ["line (0, 0), (2, 1)", "corner (0, 0), (2, 1), (5, 5)"] }).items.length, 1);
-  const labels = ['line (0, 0), (4, 0)', 'name (0, 0), "$\\theta/2$"', 'name (4, 0), "$\\\\theta$"'];
-  same(draw({ about: "", lines: labels }).items.flatMap((x) => "text" in x ? [x.text] : []), ["$\\theta/2$", "$\\theta$"]);
-  same(draw({ about: "", lines: ['dot (0, 0)', 'name (0, 0), "20^20"'] }).items.flatMap((x) => "text" in x ? [x.text] : []), ["$20^{20}$"]);
-  const written = (text: string) => draw({ about: "", lines: ["dot (0, 0)", `name (0, 0), "${text}"`] }).items.flatMap((x) => "text" in x ? [x.text] : []);
-  same(["5t+7 > 0", "$a < b$", "$\\\\\\\\frac{\\\\\\\\sqrt{3}}{2}$"].flatMap(written), ["$5t+7 > 0$", "$a < b$", "$\\frac{\\sqrt{3}}{2}$"]);
+  const labels = ["line (0, 0), (4, 0)", 'name (0, 0), "$\\theta/2$"', 'name (4, 0), "$\\\\theta$"'];
+  same(draw({ about: "", lines: labels }).items.flatMap((x) => "text" in x ? [x.text] : []), [
+    "$\\theta/2$",
+    "$\\theta$",
+  ]);
+  same(
+    draw({ about: "", lines: ["dot (0, 0)", 'name (0, 0), "20^20"'] }).items.flatMap((x) =>
+      "text" in x ? [x.text] : []
+    ),
+    ["$20^{20}$"],
+  );
+  const written = (text: string) =>
+    draw({ about: "", lines: ["dot (0, 0)", `name (0, 0), "${text}"`] }).items.flatMap((x) =>
+      "text" in x ? [x.text] : []
+    );
+  same(["5t+7 > 0", "$a < b$", "$\\\\\\\\frac{\\\\\\\\sqrt{3}}{2}$"].flatMap(written), [
+    "$5t+7 > 0$",
+    "$a < b$",
+    "$\\frac{\\sqrt{3}}{2}$",
+  ]);
   throws(() => draw({ about: "", lines: ['text (0, 0), "only words"'] }));
-  const cell = draw({ about: "", lines: ["outline box(0, 0, 1, 1), box(1, 0, 1, 1)", 'text (1.5, 0.5), "1050"'] }).items.find((x) => x.type === "text");
+  const cell = draw({ about: "", lines: ["outline box(0, 0, 1, 1), box(1, 0, 1, 1)", 'text (1.5, 0.5), "1050"'] }).items
+    .find((x) => x.type === "text");
   same(cell?.at, [1.5, 0.5]);
-  same(draw({ about: "", lines: ["dot (0, 0)", 'text (2, 2), "3 red"', 'text (2, 2), "2 red"'] }).items.flatMap((x) => "text" in x ? [x.text] : []), ["2 red"]);
+  same(
+    draw({ about: "", lines: ["dot (0, 0)", 'text (2, 2), "3 red"', 'text (2, 2), "2 red"'] }).items.flatMap((x) =>
+      "text" in x ? [x.text] : []
+    ),
+    ["2 red"],
+  );
   same(draw({ about: "", lines: ["dot (0, 0), (1, 0)", "crossed (1, 0)"] }).items.length, 4);
 });
 
 Deno.test("writes a label once, though the model repeats it nearby", () => {
   const figure = draw({
     about: "Two circles",
-    lines: ["circle (0, 0), 3", "circle (3, 0), 3", 'text (1.5, 0), "both 7"', 'text (1.5, -1), "7 both"', 'text (-1.5, 0), "7"', 'text (1.5, 1), "7"'],
+    lines: [
+      "circle (0, 0), 3",
+      "circle (3, 0), 3",
+      'text (1.5, 0), "both 7"',
+      'text (1.5, -1), "7 both"',
+      'text (-1.5, 0), "7"',
+      'text (1.5, 1), "7"',
+    ],
   });
   same(figure.items.flatMap((x) => "text" in x ? [x.text] : []).sort(), ["7", "7", "7 both"]);
 });
 
 Deno.test("draws a number line, whose numbers give nothing away", () => {
-  const range = { about: "A range", lines: ["numberline -2, 11", "ring (3, 0)", "red thick (3, 0), (9, 0)", 'name (3, 0), "start"'] };
+  const range = {
+    about: "A range",
+    lines: ["numberline -2, 11", "ring (3, 0)", "red thick (3, 0), (9, 0)", 'name (3, 0), "start"'],
+  };
   same(wordsIn(draw(range)).split("\n").includes("8"), true);
   same(labelsIn(range), "A range\nstart");
   same(labelsIn({ about: "Only a line", lines: ["numberline 0, 10"] }), "Only a line");
@@ -656,7 +790,13 @@ Deno.test("puts back backslashes that a model forgot", () => {
 
 Deno.test("without a good pass there is nothing to look after", async () => {
   const { send, orders } = start([SAID]);
-  for (const [user, pass, status] of [[OWNER, undefined, 404], [null, undefined, 401], [OWNER, "x", 404], [null, crypto.randomUUID(), 404]] as const) {
+  for (
+    const [user, pass, status] of [[OWNER, undefined, 404], [null, undefined, 401], [OWNER, "x", 404], [
+      null,
+      crypto.randomUUID(),
+      404,
+    ]] as const
+  ) {
     same((await send("/try", { text: "12 x 12" }, user, pass)).status, status);
   }
   same((await send("", undefined, OWNER, PASS)).status, 404);
@@ -685,7 +825,10 @@ Deno.test("a member gets in with a parent's yes", async () => {
 Deno.test("a tutor that a parent had turned off stays closed", async () => {
   const { send, mails, orders } = start([], { access: { [CHILD]: { access: "off", parent_email: "parent@x.test" } } });
   same((await send("", undefined, CHILD)).body, {
-    access: "permission", parent_email: null, name: null, is_off: true,
+    access: "permission",
+    parent_email: null,
+    name: null,
+    is_off: true,
   });
   const asks: [string, object?][] = [
     ["/say", { text: "12 x 12" }],
@@ -731,9 +874,19 @@ const reasonOf = (promise: Promise<unknown>) =>
   promise.then(() => "worked", (error) => error instanceof ModelError ? error.reason : "other");
 
 Deno.test("asks Claude directly", async () => {
-  const usage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 0 };
+  const usage = {
+    input_tokens: 1000,
+    output_tokens: 200,
+    cache_read_input_tokens: 10_000,
+    cache_creation_input_tokens: 0,
+  };
   const answer = (stop_reason: string, text = '{"say":"Hi"}') => ({
-    id: "msg", type: "message", role: "assistant", model: "claude-sonnet-5-6", stop_reason, usage,
+    id: "msg",
+    type: "message",
+    role: "assistant",
+    model: "claude-sonnet-5-6",
+    stop_reason,
+    usage,
     content: [{ type: "thinking", thinking: "", signature: "" }, { type: "text", text }],
   });
   const claude = (status: number, body: object, spend?: (dollars: number) => Promise<void>) => {
@@ -753,7 +906,10 @@ Deno.test("asks Claude directly", async () => {
   same(spent, [costOf("claude-sonnet-5-6", usage)]);
   same(spent[0].toFixed(4), "0.0050");
   same(await reasonOf(askOnce(claude(200, answer("refusal")).model, ORDER)), "failed");
-  same(await reasonOf(askOnce(claude(400, { error: { message: "credit balance is too low" } }).model, ORDER)), "refused");
+  same(
+    await reasonOf(askOnce(claude(400, { error: { message: "credit balance is too low" } }).model, ORDER)),
+    "refused",
+  );
   same(await reasonOf(askOnce(claude(429, {}).model, ORDER)), "busy");
 });
 
@@ -775,8 +931,12 @@ Deno.test("draws the picture that the app shows", () => {
 });
 
 Deno.test("sends no code to a connection that asked for too many", async () => {
-  const { send, mails } = start([], { isBusy: true, access: { [CHILD]: { access: "member", parent_email: "parent@x.test" } } });
-  for (const [path, body] of [["/delete/code", {}], ["/parent/code", { email: "new@x.test" }]] as const)
+  const { send, mails } = start([], {
+    isBusy: true,
+    access: { [CHILD]: { access: "member", parent_email: "parent@x.test" } },
+  });
+  for (const [path, body] of [["/delete/code", {}], ["/parent/code", { email: "new@x.test" }]] as const) {
     same((await send(path, body, CHILD)).status, 429);
+  }
   same(mails, []);
 });

@@ -40,8 +40,7 @@ const MOST_PRINTS = 200;
 /** How many printed tests a new contest keeps clear of. With more, it would run out of problems. */
 const MOST_PRINTED = 10;
 
-const CONTEST =
-  "id,title,subject:event,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
+const CONTEST = "id,title,subject:event,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
 
 const QUIZ = "id,account_id,topics,level,shuffled";
 const QUIZ_ENTRY = `custom_quiz_entries?select=id,questions,answers,finished_at,quiz:custom_quizzes(${QUIZ})`;
@@ -68,8 +67,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     userId,
     mayEmail,
     contest: (id) => readOne<Contest>(`contests?select=${CONTEST}&id=eq.${id}`),
-    contests: () =>
-      read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
+    contests: () => read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),
     saveStudent: (user, { name, grade }) =>
       retry(async () =>
@@ -118,8 +116,9 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         const answer = await auth(`admin/users/${account_id}`, undefined, "DELETE");
         await answer.body?.cancel();
         // 404: an earlier try deleted it, but its answer got lost.
-        if (!answer.ok && answer.status !== 404)
+        if (!answer.ok && answer.status !== 404) {
           throw new Error(`deleting an account: ${answer.status}`);
+        }
       });
     },
     async accountWith(email) {
@@ -195,9 +194,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     entryOf: (contest, student) =>
       readOne<Entry>(`tournament_entries?contest_id=eq.${contest}&student_id=eq.${student}`),
     membership: async (user) => {
-      const response = await retry(() =>
-        send("rpc/membership_of", { method: "POST", body: { account: user } })
-      );
+      const response = await retry(() => send("rpc/membership_of", { method: "POST", body: { account: user } }));
       return ((await response.json()) as Membership[])[0];
     },
     async useAccessCode(user, code) {
@@ -239,8 +236,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         `contests?select=questions&event=eq.${subject}&level=eq.${level}&questions=not.is.null` +
           `&order=opens_at.desc&limit=${count}`,
       )).map(({ questions }) => questions),
-    saveQuestions: (contest, questions) =>
-      change(`contests?id=eq.${contest}&questions=is.null`, { questions }),
+    saveQuestions: (contest, questions) => change(`contests?id=eq.${contest}&questions=is.null`, { questions }),
     questions: async (contest) =>
       (await readOne<{ questions: Question[] | null }>(`contests?select=questions&id=eq.${contest}`))
         ?.questions ?? null,
@@ -283,8 +279,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     finish: (entry, work, result) =>
       change(`tournament_entries?id=eq.${entry}&finished_at=is.null`, { ...work, ...result }),
-    unfinished: (contest) =>
-      read<Entry>(`tournament_entries?contest_id=eq.${contest}&finished_at=is.null`),
+    unfinished: (contest) => read<Entry>(`tournament_entries?contest_id=eq.${contest}&finished_at=is.null`),
     ranked: (contest) =>
       read<RankedEntry>(
         "tournament_entries?select=score,missed,correct,grade,student:tournament_students(account_id,name,grade)" +
@@ -310,15 +305,16 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         tricks.map(({ name }) => [name, methodsOf(byName, name, titles.get(name))]),
       );
     },
-    trickNames: async () =>
-      (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
+    trickNames: async () => (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
     printsOf: (user) =>
       read<PrintSummary>(
         `printed_tests?select=id,subject,level,created_at,topics,shuffled,length&account_id=eq.${user}&order=created_at.desc&limit=${MOST_PRINTS}`,
       ),
     tricks: async () =>
       new Map(
-        (await readAll<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden&order=name"))
+        (await readAll<Trick & { hidden: boolean }>(
+          "mathgen_models?select=name,code,format,units,rtl,hidden&order=name",
+        ))
           .map((trick) => [trick.name, trick]),
       ),
     levelRows: (tricks) => read<LevelRow>(`${LEVEL_ROWS}&trick=in.(${tricks.join()})`),
@@ -373,7 +369,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       );
       return ((await response.json()) as unknown[]).length > 0;
     },
-    finishQuiz: (entry, result) =>
-      change(`custom_quiz_entries?id=eq.${entry}&finished_at=is.null`, result),
+    finishQuiz: (entry, result) => change(`custom_quiz_entries?id=eq.${entry}&finished_at=is.null`, result),
   };
 };

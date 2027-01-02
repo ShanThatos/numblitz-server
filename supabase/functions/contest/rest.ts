@@ -27,23 +27,21 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok)
+    if (!response.ok) {
       throw new RequestError(
         response.status,
         `${method} ${path.split("?")[0]}: ${response.status} ${await response.text()}`,
       );
+    }
     return response;
   };
-  const read = <Row>(path: string) =>
-    retry(async () => (await (await send(path)).json()) as Row[]);
+  const read = <Row>(path: string) => retry(async () => (await (await send(path)).json()) as Row[]);
   const readAll = <Row>(path: string) => readPages<Row>(path, read);
   const readOne = async <Row>(path: string) => (await read<Row>(path)).at(0) ?? null;
   /** Safe to repeat, because it sets the same values again. */
-  const change = (path: string, body: unknown) =>
-    retry(async () => void (await send(path, { method: "PATCH", body })));
+  const change = (path: string, body: unknown) => retry(async () => void (await send(path, { method: "PATCH", body })));
 
-  const remove = (path: string) =>
-    retry(async () => void (await send(path, { method: "DELETE" })));
+  const remove = (path: string) => retry(async () => void (await send(path, { method: "DELETE" })));
   const auth = (path: string, body?: unknown, method = body ? "POST" : "GET") =>
     fetch(`${supabaseUrl}/auth/v1/${path}`, {
       method,

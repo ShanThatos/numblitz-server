@@ -4,14 +4,14 @@ import {
   equal,
   fromJson,
   GLOBALS,
-  type Json,
   isList,
   iterate,
+  type Json,
   newVars,
+  type Scope,
   show,
   toJson,
   truthy,
-  type Scope,
   type Value,
 } from "./language.ts";
 import { compileAbout, compileDraw, type Draft as FigureDraft, type Figure, finishFigure } from "./figure.ts";
@@ -19,16 +19,7 @@ import { Num } from "./number.ts";
 import type { Part } from "./question.ts";
 import { type RandomInt, secureRandomInt } from "./random.ts";
 import { compilePattern, matches, namesIn, type Pattern } from "./search.ts";
-import {
-  compileLines,
-  compileVar,
-  type Line,
-  readLines,
-  runLines,
-  type Source,
-  type Solution,
-  tidy,
-} from "./ways.ts";
+import { compileLines, compileVar, type Line, readLines, runLines, type Solution, type Source, tidy } from "./ways.ts";
 
 export interface Trick {
   name: string;
@@ -98,12 +89,12 @@ const FREE_FORMATS = ["auto", "decimal", "fraction", "mixed"];
 const takesAnyForm = (trickFormat: string, { format, units }: Draft) =>
   FREE_FORMATS.includes(trickFormat) && format !== "money" && !units.startsWith("(");
 
-const asChoices = (v: Value) =>
-  [...(isList(v) ? iterate(v) : [v])].map((x) => `$${show(x)}$`);
+const asChoices = (v: Value) => [...(isList(v) ? iterate(v) : [v])].map((x) => `$${show(x)}$`);
 
 const needsChoices = (draft: Draft) => {
-  if (draft.format !== "multiplechoice")
+  if (draft.format !== "multiplechoice") {
     throw new Error("choices only work in multiple choice tricks");
+  }
 };
 
 const DIRECTIVES: Record<string, (text: string) => Directive> = {
@@ -148,8 +139,9 @@ const DIRECTIVES: Record<string, (text: string) => Directive> = {
     return (scope, draft) => {
       needsChoices(draft);
       const n = count(scope);
-      if (!(n instanceof Num) || n.toInt() < 2 || n.toInt() > 5)
+      if (!(n instanceof Num) || n.toInt() < 2 || n.toInt() > 5) {
         throw new Error("@numchoices must be from 2 to 5");
+      }
       draft.numChoices = n.toInt();
     };
   },
@@ -164,8 +156,9 @@ const DIRECTIVES: Record<string, (text: string) => Directive> = {
     const key = compileExpression(text);
     return (scope, draft) => {
       const value = key(scope);
-      if (!Array.isArray(value) || value.length < 2 || typeof value[0] !== "string")
+      if (!Array.isArray(value) || value.length < 2 || typeof value[0] !== "string") {
         throw new Error("@key must be a list that starts with a name");
+      }
       draft.key = value;
     };
   },
@@ -294,9 +287,10 @@ const compileTrick = (code: string): Compiled => {
   if (middle.some(isAsking)) throw new Error("the question must stand above @read and @given");
 
   const ways: { fits: string; lines: Source[] }[] = [];
-  for (const line of lines.slice(end).filter(({ name }) => name !== "wrong"))
+  for (const line of lines.slice(end).filter(({ name }) => name !== "wrong")) {
     if (line.name === "way") ways.push({ fits: line.text, lines: [] });
     else ways[ways.length - 1].lines.push(line);
+  }
   return {
     pick: compileDirectives(lines.slice(0, start)),
     reads: middle.filter(({ name }) => HANDS_OVER.includes(name)).map(({ name, text }) =>
@@ -309,9 +303,7 @@ const compileTrick = (code: string): Compiled => {
       fits: fits ? compileExpression(fits) : null,
       lines: compileLines(lines),
     })),
-    wrong: lines.slice(end).filter(({ name }) => name === "wrong").map(({ text }) =>
-      compileExpression(text)
-    ),
+    wrong: lines.slice(end).filter(({ name }) => name === "wrong").map(({ text }) => compileExpression(text)),
   };
 };
 
@@ -348,13 +340,10 @@ const scopeOf = (numbers: Names): Scope => ({
   random: noRandom,
 });
 
-const run = (lines: Directive[], scope: Scope, draft: Draft) =>
-  lines.every((line) => line(scope, draft) !== false);
+const run = (lines: Directive[], scope: Scope, draft: Draft) => lines.every((line) => line(scope, draft) !== false);
 
 const isFixed = ({ others }: Read, numbers: Names) =>
-  others.every(({ name, fixed }) =>
-    fixed === undefined || numbers[name] !== undefined && equal(numbers[name], fixed)
-  );
+  others.every(({ name, fixed }) => fixed === undefined || numbers[name] !== undefined && equal(numbers[name], fixed));
 
 const readOthers = (others: Read["others"], text: Names): Names => {
   const { vars } = scopeOf(text);
@@ -395,8 +384,9 @@ const placeChoices = (draft: Draft, random: RandomInt) => {
 
   const { order } = draft;
   if (order) {
-    if (choices.some((x) => !order.includes(x)))
+    if (choices.some((x) => !order.includes(x))) {
       throw new Error("a choice is missing from @order");
+    }
     choices = order.filter((x) => choices.includes(x));
   }
   draft.choices = choices;
@@ -480,7 +470,7 @@ export function* readNumbers(trick: Trick, find: (pattern: Pattern) => Iterable<
     const found = typeof text.question === "string" && readText(text.question);
     if (found) yield { ...text, ...found };
   }
-  for (const { pattern, others } of reads)
+  for (const { pattern, others } of reads) {
     for (const found of pattern ? find(pattern) : []) {
       let rest: Names;
       try {
@@ -490,6 +480,7 @@ export function* readNumbers(trick: Trick, find: (pattern: Pattern) => Iterable<
       }
       yield { ...found, ...rest };
     }
+  }
 }
 
 export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIterator<Names> {
@@ -510,8 +501,9 @@ export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIt
     return value;
   };
   const missing = read.others.filter(({ name }) => numbers[name] === undefined);
-  for (const names of matches(read.pattern, fill(read.pattern), {}))
+  for (const names of matches(read.pattern, fill(read.pattern), {})) {
     yield { ...numbers, ...names, ...readOthers(missing, { ...text, ...numbers, ...names }) };
+  }
 }
 
 export const hasFigure = ({ code }: Trick) => /^\s*@draw\s/m.test(code);
@@ -536,15 +528,18 @@ export const solveFrom = (
     }
   });
   if (!scopes.length) return undefined;
-  if (test !== "choices" && scopes.some((scope) => plain.some((isPlain) => truthy(isPlain(scope)))))
+  if (test !== "choices" && scopes.some((scope) => plain.some((isPlain) => truthy(isPlain(scope))))) {
     return null;
-  for (const { fits, lines } of ways)
+  }
+  for (const { fits, lines } of ways) {
     for (const { vars } of scopes) {
       const scope: Scope = { vars: newVars(vars), random: noRandom };
       const solutions: Solution[] = [];
-      if ((!fits || truthy(fits(scope))) && runLines(lines, scope, solutions))
+      if ((!fits || truthy(fits(scope))) && runLines(lines, scope, solutions)) {
         return tidy(solutions, title);
+      }
     }
+  }
   return null;
 };
 
