@@ -25,6 +25,7 @@ This file and those in the folders say how to work here. The business rules, suc
 - The parts of geometry topics with a drawing are hidden tricks named `test_drawn_…` in their `@group`.
 - Both engines must understand the same tricks. `supabase/tests` checks that they make the same problems. The Python engine skips `@read`, `@given`, `@text`, `@plain`, `@draw`, `@drawing` and everything from the first `@way` on, because it solves nothing. Its variables can't have the name of a Python keyword, such as `from`.
 - To run its tests: `deno test --allow-run --allow-env supabase/tests`, with the packages from `requirements-dev.txt` installed. Set `PYTHON` if `python` is not the one that has them.
+- `deno lint` and `deno fmt` check everything in `supabase/` on each pull request (`deno.json`). In Claude Code a hook (`.claude/`) formats each file right after an edit.
 
 ## How decimals are shown
 

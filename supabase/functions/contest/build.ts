@@ -1,27 +1,3 @@
-// Puts together a test, for everyone in a contest or for one student's practice: 80 questions that
-// get harder. A general math test has 50.
-//
-// The rules:
-// - Each question comes from a version of a trick, such as its easy or its hard problems, and only
-//   at a place where contests ask that kind of question.
-// - Each test is random on its own, whatever a student had before (the owner's wish, January 2, 2027).
-//   So the chances alone keep tests different: each version has its own, fitted to how often real
-//   tests ask that idea, and what they hardly ever ask is rare here too. `check-repeats.ts` counts it.
-// - A trick comes at most MOST_USES times, and each time it asks an idea again, in a harder version.
-//   At least TRICK_GAP questions are between (MATH_TRICK_GAP in general math, which has fewer
-//   questions), or half of that between two of its ideas, such as the areas of triangles and circles.
-//   Tricks that feel alike, such as times 25 and times 75, aren't close together either. Tricks that
-//   share one idea (SHARED_KINDS) keep the distance of a single trick.
-// - One idea, such as the angle between the hands of a clock, comes at most once in general math, and in
-//   number sense twice, far apart, whichever parts ask it, in words or with a drawing.
-// - Each question of a kind makes another one of that kind less likely, and the narrow kinds, such as
-//   bases, have a limit.
-// - No question comes twice, whichever way it is written, and two in a row never have one answer. No
-//   sentence comes twice with other numbers either. Only formulas, such as 35 × 95, can.
-// - In number sense nothing is multiple choice, as in real contests: "Which is larger, 1/3 or 1/4?"
-//   takes 1/3. In general math every question has five choices, which choices.ts makes.
-// - A practice test has no question of a contest that isn't over yet, and a contest none of the last ones.
-
 import { type Asked, Generator, hasFigure, type Made, type Problem, type Trick } from "../problems/generator.ts";
 import { equal } from "../problems/language.ts";
 import { type RandomInt, secureRandomInt } from "../problems/random.ts";
@@ -38,18 +14,13 @@ export const MATH_LENGTH = 50;
 export const TRICK_GAP = 12;
 export const MATH_TRICK_GAP = 6;
 export const KIND_GAP = 2;
-/** How long a test is, and how far apart it keeps the questions of one trick. */
 interface Shape {
   length: number;
   trickGap: number;
-  /** How often one trick can come. */
   mostUses: number;
-  /** How often one idea can come. */
   ideaUses: number;
-  /** How many questions of one narrow kind it can have. */
   mostNarrow: number;
 }
-/** Wide tricks, such as Solving for x, come more than twice in many real tests. */
 export const MOST_USES = 6;
 export const NUMBER_SENSE: Shape = {
   length: TEST_LENGTH,
@@ -65,74 +36,48 @@ export const MATH: Shape = {
   ideaUses: 1,
   mostNarrow: 2,
 };
-/** How many questions are between two about the same idea. */
 export const IDEA_GAP = 24;
-/** Questions with a drawing take room and time: how many a test can have, and how many others are between two. */
 export const MOST_DRAWN = 7;
-/** Each test picks its own most, so that not all have the same number. */
 const FEWEST_DRAWN = 4;
 export const DRAWN_GAP = 4;
-/** How much likelier a drawing is where a test has fewer so far than its share. */
 const DRAWN_LATE = 4;
-/** Of a version that has no chance of its own. */
 const USUAL_CHANCE = 100;
-/** How much likelier a trick is when this test hasn't used it. */
 const NEW_HERE = 4;
-/** How much less likely each question of a kind makes the next one. */
 const SAME_KIND = 2;
-/** The kinds about a single idea, where a few questions are plenty. */
 const NARROW_KINDS = ["bases", "roman_numerals", "gcf_lcm"];
-/**
- * One idea that several pages teach, so its tricks count as one: 47 × 53 and 24² - 16² are both
- * (a - b)(a + b). Each page alone would bring its own questions, side by side.
- */
 const SHARED_KINDS = ["two squares"];
 const PLAN_TRIES = 500;
 const QUESTION_TRIES = 200;
-/** Most versions ask in few ways, so another one has to come soon. */
 const SENTENCE_TRIES = 10;
 const TEST_TRIES = 60;
-/** How many more problems show what the answers of one kind have in common, and the most time for them. */
 const LIKE_PROBLEMS = 150;
 const MOST_MS = 20;
 
 export type Level = "elementary" | "middle";
-/** What a test asks: number sense for one of the levels, or general math for middle or elementary school. */
 export type TestKind = Level | "math" | "elementary_math";
 export const isNumberSense = (kind: TestKind): kind is Level => kind === "elementary" || kind === "middle";
 
 /** A question with its answer. It must not reach the browser before the test is graded. */
 export interface Question extends Problem {
-  /** The exact answer of an estimation question, where any close number is right. */
   exact?: number;
-  /** The answer itself, where the choices were made for a test and `answer` is only a letter. */
   written?: string;
   /** The numbers it was made from, for its steps. Only the server needs them. */
   made?: Made;
 }
 
-/** Some questions have no trick to learn, so they go by this name. Only `made` says what made them. */
 const NO_TRICK = "warmup";
 
-/** The question as anyone may see it once the answers are out. */
 export const withoutNumbers = ({ made: _, ...question }: Question): Question => question;
 
-/** Some of a trick's problems, all about equally hard. */
 export interface Version {
   trick: string;
-  /** Without a page, a test asks it but there is no trick to link to. */
   hasPage?: boolean;
   version: string;
-  /** Tricks that feel alike share a kind. */
   kind: string;
-  /** The first and last question it suits, counting from 1. */
   from: number;
   to: number;
-  /** How often tests ask it where it suits, compared with the others. */
   chance?: number | null;
-  /** What a student would call "that one again". Without any, each maker is an idea of its own. */
   ideas?: string[] | null;
-  /** What makes the problems. */
   makers: Trick[];
 }
 
@@ -144,36 +89,30 @@ const pickByChance = <T>(items: T[], chanceOf: (item: T) => number, random: Rand
   return items[chances.findIndex((chance) => (left -= chance) < 0)];
 };
 
-/** Questions that a new test must not ask again. */
 type Earlier = Pick<
   Question,
   "name" | "question" | "choices" | "written" | "made" | "figure"
 >[];
 
-/** With what its drawing shows: "What is the area of this triangle?" alone can be any triangle. */
 const inWords = ({ question, figure }: Pick<Question, "question" | "figure">) =>
   figure ? `${question} ${figure.about}` : question;
 
 const ideasOf = ({ ideas, makers }: Version) =>
   ideas?.length ? ideas : makers.map(({ name }) => name);
 
-/** One page can teach several ideas, such as the areas of triangles and circles. */
 const shareIdea = (x: Version, y: Version) =>
   !x.ideas?.length || !y.ideas?.length ||
   x.ideas.some((idea) => y.ideas!.includes(idea));
 
 const planOnce = (
-  /** The versions that suit each place, or null where it is taken. */
   places: (Version[] | null)[],
   { trickGap, mostUses, ideaUses, mostNarrow }: Shape,
   withDrawing: Set<Version | null>,
   random: RandomInt,
 ) => {
   const plan: (Version | null)[] = [];
-  /** The versions that are planned so far, by their tricks. */
   const uses = new Map<string, Version[]>();
   const kinds = new Map<string, number>();
-  /** Where each idea was asked. */
   const ideas = new Map<string, number[]>();
   let drawn = 0;
   const mostDrawn = FEWEST_DRAWN + random(MOST_DRAWN - FEWEST_DRAWN + 1);
@@ -225,7 +164,6 @@ const planOnce = (
   return plan;
 };
 
-/** Picks the version for each question, or null at the places that are taken. Null if nothing fits. */
 export const planTest = (
   versions: Version[],
   taken: Set<number>,
@@ -246,14 +184,9 @@ export const planTest = (
   return null;
 };
 
-/**
- * The same for "25 × 36" and "36 × 25", "25²" and "25 × 25", 2/5 ÷ 10/7 and 2/5 × 7/10, or "Which is
- * larger" and "smaller".
- */
 const partsOf = (
   { choices, written, ...asked }: Pick<Question, "question" | "choices" | "written" | "figure">,
 ) =>
-  // Choices that were made for a test aren't part of the problem.
   [inWords(asked), ...(written ? [] : choices ?? [])]
     .join(" ")
     .replace(/\^\{(\d+)\}/g, "^$1")
@@ -265,12 +198,10 @@ const partsOf = (
     .sort()
     .join(" ");
 
-/** A question without its numbers and signs, or null if it is only a formula. */
 const sentenceOf = (question: string) => {
   const sentence = question
     .replace(/\\frac\{\d+\}\{\d+\}|\d[\d,.]*/g, "#")
     .replace(/[-+$\s]+/g, " ")
-    // A list can be longer.
     .replace(/#(,? #)+/g, "#")
     .replace(/factor/g, "divisor")
     .replace(/GCF/g, "GCD");
@@ -280,10 +211,6 @@ const sentenceOf = (question: string) => {
 
 const LETTERS = "ABCDEFG";
 
-/**
- * How a number sense test asks a problem, or null if it can't: when it makes no sense without its
- * choices, or when its answer is a repeating decimal, which nobody can type.
- */
 export const withoutChoices = (problem: Problem): Problem | null => {
   const { question, choices, answer } = problem;
   if (!choices) return answer.includes("\\overline") ? null : problem;
@@ -300,17 +227,12 @@ export const withoutChoices = (problem: Problem): Problem | null => {
   };
 };
 
-/** The questions without a trick, by their places. */
 const makePlain = (kind: TestKind, random: RandomInt) =>
   new Map([
     ...makeWarmups(kind, random),
     ...(isNumberSense(kind) ? [...makeEstimates(kind, random), ...makeFractions(kind, random)] : []),
   ]);
 
-/**
- * More problems like one that is asked. They only show what answers of this kind have in common, so
- * they are made with a faster random, and fewer of them if a trick is slow.
- */
 export const moreOf = (maker: Trick, asked: Problem): Problem[] => {
   const generator = new Generator(maker, (n) => Math.floor(Math.random() * n));
   const problems: Problem[] = [];
@@ -327,11 +249,9 @@ export const moreOf = (maker: Trick, asked: Problem): Problem[] => {
 
 const writtenAnswer = ({ answer, written }: Question) => written ?? answer;
 
-/** Null if a version has run out of problems that are new, and then `spent` gets that version. */
 const buildOnce = (
   versions: Version[],
   kind: TestKind,
-  /** The parts of the questions that mustn't come back. */
   old: Set<string>,
   spent: Set<Version>,
   random: RandomInt,
@@ -344,13 +264,11 @@ const buildOnce = (
   const plan = planTest(unspent, taken, random, isMath ? MATH : NUMBER_SENSE);
   if (!plan) {
     if (!spent.size) throw new Error("no plan fits these versions");
-    // With other luck, the spent ones may still have a problem.
     spent.clear();
     return null;
   }
   const questions: Question[] = [];
   const keys: Asked["key"][] = [];
-  // With the ones that come later in the test.
   const parts = new Set(old);
   const sentences = new Set<string>();
   for (const question of made.values()) {
@@ -361,7 +279,6 @@ const buildOnce = (
     if (sentence) sentences.add(sentence);
   }
 
-  /** How the test asks a problem. Null if it can't. */
   const ask = (problem: Question, wrong?: Asked["wrong"], maker?: Trick): Question | null => {
     if (!isMath) return problem;
     const [solution] = solutionsFor(steps, problem, "choices") ?? [];
@@ -387,9 +304,7 @@ const buildOnce = (
         continue;
       }
       const before = questions.at(-1);
-      // Two letters in a row can be the same.
       if (before && !problem.choices && writtenAnswer(before) === problem.answer) continue;
-      // Only the trick has a page, so its parts go by its name.
       const question = ask({
         ...problem,
         name: version.hasPage === false ? NO_TRICK : version.trick,
@@ -408,7 +323,6 @@ const buildOnce = (
   for (const [i, version] of plan.entries()) {
     const question = version ? make(version) : ask(made.get(i + 1)!);
     if (!question) return null;
-    // The warm-ups and estimates are made first, so they can still match their neighbors.
     const before = questions.at(-1);
     if (!version && before && writtenAnswer(before) === writtenAnswer(question)) return null;
     questions.push(question);
@@ -416,10 +330,6 @@ const buildOnce = (
   return questions;
 };
 
-/**
- * The questions in `avoided` aren't asked again. `steps` has the ways to work out each trick's problems,
- * which only general math needs, for its choices.
- */
 export const buildTest = (
   versions: Version[],
   kind: TestKind,

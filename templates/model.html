@@ -1,7 +1,6 @@
 {% extends "layout.html" %}
 
 {% block head %}
-<!-- KaTeX -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous">
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" integrity="sha384-43gviWU0YVjaDtb/GhzOouOXtZMP/7XUzwPTstBeZFe/+rCMvRwr4yROQP43s0Xk" crossorigin="anonymous"></script>
@@ -27,7 +26,6 @@
 
 </script>
 
-<!-- Monaco -->
 <script src="/static/monaco/min/vs/loader.js"></script>
 {% endblock %}
 
@@ -175,7 +173,6 @@
         </div>
         <div class="flex flex-row justify-center items-center gap-5">
             <button class="{{ bottom_button_class }} bg-blue-500" type="submit">Save</button>
-            <!-- <button class="{{ bottom_button_class }} bg-red-500" hx-post="/model/{{ model.id }}/delete">Delete</button> -->
         </div>
     </form>
 </div>

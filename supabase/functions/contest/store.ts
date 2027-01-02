@@ -1,5 +1,3 @@
-// Reads and writes contests in Supabase, with the service key. handler.ts checks who may do what.
-
 import type { Trick } from "../problems/generator.ts";
 import { LEVEL_ROWS, type LevelRow } from "../problems/level.ts";
 import { retry } from "../problems/retry.ts";
@@ -30,7 +28,6 @@ import type { Quiz } from "./progress.ts";
 import { createRest, RequestError } from "./rest.ts";
 
 const STUDENTS = "tournament_students?select=*";
-/** Where each kind of a parent's yes is. */
 const YESES = {
   everything: "parent_permissions",
   competitions: "tournament_students",
@@ -43,26 +40,21 @@ const MOST_PRINTS = 200;
 /** How many printed tests a new contest keeps clear of. With more, it would run out of problems. */
 const MOST_PRINTED = 10;
 
-/** Without the questions, which are long and have the answers. */
 const CONTEST =
   "id,title,subject:event,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
 
 const QUIZ = "id,account_id,topics,level,shuffled";
 const QUIZ_ENTRY = `custom_quiz_entries?select=id,questions,answers,finished_at,quiz:custom_quizzes(${QUIZ})`;
-/** More than a student can take in a month. */
 const MOST_QUIZ_ENTRIES = 1000;
 
 type VersionRow = Pick<Version, "trick" | "version" | "kind" | "ideas"> & {
-  /** The names of the tricks that make the problems. Without any, `rules` is all of the code. */
   parts: string[];
-  /** Conditions for the numbers of each part, such as only the easy ones. */
   rules: string;
   range: [number, number];
 };
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   const { send, read, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
-  /** Gives the new row. */
   const add = async <Row>(table: string, body: unknown) => {
     const response = await send(table, { method: "POST", body, prefer: "return=representation" });
     return ((await response.json()) as Row[])[0];
@@ -78,7 +70,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     contests: () =>
       read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),
-    // Sets the same values again when it is repeated.
     saveStudent: (user, { name, grade }) =>
       retry(async () =>
         void (await send("rpc/save_student", { method: "POST", body: { account: user, name, grade } }))
@@ -122,8 +113,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     async forget({ account_id, parent_email }) {
       await remove(`tournament_codes?email=eq.${encodeURIComponent(parent_email)}`);
-      // The database deletes all that belongs to the account with it: the profile, the scores,
-      // the student and the tests.
       await retry(async () => {
         const answer = await auth(`admin/users/${account_id}`, undefined, "DELETE");
         await answer.body?.cancel();
@@ -263,7 +252,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         });
         return ((await response.json()) as Entry[]).at(0) ?? null;
       } catch (error) {
-        // A second practice test at the same time.
         if (error instanceof RequestError && error.status === 409) return null;
         throw error;
       }
@@ -352,7 +340,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         }))
       ),
     addPrint: (print) => add<Print>("printed_tests", print),
-    // The database deletes its files with it.
     forgetPrint: (id) => remove(`printed_tests?id=eq.${id}`),
     addQuiz: (quiz) => add<CustomQuiz>("custom_quizzes", quiz),
     quiz: (id) => readOne<CustomQuiz>(`custom_quizzes?select=${QUIZ}&id=eq.${id}`),
@@ -361,13 +348,11 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         `custom_quizzes?select=${QUIZ},created_at,entries:custom_quiz_entries(id,started_at,finished_at,correct,length)` +
           `&account_id=eq.${user}&order=created_at.desc&entries.order=started_at.desc`,
       ),
-    // The database deletes what was taken of it with it.
     forgetQuiz: (id) => remove(`custom_quizzes?id=eq.${id}`),
     async addQuizEntry(entry) {
       try {
         return await add<QuizEntry>("custom_quiz_entries", entry);
       } catch (error) {
-        // A second one at the same time.
         if (error instanceof RequestError && error.status === 409) return null;
         throw error;
       }

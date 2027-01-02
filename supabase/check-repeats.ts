@@ -1,14 +1,11 @@
-// Makes many tests and lists what a student would see again and again in five of them:
-//   deno run -A supabase/check-repeats.ts private.json [math] [sets of five]
-// The file has the private tables: { tricks: rows of mathgen_models, versions: rows of trick_versions }.
-// It shows their questions, so never keep it or the result in this repo.
+// Its input has the code of real tricks: never keep it or the result in this
+// repo. CLAUDE.md of `contest` says how to run it.
 
 import { buildTest, type Question, type TestKind, type Version } from "./functions/contest/build.ts";
 import { methodsOf } from "./functions/problems/steps.ts";
 import { secureRandomInt } from "./functions/problems/random.ts";
 
 const IN_A_ROW = 5;
-/** Real tests repeat plain arithmetic too, so only what comes this often is worth a look. */
 const TOO_OFTEN = 3;
 
 const [file, kind = "math", sets = "6"] = Deno.args as [string, TestKind?, string?];
@@ -54,7 +51,6 @@ for (let set = 0; set < Number(sets); set++) {
       for (const key of keys) count.set(key!, (count.get(key!) ?? 0) + 1);
     }
     for (const [key, times] of count) {
-      // A whole question or a place must not come back even once.
       if (times >= (way === 2 || way === 4 ? 2 : TOO_OFTEN)) found[way].set(key, (found[way].get(key) ?? 0) + 1);
     }
   });
