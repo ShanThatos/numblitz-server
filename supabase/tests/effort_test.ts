@@ -105,7 +105,11 @@ const EASIER: [name: string, question: string, easier: Way, harder: Way][] = [
     "33 × 24 as 11 × 72, not with FOIL",
     "33 \\times 24",
     ["33 \\div 3 = 11$ $24 \\times 3 = 72", "72 \\times 11 = 792"],
-    ["3 \\times 4 = 12", "3 \\times 4 = 12$ $3 \\times 2 = 6$ $12 + 6 + 1 = 19", "3 \\times 2 = 6$ $6 + 1 = 7"],
+    [
+      "3 \\times 4 = 12",
+      "3 \\times 4 = 12$ $3 \\times 2 = 6$ $12 + 6 + \\boxed{1} = 19",
+      "3 \\times 2 = 6$ $6 + \\boxed{1} = 7",
+    ],
   ],
   ["70 × 25 directly", "70 \\times 25", ["7 \\times 25 = 175"], ["70 \\div 4 = 17\\text{ R}2", "2 \\times 25 = 50"]],
 ];
