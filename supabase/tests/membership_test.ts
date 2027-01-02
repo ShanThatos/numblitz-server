@@ -64,8 +64,9 @@ const fakeStripe = (now: () => number) => {
       portals.push({ id: `bpc_${++made}`, name: form.get("name")! });
       return portals.at(-1);
     }
-    if (path === "billing_portal/sessions")
+    if (path === "billing_portal/sessions") {
       return { url: `https://billing.stripe.test/${form.get("customer")}` };
+    }
     if (kind === "customers" && method === "DELETE") {
       if (!customers.delete(id)) return null;
       for (const x of subscriptions.values()) if (x.customer === id) x.status = "canceled";
@@ -184,8 +185,9 @@ const fakeApple = (now: () => number) => {
     if (state.isDown) return Promise.resolve(new Response("busy", { status: 503 }));
     const id = pathname.split("/").at(-1)!;
     const found = purchases.get(id);
-    if (!found || !!found.is_test !== host.includes("sandbox"))
+    if (!found || !!found.is_test !== host.includes("sandbox")) {
       return Promise.resolve(Response.json({ errorCode: 4040010 }, { status: 404 }));
+    }
     const { account, status, end, renews, grace, product = PRODUCT, app = "app.test" } = found;
     const lastTransactions = [{
       originalTransactionId: id,
@@ -218,8 +220,7 @@ const setUp = ({ key = "sk_test_1", is_live = false, sells = true } = {}) => {
   const gifts: Gift[] = [];
   const codes: GroupCode[] = [];
   let setup: { keyHash: string; setup: Setup } | null = null;
-  const find = (test: (payment: Payment) => boolean) =>
-    Promise.resolve(structuredClone(payments.find(test) ?? null));
+  const find = (test: (payment: Payment) => boolean) => Promise.resolve(structuredClone(payments.find(test) ?? null));
   const store: Store = {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     membership: (user: string | null): Promise<Membership> => {
@@ -251,17 +252,13 @@ const setUp = ({ key = "sk_test_1", is_live = false, sells = true } = {}) => {
       return find((x) => x.account_id === user) as Promise<Payment>;
     },
     paymentOf: (customer) => find((x) => x.customer === customer),
-    changePayment: (id, values) =>
-      Promise.resolve(void Object.assign(payments.find((x) => x.id === id)!, values)),
+    changePayment: (id, values) => Promise.resolve(void Object.assign(payments.find((x) => x.id === id)!, values)),
     latePayments: (now) =>
       Promise.resolve(
-        payments.filter((x) =>
-          x.account_id && ["active", "past_due"].includes(x.status ?? "") && x.renews_at! < now
-        ),
+        payments.filter((x) => x.account_id && ["active", "past_due"].includes(x.status ?? "") && x.renews_at! < now),
       ),
     lostPayments: () => Promise.resolve(payments.filter((x) => !x.account_id)),
-    removePayment: (id) =>
-      Promise.resolve(void payments.splice(payments.findIndex((x) => x.id === id), 1)),
+    removePayment: (id) => Promise.resolve(void payments.splice(payments.findIndex((x) => x.id === id), 1)),
     applePurchase: (id) => Promise.resolve(bought.find((x) => x.id === id) ?? null),
     applePurchases: (user) => Promise.resolve(bought.filter((x) => x.account_id === user)),
     saveApplePurchase: (purchase) => {
@@ -281,8 +278,7 @@ const setUp = ({ key = "sk_test_1", is_live = false, sells = true } = {}) => {
       gifts.splice(0, gifts.length, ...gifts.filter((x) => x.email !== gift.email), gift);
       return Promise.resolve();
     },
-    stopGift: (email) =>
-      Promise.resolve(void gifts.splice(0, gifts.length, ...gifts.filter((x) => x.email !== email))),
+    stopGift: (email) => Promise.resolve(void gifts.splice(0, gifts.length, ...gifts.filter((x) => x.email !== email))),
     forgetGifts: (before) =>
       Promise.resolve(
         void gifts.splice(0, gifts.length, ...gifts.filter((x) => x.free_until >= before)),
@@ -367,8 +363,9 @@ Deno.test("takes a payment and gives the membership", async () => {
   const { call, checkout, customers, hooks, member, pay, payments, portals, requests } = setUp();
   same((await call(null, "/check", {})).status, 401);
   same((await call("ann", "/checkout", { ...ORDER, plan: "free" })).status, 422);
-  for (const terms of [undefined, true, "yes"])
+  for (const terms of [undefined, true, "yes"]) {
     same((await call("ann", "/checkout", { plan: "month", terms })).status, 422);
+  }
   same(requests.length, 0);
   const { url } = (await checkout("ann")).body;
   same((await checkout("ann")).body.url, url);
@@ -438,16 +435,18 @@ Deno.test("sends people back only to our own websites", async () => {
 });
 
 Deno.test("charges nobody until the switch is on, and never mixes test and real money", async () => {
-  for (const [key, is_on, is_live, status] of [
-    ["sk_test_1", false, false, 403],
-    ["sk_test_1", true, false, 200],
-    ["sk_test_1", true, true, 403],
-    ["sk_live_1", false, false, 403],
-    ["sk_live_1", true, false, 403],
-    ["rk_live_1", true, false, 403],
-    ["sk_live_1", true, true, 200],
-    ["", true, true, 403],
-  ] as const) {
+  for (
+    const [key, is_on, is_live, status] of [
+      ["sk_test_1", false, false, 403],
+      ["sk_test_1", true, false, 200],
+      ["sk_test_1", true, true, 403],
+      ["sk_live_1", false, false, 403],
+      ["sk_live_1", true, false, 403],
+      ["rk_live_1", true, false, 403],
+      ["sk_live_1", true, true, 200],
+      ["", true, true, 403],
+    ] as const
+  ) {
     const { call, checkout, flags, requests } = setUp({ key });
     Object.assign(flags, { is_on, is_live });
     same([(await checkout("ann")).status, (await call("ann", "")).body.can_pay], [status, status === 200]);
@@ -503,8 +502,9 @@ Deno.test("believes nothing that a stranger says about a payment", async () => {
   const { checkout, member, requests, tell } = setUp();
   await checkout("ann");
   const before = requests.length;
-  for (const object of [{ customer: "cus_999" }, { customer: "cus_1&x=1" }, { customer: 5 }, {}])
+  for (const object of [{ customer: "cus_999" }, { customer: "cus_1&x=1" }, { customer: 5 }, {}]) {
     same(await tell(object), 200);
+  }
   same(requests.length, before);
   const [customer] = setUpCustomer(requests);
   await tell({ customer, status: "active" });
@@ -512,9 +512,7 @@ Deno.test("believes nothing that a stranger says about a payment", async () => {
 });
 
 const setUpCustomer = (requests: { route: string; form: URLSearchParams }[]) =>
-  requests.flatMap(({ route, form }) =>
-    route === "POST checkout/sessions" ? [form.get("customer")!] : []
-  );
+  requests.flatMap(({ route, form }) => route === "POST checkout/sessions" ? [form.get("customer")!] : []);
 
 Deno.test("stops the payments of a deleted account", async () => {
   const { call, checkout, customers, join, pages, payments, state, subscriptions } = setUp();
@@ -587,8 +585,9 @@ Deno.test("listens only to what Stripe signed", async () => {
   const body = JSON.stringify({ data: { object } });
   const [{ secret }] = hooks;
   const old = await sign(body, secret, START - 6 * 60_000);
-  for (const signature of ["", "t=1,v1=", old, await sign(body, "whsec_other"), await sign("{}", secret)])
+  for (const signature of ["", "t=1,v1=", old, await sign(body, "whsec_other"), await sign("{}", secret)]) {
     same(await tell(object, signature), 400);
+  }
   same(await member("ann"), true);
   same(await tell(object), 200);
   same(await member("ann"), false);
@@ -617,10 +616,13 @@ Deno.test("mends Stripe's messages when they are off or not ours", async () => {
 
 Deno.test("asks again only when that can help", async () => {
   const { call, requests, state } = setUp();
-  const stripe = createStripe("sk_test_1", (() => {
-    requests.push({ route: "refused", form: new URLSearchParams(), once: null });
-    return Promise.resolve(Response.json({ error: { type: "card_error" } }, { status: 402 }));
-  }) as typeof fetch);
+  const stripe = createStripe(
+    "sk_test_1",
+    (() => {
+      requests.push({ route: "refused", form: new URLSearchParams(), once: null });
+      return Promise.resolve(Response.json({ error: { type: "card_error" } }, { status: 402 }));
+    }) as typeof fetch,
+  );
   same(await stripe.subscription("sub_1").catch(() => "refused"), "refused");
   same(requests.length, 1);
   state.isDown = true;
@@ -664,8 +666,9 @@ Deno.test("gives the membership for a purchase in the iPhone app", async () => {
   const { atApple, bought, call, checkout, member } = setUp();
   atApple.purchases.set("100", { account: "ann", status: 1, end: START + 30 * DAY, renews: true });
   same((await call(null, "/apple", { transaction: "100" })).status, 401);
-  for (const transaction of [undefined, 100, "", "1/../2", "x"])
+  for (const transaction of [undefined, 100, "", "1/../2", "x"]) {
     same((await call("ann", "/apple", { transaction })).status, 422);
+  }
   same((await call("ann", "/apple", { transaction: "999" })).status, 404);
   same([atApple.asked, bought], [["api.storekit.apple.com", "api.storekit-sandbox.apple.com"], []]);
 
@@ -713,8 +716,9 @@ Deno.test("keeps a purchase with the account that bought it", async () => {
   same([await member("bob"), await member("cat")], [true, false]);
   atApple.purchases.set("200", { ...purchase, product: "other" });
   atApple.purchases.set("300", { ...purchase, app: "other.app" });
-  for (const transaction of ["200", "300"])
+  for (const transaction of ["200", "300"]) {
     same((await call("cat", "/apple", { transaction })).status, 404);
+  }
 });
 
 Deno.test("hears from Apple about renewals, failures, cancellations and refunds", async () => {
@@ -730,8 +734,9 @@ Deno.test("hears from Apple about renewals, failures, cancellations and refunds"
   same(readNotice(notice), "100");
   const tell = async () => (await call(null, "/apple/notice", notice)).status;
   same([await tell(), await member("ann")], [200, true]);
-  for (const nonsense of [{}, { signedPayload: "x" }, { signedPayload: signed({}) }, { signedPayload: 1 }])
+  for (const nonsense of [{}, { signedPayload: "x" }, { signedPayload: signed({}) }, { signedPayload: 1 }]) {
     same((await call(null, "/apple/notice", nonsense)).status, 200);
+  }
 
   wait(31);
   purchase.end += 31 * DAY;

@@ -23,8 +23,7 @@ const PRIVACY = "https://numblitz.app/privacy";
 const API = "https://uhfwvrttwkpkezltxzpv.supabase.co/functions/v1/contest";
 export const MINUTES_TO_ENTER = 15;
 
-const escape = (text: string) =>
-  text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+const escape = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
 /** Plain on purpose: Gmail filed an email with a button under Promotions. */
 export const write = (
@@ -40,8 +39,7 @@ export const write = (
     ...paragraphs,
     ...links.map(([name, url]) => `${name}: ${url}`),
   ].join("\n\n"),
-  html:
-    `<div style="max-width:480px;font:16px/1.5 sans-serif">` +
+  html: `<div style="max-width:480px;font:16px/1.5 sans-serif">` +
     (code ? `<p>Your code is <b style="font-size:24px">${code}</b></p>` : "") +
     paragraphs.map((text) => `<p>${escape(text)}</p>`).join("") +
     links.map(([name, url]) => `<p><a href="${url}">${escape(name)}</a></p>`).join("") +
@@ -88,9 +86,7 @@ const planOf = (name: string, { opens_at, tests }: Pick<News, "opens_at" | "test
   }
   return [
     `${name} can take one test or both. They open on ${day}, at ${from} Central Time.`,
-    ...tests.map((test) =>
-      `${capital(SUBJECTS[test.subject])}: ${test.minutes} minutes, start by ${until(test)}.`
-    ),
+    ...tests.map((test) => `${capital(SUBJECTS[test.subject])}: ${test.minutes} minutes, start by ${until(test)}.`),
   ];
 };
 
@@ -109,13 +105,17 @@ export const newsMail = (
     },
     ...(kind === "reminder"
       ? {
-        subject: `${capital(tests.map(({ subject }) => SUBJECTS[subject]).join(" and "))} competition opens ${dayOf(opens_at)}`,
+        subject: `${capital(tests.map(({ subject }) => SUBJECTS[subject]).join(" and "))} competition opens ${
+          dayOf(opens_at)
+        }`,
         paragraphs: planOf(firstName, { opens_at, tests }),
       }
       : {
         subject: "The competition results are out",
         paragraphs: [
-          `Sign in to see how ${firstName} did in the competition that opened on ${dayOf(opens_at)}, and go over the solutions.`,
+          `Sign in to see how ${firstName} did in the competition that opened on ${
+            dayOf(opens_at)
+          }, and go over the solutions.`,
         ],
       }),
     links: [

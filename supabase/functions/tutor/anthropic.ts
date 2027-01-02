@@ -42,7 +42,10 @@ export const createClaude = (
   const client = new Anthropic({ apiKey: key, maxRetries: 0, ...(send && { fetch: send }) });
   // A thought belongs to exactly the words before it. When our instructions, the list of pages or a deleted
   // photo changed those, the model goes on without that thought, and doesn't refuse the whole conversation.
-  const thinking = { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } } as Anthropic.ThinkingConfigAdaptive;
+  const thinking = {
+    type: "adaptive",
+    block_binding: { prefix_mismatch_behavior: "drop_block" },
+  } as Anthropic.ThinkingConfigAdaptive;
   return async (body, timeout) => {
     let answer: Anthropic.Message;
     try {
@@ -64,17 +67,16 @@ export const createClaude = (
         `${usage.cache_creation_input_tokens ?? 0} to read again, ${usage.output_tokens} out, $${dollars.toFixed(5)}`,
     );
     await spend(dollars);
-    if (answer.stop_reason !== "end_turn" && answer.stop_reason !== "tool_use")
+    if (answer.stop_reason !== "end_turn" && answer.stop_reason !== "tool_use") {
       throw new ModelError("failed", `the model stopped early: ${answer.stop_reason}`);
+    }
     return answer;
   };
 };
 
 /** Anthropic takes only objects that say that they have nothing else. */
 const closed = (schema: unknown): unknown =>
-  Array.isArray(schema)
-    ? schema.map(closed)
-    : typeof schema === "object" && schema !== null
+  Array.isArray(schema) ? schema.map(closed) : typeof schema === "object" && schema !== null
     ? {
       ...Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, closed(value)])),
       ...("properties" in schema && { additionalProperties: false }),

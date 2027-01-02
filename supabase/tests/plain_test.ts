@@ -1,10 +1,5 @@
 import { isGoodEstimate, KINDS, makeEstimateQuiz, makeEstimates, PAGES } from "../functions/contest/estimate.ts";
-import {
-  MATH_LENGTH,
-  type Question,
-  TEST_LENGTH,
-  type TestKind,
-} from "../functions/contest/build.ts";
+import { MATH_LENGTH, type Question, TEST_LENGTH, type TestKind } from "../functions/contest/build.ts";
 import { withChoices } from "../functions/contest/choices.ts";
 import { makeFractions } from "../functions/contest/fractions.ts";
 import { isCorrectAnswer } from "../functions/contest/grade.ts";
@@ -19,8 +14,7 @@ const LEVELS = ["elementary", "middle"] as const;
 const ok = (value: unknown, message = "failed") => {
   if (!value) throw new Error(message);
 };
-const near = (a: number, b: number, tolerance = 1e-9) =>
-  Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b));
+const near = (a: number, b: number, tolerance = 1e-9) => Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b));
 
 const value = (tex: string): number => {
   const sum = tex
@@ -105,8 +99,7 @@ const IN_ONE: Record<string, number> = {
 const answerTo = (question: string): number => {
   const formula = /^\$([^$]+)\$$/.exec(question)?.[1];
   if (formula) return value(formula);
-  const [, small, n, large] =
-    /^About how many ([a-z ]+) are in \$(\d+)\$ ([a-z\d ]+)\?$/.exec(question) ?? [];
+  const [, small, n, large] = /^About how many ([a-z ]+) are in \$(\d+)\$ ([a-z\d ]+)\?$/.exec(question) ?? [];
   if (small) return IN_ONE[`${small} in ${large}`] * +n;
   for (const [pattern, solve] of WORDS) {
     const numbers = pattern.exec(question)?.slice(1).map(Number);
@@ -130,8 +123,7 @@ const checkSteps = (question: string, steps: Step[]) => {
     );
     ok(math.length, `${question}: "${words}" has no work`);
     for (const line of math.map(inner)) {
-      const [, all, by, times, rest] =
-        /^(\d+) \\div (\d+) = (\d+)\\text\{ R\}(\d+)$/.exec(line)?.map(Number) ?? [];
+      const [, all, by, times, rest] = /^(\d+) \\div (\d+) = (\d+)\\text\{ R\}(\d+)$/.exec(line)?.map(Number) ?? [];
       if (by) {
         ok(all === by * times + rest && rest < by, line);
         continue;
@@ -243,8 +235,9 @@ Deno.test("the quiz of each page has new questions, each with steps", () => {
         ok(isGoodEstimate(resultOf(solution!.steps), exact), question);
       }
     }
-    for (const kind of kinds)
+    for (const kind of kinds) {
       ok(Object.values(PAGES).filter((others) => others.includes(kind)).length === 1);
+    }
   }
   ok(!solveQuizEstimate({ question: "$387 \\times 62$", answer: "$1$" }));
   ok(!solveQuizEstimate({ question: "$387 \\times 62$", answer: "B" }));

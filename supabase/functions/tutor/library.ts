@@ -46,7 +46,9 @@ export const lessonText = ({ idea, sections = [] }: Lesson): string =>
     ...sections.flatMap((x) => [
       x.label && `## ${x.label}`,
       x.useWhen?.length && `Use it when: ${x.useWhen.join("; ")}`,
-      ...(x.learn ?? []).map((y) => [y.title, ...y.text ?? [], ...y.math ?? [], ...y.after ?? []].filter(Boolean).join(" ")),
+      ...(x.learn ?? []).map((y) =>
+        [y.title, ...y.text ?? [], ...y.math ?? [], ...y.after ?? []].filter(Boolean).join(" ")
+      ),
       x.formula?.length && `Formula: ${[...x.formula, ...x.letters ?? []].join(" ; ")}`,
       x.problem && `Example: ${x.problem}`,
       ...(x.steps ?? []).map((y, i) => `${i + 1}. ${[y.do, ...y.math ?? []].filter(Boolean).join(" ")}`),

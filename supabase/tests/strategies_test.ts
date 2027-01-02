@@ -5,7 +5,9 @@ import { readStrategy } from "../functions/problems/strategies.ts";
 
 const read = (text: string) => {
   const question = readQuestion(text)?.question;
-  return question ? `${question.kind}(${question.parts.map((part) => (part instanceof Num ? part.format() : "")).join(", ")})` : null;
+  return question
+    ? `${question.kind}(${question.parts.map((part) => (part instanceof Num ? part.format() : "")).join(", ")})`
+    : null;
 };
 
 Deno.test("reads the problems of the strategy pages, also in other words", () => {
@@ -23,11 +25,20 @@ Deno.test("reads the problems of the strategy pages, also in other words", () =>
     ["What is the sum of the numbers in row 7 of Pascal's triangle?", "pascal_row(7)"],
     ["What is the coefficient of $x^2y^3$ in the expansion of $(x + 2y)^5$?", "binomial(5, 3)"],
     ["coefficient of a^3b^2 in (a - b)^5", "binomial(5, 2)"],
-    ["What is the coefficient of $x^2$ (the number in front of it) when $(3x - 4)^5$ is multiplied out?", "binomial_number(3, -4, 5, 2)"],
+    [
+      "What is the coefficient of $x^2$ (the number in front of it) when $(3x - 4)^5$ is multiplied out?",
+      "binomial_number(3, -4, 5, 2)",
+    ],
     ["What is the sum of all coefficients when $(2x + y)^{5}$ is multiplied out?", "binomial_sum(2, 1, 5)"],
     ["How many terms does $(x - 3y)^{12}$ have when it is multiplied out?", "binomial_terms(1, -3, 12)"],
-    ["What is the constant term when $\\left(x^2 - \\frac{3}{x}\\right)^6$ is multiplied out?", "binomial_constant(-3, 2, 1, 6)"],
-    ["What is the constant term when $\\left(x + \\frac{2}{x^2}\\right)^3$ is multiplied out?", "binomial_constant(2, 1, 2, 3)"],
+    [
+      "What is the constant term when $\\left(x^2 - \\frac{3}{x}\\right)^6$ is multiplied out?",
+      "binomial_constant(-3, 2, 1, 6)",
+    ],
+    [
+      "What is the constant term when $\\left(x + \\frac{2}{x^2}\\right)^3$ is multiplied out?",
+      "binomial_constant(2, 1, 2, 3)",
+    ],
     ["You roll a die 3 times. What is the probability of at least one six?", "at_least_one(6, 3)"],
     ["How many whole numbers from 1 to 60 are multiples of 4 or 6?", "count_multiples(60, 4, 6)"],
     ["How many whole numbers from 1 to 60 are multiples of neither 4 nor 6?", "count_not_multiples(60, 4, 6)"],
@@ -52,6 +63,7 @@ Deno.test("reads the problems of the strategy pages, also in other words", () =>
 });
 
 Deno.test("leaves the other problems to their own readers", () => {
-  for (const text of ["32 * 25", "10th term of 3, 7, 11", "1 + 2 + 3 + … + 50", "x^2 - 5x + 6 = 0", "letters", ""])
+  for (const text of ["32 * 25", "10th term of 3, 7, 11", "1 + 2 + 3 + … + 50", "x^2 - 5x + 6 = 0", "letters", ""]) {
     same(readStrategy(text), null, text);
+  }
 });
