@@ -13,13 +13,12 @@ interface Options {
   prefer?: string;
 }
 
-export const createRest = (supabaseUrl: string, serviceKey: string) => {
+export const createRest = (supabaseUrl: string, secretKey: string) => {
   const send = async (path: string, { method = "GET", body, prefer }: Options = {}) => {
     const response = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
       method,
       headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+        apikey: secretKey,
         "Content-Type": "application/json",
         ...(prefer && { Prefer: prefer }),
       },
@@ -47,8 +46,7 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
     fetch(`${supabaseUrl}/auth/v1/${path}`, {
       method,
       headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+        apikey: secretKey,
         "Content-Type": "application/json",
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -60,7 +58,7 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
     if (!authorization) return null;
     const response = await retry(async () => {
       const answer = await fetch(`${supabaseUrl}/auth/v1/user`, {
-        headers: { apikey: serviceKey, Authorization: authorization },
+        headers: { apikey: secretKey, Authorization: authorization },
         signal: AbortSignal.timeout(5000),
       });
       if (answer.status >= 500) throw new Error(`sign-in answered ${answer.status}`);

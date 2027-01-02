@@ -1,3 +1,4 @@
+import { readSecretKey } from "../problems/secret_key.ts";
 import { createApple } from "./apple.ts";
 import { createHandler } from "./handler.ts";
 import { createStore } from "./store.ts";
@@ -10,7 +11,7 @@ const [issuer, id, secret] = ["ISSUER", "KEY_ID", "PRIVATE_KEY"]
 
 Deno.serve(
   createHandler(
-    createStore(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""),
+    createStore(url, readSecretKey()),
     stripeKey ? createStripe(stripeKey) : null,
     issuer && id && secret
       ? createApple({ app: "com.shanthatos.numblitz", issuer, id, secret })
