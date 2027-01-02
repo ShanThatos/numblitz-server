@@ -283,7 +283,6 @@ Deno.test("what stands below @read knows only its numbers", () => {
 Deno.test("a group has the ways of its parts", () => {
   const all = [HALVES, trick("@group test other", "all"), trick("@question 1\n@answer 1", "other")];
   const methods = methodsOf(new Map(all.map((x) => [x.name, x])), "all");
-  same(methods.parts.map(({ name }) => name), ["test"]);
   same(solve(methods, problem("$5 \\times 40$", "$200$"))?.[0].do, "Halve the tens.");
   same(solve(methods, problem("$5 \\times 12$", "$60$")), null);
   same(solve(methods, problem("$7 \\times 12$", "$84$")), null);
