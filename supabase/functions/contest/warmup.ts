@@ -1,5 +1,3 @@
-// The plain arithmetic that contests begin with. It needs no trick, so it has no page.
-
 import type { RandomInt } from "../problems/random.ts";
 import type { Question, TestKind } from "./build.ts";
 import { decimal, likeFractions, uneven } from "./fractions.ts";
@@ -23,7 +21,6 @@ const difference = (low: number, high: number): Kind => (between) => {
   const rest = between(low, high);
   return [`${b + rest} - ${b}`, rest];
 };
-/** 325 - 480, which is below zero. */
 const belowZero: Kind = (between) => {
   const [a, more] = [between(112, 689), between(21, 298)];
   return [`${a} - ${a + more}`, -more];
@@ -36,14 +33,12 @@ const fiveNumbers: Kind = (between) => {
   const numbers = Array.from({ length: 5 }, () => between(6, 48));
   return [numbers.join(" + "), numbers.reduce((a, b) => a + b)];
 };
-/** 1867 - 1219 - 21, where the last two make a round number. */
 const twoTaken: Kind = (between) => {
   const last = between(12, 98);
   const taken = between(2, 14) * 100;
   const rest = between(112, 989);
   return [`${taken + rest} - ${taken - last} - ${last}`, rest];
 };
-/** Four numbers of about the same size, with + and -. It never goes below zero on the way. */
 const chain = (low: number, high: number): Kind => (between) => {
   const [a, b, c, d] = Array.from({ length: 4 }, () => between(low, high));
   const signs = pick([["+", "-", "-"], ["-", "+", "-"], ["+", "-", "+"], ["-", "+", "+"]], between);
@@ -56,12 +51,10 @@ const timesTable: Kind = (between) => {
   const [a, b] = [between(3, 12), between(3, 12)];
   return [`${a} \\times ${b}`, a * b];
 };
-/** Two or three digits, times 10 or 100. */
 const byTen: Kind = (between) => {
   const [n, ten] = [between(21, 989), between(0, 3) ? 10 : 100];
   return [between(0, 1) ? `${n} \\times ${ten}` : `${ten} \\times ${n}`, n * ten];
 };
-/** 2968 + 4 × 8, which is exactly 3000. */
 const toThousands: Kind = (between) => {
   const [a, b, total] = [between(4, 9), between(4, 9), between(1, 9) * 1000];
   const n = total - a * b;
@@ -75,7 +68,6 @@ const productPlus: Kind = (between) => {
   const [a, b, c] = [between(12, 29), between(4, 9), between(11, 89)];
   return [`${a} \\times ${b} + ${c}`, a * b + c];
 };
-/** Some products and some numbers, all added. */
 const longSum =
   (products: number, numbers: number, low: number, high: number): Kind => (between) => {
     const terms = shuffle([
@@ -137,17 +129,13 @@ const decimalProduct: Kind = (between) => {
   const [a, b] = [uneven(between(12, 289)), uneven(between(3, 48))];
   return [`${decimal(a, 1)} \\times ${decimal(b, 1)}`, decimal(a * b, 2)];
 };
-/** Two fractions with one bottom, for elementary school on paper. */
 const fractionsAlike: Kind = (between) => {
   const { question, answer } = likeFractions(between);
-  // A half or a third has too few wrong answers that look possible.
   return /\{[2-4]\}\$?$/.test(answer) ? fractionsAlike(between) : [question, answer];
 };
 
-/** A place, or the first and last one that it can be. */
 type Place = number | [from: number, to: number];
 
-/** Each group of places gets some of its kinds, in a new order every time. */
 const PLACES: Record<TestKind, [Place[], Kind[]][]> = {
   elementary: [
     [[1, 2, 3], [sum(21, 89), difference(17, 48), threeNumbers, timesTable, byTen]],
@@ -206,7 +194,6 @@ const formatOf = (question: string, answer: string) => ({
     : "number",
 });
 
-/** The questions, by their places in the test. */
 export const makeWarmups = (test: TestKind, random: RandomInt): [number, Question][] => {
   const between: Between = (low, high) => low + random(high - low + 1);
   return PLACES[test].flatMap(([places, kinds]) => {
@@ -224,7 +211,6 @@ export const makeWarmups = (test: TestKind, random: RandomInt): [number, Questio
       answer: `$${answer}$`,
       ...formatOf(question, `${answer}`),
       units: /^\d+\\frac/.test(`${answer}`) ? "(mixed number)" : "",
-      // Sums are easier from the right.
       rtl: /[+-]|times/.test(question),
       any_form: false,
     }];

@@ -1,5 +1,3 @@
-// Contests, with made-up tricks and a store in memory.
-
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
@@ -49,7 +47,7 @@ import {
 import { createParentStore } from "./parent_store.ts";
 import { learnFrom } from "../functions/contest/alike.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
-import { publicName, readName } from "../functions/contest/names.ts";
+import { publicName } from "../functions/contest/names.ts";
 import { solutionsFor, solvePlain } from "../functions/contest/plain.ts";
 import { Generator, hasFigure } from "../functions/problems/generator.ts";
 import { Num } from "../functions/problems/number.ts";
@@ -67,7 +65,6 @@ import { secureRandomInt } from "../functions/problems/random.ts";
 
 const maker = (name: string, code: string) => ({ name, code, format: "auto", units: "", rtl: false });
 
-/** 45 tricks of 15 kinds. Each has an easy version for the first half and a hard one for the second. */
 const VERSIONS: Version[] = Array.from({ length: 45 }, (_, i) =>
   ["easy", "hard"].map((version, isHard) => ({
     trick: `trick_${i}`,
@@ -84,12 +81,10 @@ const VERSIONS: Version[] = Array.from({ length: 45 }, (_, i) =>
   }))
 ).flat();
 
-/** The same for general math, whose tests are shorter. */
 const MATH_VERSIONS = VERSIONS.map((x) =>
   x.version === "easy" ? { ...x, to: 28 } : { ...x, from: 22, to: MATH_LENGTH }
 );
 
-/** Questions with a drawing, which are asked much more often than the others. */
 const DRAWN_VERSIONS = [...MATH_VERSIONS, ...MATH_VERSIONS.map((x, i): Version => ({
   ...x,
   trick: `drawn_${x.trick}`,
@@ -107,7 +102,6 @@ const DRAWN_VERSIONS = [...MATH_VERSIONS, ...MATH_VERSIONS.map((x, i): Version =
   })),
 }))];
 
-/** The first way to work out a question. */
 const stepsFor = (...x: Parameters<typeof solutionsFor>) => solutionsFor(...x)?.[0].steps;
 
 Deno.test("puts each question where it belongs, away from others like it", () => {
@@ -132,7 +126,6 @@ Deno.test("puts each question where it belongs, away from others like it", () =>
 });
 
 Deno.test("asks more often what real tests ask more often", () => {
-  // Three times as many tricks, so that a test has a choice. A third has the higher chance.
   const versions = [1, 20, 20].flatMap((less, copy) =>
     VERSIONS.map((x) => ({ ...x, trick: `${x.trick}_${copy}`, chance: 100 / less }))
   );
@@ -170,7 +163,6 @@ Deno.test("asks a wide trick up to six times, each time harder", () => {
 });
 
 Deno.test("asks one part of a trick at most twice in number sense, and once in general math", () => {
-  // Harder and harder, but always with the same words.
   const onePart = [1, 2, 3, 4].map((step): Version => ({
     ...VERSIONS[0],
     trick: "one_part",
@@ -195,7 +187,6 @@ Deno.test("asks one part of a trick at most twice in number sense, and once in g
 });
 
 Deno.test("keeps the tricks of one idea as far apart as one trick", () => {
-  // Three of the tricks are about two squares, each with a page of its own.
   const versions = VERSIONS.map((x) => x.kind === "kind_0" ? { ...x, kind: "two squares", chance: 1000 } : x);
   let most = 0;
   for (let run = 0; run < 50; run++) {
@@ -208,7 +199,6 @@ Deno.test("keeps the tricks of one idea as far apart as one trick", () => {
 });
 
 Deno.test("asks only a few questions about a narrow idea", () => {
-  // Half of the tricks are about bases, and asked more often than the others.
   const bases = VERSIONS.map((x) => ({ ...x, trick: `bases_${x.trick}`, kind: "bases", chance: 3000 }));
   const versions = [...VERSIONS, ...bases].map((x, i) => ({ ...x, makers: [maker(`${i}`, "")] }));
   for (const shape of [NUMBER_SENSE, MATH]) {
@@ -263,7 +253,6 @@ Deno.test("asks an idea at most twice in number sense and once in general math, 
 });
 
 Deno.test("never asks the same question twice, however it is written", () => {
-  // Every trick asks for one of 100 products, in either order, so most of them clash.
   const code = (i: number) =>
     `@var x = rand(10, 20)\n@var y = rand(30, 40)\n@question {x} \\times {y}\n@question {y} \\times {x}\n` +
     `@answer {x * y}\n@key ["key ${i}", x, y]`;
@@ -271,13 +260,11 @@ Deno.test("never asks the same question twice, however it is written", () => {
   for (let run = 0; run < 10; run++) {
     const questions = buildTest(versions, "middle");
     same(questions.length, TEST_LENGTH);
-    // Two estimates, such as 2 days in minutes and a circle with a radius of 2, can share their numbers.
     const written = questions.filter(({ name }) => name.startsWith("trick"))
       .map(({ question }) => question.match(/\d+/g)!.sort().join(" "));
     same(new Set(written).size, written.length);
     questions.forEach(({ answer }, i) => ok(i === 0 || answer !== questions[i - 1].answer));
   }
-  // A square is a product too.
   const squares = (i: number) => maker(`squares_${i}`, "@var x = rand(10, 90)\n@question {x}^2\n@question {x} \\times {x}\n@answer {x * x}");
   for (let run = 0; run < 10; run++) {
     const answers = buildTest(VERSIONS.map((x, i) => ({ ...x, makers: [squares(i)] })), "middle")
@@ -285,7 +272,6 @@ Deno.test("never asks the same question twice, however it is written", () => {
       .map(({ answer }) => answer);
     same(new Set(answers).size, answers.length);
   }
-  // Dividing by a fraction is multiplying with it upside down.
   const divide = { ...VERSIONS[0], trick: "divide", to: 80, chance: 3000, makers: [
     maker("divide", "@question \\frac{{2}}{{5}} \\div \\frac{{10}}{{7}}\n@answer \\frac{{7}}{{25}}"),
   ] };
@@ -307,7 +293,6 @@ Deno.test("gives plain schoolwork only its answer", () => {
   const plain = ["57 + 62", "684 \\div 9", "36 \\times 7", "17 \\div 5", "\\frac{3}{4} \\times \\frac{8}{9}"];
   for (const text of shortcuts) {
     ok(solvePlain(warmup(text)), text);
-    // On paper these are plain too.
     same(solvePlain(warmup(text), "general math"), null);
   }
   for (const text of plain) {
@@ -318,7 +303,6 @@ Deno.test("gives plain schoolwork only its answer", () => {
   same(solvePlain(estimate("4332 + 1528 - 681", 5179)), null);
   ok(solvePlain(estimate("349^2", 349 ** 2)));
 
-  // The ways of a trick can tell the tests apart. The wrong choices come from the first way.
   const codes = new Map([["sum", { parts: [maker("sum", [
     "@read plus(a, b)\n@answer {a + b}",
     "@way test == \"choices\"\n@step Hidden.\n@math ${a} + {b} = {a + b}$",
@@ -341,12 +325,10 @@ Deno.test("never makes a question multiple choice", () => {
     units: "(fraction)",
     any_form: false,
   });
-  // The question alone doesn't say what to choose from.
   same(withoutChoices({ ...made, question: "Which is prime?", choices: ["$9$", "$7$"], answer: "B" }), null);
   same(withoutChoices(question("$4$")), question("$4$"));
   same(withoutChoices(question("$.\\overline{135}$")), null);
 
-  // A whole test, from tricks that are multiple choice in quizzes.
   const compare = "@var a = rand(2, 90)\n@textquestion Which is larger, $\\frac{{{a}}}{{97}}$ or $\\frac{{{a + 1}}}{{97}}$?\n" +
     "@answer \\frac{{{a + 1}}}{{97}}\n@choices [f\"\\\\frac{{{x}}}{{97}}\" for x in [a, a + 1]]\n@numchoices 2";
   const pick = "@var a = rand(2, 90)\n@textquestion Which is {a}?\n@answer {a}\n@choices [a + 1, a + 2]\n@numchoices 2";
@@ -392,7 +374,6 @@ Deno.test("makes elementary general math tests of their own", () => {
       same(choices!.length, 5);
       return name === "warmup" ? [i + 1] : [];
     });
-  // The first ones are always there, and the last two in a place that changes.
   for (const kind of ["elementary_math", "math"] as const) {
     const places = warmupsOf(kind);
     same([places.length, ...places.slice(0, 4)], [6, 1, 2, 3, 4]);
@@ -400,7 +381,6 @@ Deno.test("makes elementary general math tests of their own", () => {
   }
 });
 
-/** Only tests ask it. Its words can't be read, so it hands its numbers over. */
 const APPLES = "@var a = rand(20, 900)\n@textquestion Ana has {a} apples and eats 3. How many are left?\n" +
   "@given a\n@answer {a - 3}\n@way\n@step Take 3 away.\n@math ${a} - 3 = {a - 3}$";
 
@@ -424,7 +404,6 @@ Deno.test("asks questions without a page, with their solutions", () => {
     test.forEach((question) => {
       if (!isApples(question)) return;
       asked++;
-      // This name has no page, so nobody gets a link.
       same([question.name, question.made!.by], ["warmup", "test_apples"]);
       const a = Number(/\d+/.exec(question.question)![0]);
       same(solutionsFor(methods, question), [{ steps: [{ do: "Take 3 away.", math: [`$${a} - 3 = ${a - 3}$`] }] }]);
@@ -446,7 +425,6 @@ Deno.test("solves a part that only tests ask in its own way, under the name of i
     chance: 3000,
     makers: [part],
   };
-  // The trick doesn't know this part, and would work it out in another way.
   const trick = maker(
     "taking_away",
     "@var a = rand(20, 90)\n@question {a} - 3\n@read minus(a, 3)\n@answer {a - 3}\n@way\n@step No.",
@@ -494,44 +472,33 @@ Deno.test("makes wrong choices that look like the answer", () => {
   every(ask("$20$", "$24$", { units: "(base 8)" }), /^\$[0-7]+\$ \(base 8\)$/);
   every(ask("What is the remainder of $75 \\div 9$?", "$3$"), /^\$[0-8]\$$/);
   every(ask("What is the probability of heads?", "$\\frac{1}{4}$"), /frac/);
-  // Where the answer can be below zero, its opposite is always there.
-  // A word that isn't about the answer sets no limit.
   const numbers = (made: ReturnType<typeof ask>[number]) => made.choices!.map((x) => Number(x.slice(1, -1)));
   ok(ask("How many 3-digit numbers have the digit $7$ in them?", "$252$").every((x) => numbers(x).every((n) => n > 9)));
   every(ask("What is the last digit of $3^{50}$?", "$9$"), /^\$\d\$$/);
   every(ask("The number $5\\,n$ is even. What is the smallest digit $n$?", "$0$"), /^\$\d\$$/);
   every(ask("The probability of rain is $\\frac{2}{9}$. What are the odds against rain?", "$\\frac{7}{2}$"), /frac/);
-  // Small answers have enough choices too.
   every(ask("How many hours is that?", "$2$", { units: "hours" }), /^\$([2-9]|10)\$ hours$/);
   every(ask("What is the probability of heads?", "$\\frac{1}{2}$"), /frac\{[1-4]\}/);
   every(ask("How much?", "$4\\frac{1}{2}$"), /^\$\d\\frac/);
-  // The GCF divides one of the numbers, and the LCM is a multiple of one.
   ok(ask("What is the GCF of $12$ and $30$?", "$6$").every((x) => numbers(x).every((n) => n > 0 && n <= 12)));
   ok(ask("What is the LCM of $12$ and $18$?", "$36$").every((x) => numbers(x).every((n) => n > 17 && n % 6 === 0)));
-  // Among round numbers, 3199 would stand out.
   every(ask("$200 \\times 16$", "$3200$"), /0\$$/);
   const signed = ask("If $3x - 4 = -19$, what is $x$?", "$-5$");
-  // The opposite comes often, but not always, or the answer would always be one of two opposites.
   const opposites = signed.filter(({ choices }) => choices!.includes("$5$")).length;
   ok(opposites > 5 && opposites < 45, `${opposites} of 50 have the opposite`);
-  // The sign alone tells nothing, and neither does which number comes with its opposite.
   const pairs = signed.filter((x) => numbers(x).some((n) => n > 0 && n !== 5 && numbers(x).includes(-n)));
   ok(pairs.length > 10, `only ${pairs.length} of 50 have another pair`);
   every(ask("What is the positive root of $x^2 - 4x - 96 = 0$?", "$12$"), /^\$\d+\$$/);
-  // Beside 30 edges, nobody would believe 3 or 300.
   every(ask("How many edges does a regular icosahedron have?", "$30$"), /^\$[1-6]\d\$$/);
   every(ask("How many are left?", "$5$"), /^\$\d+\$$/);
-  // A number of any place can be right, not mostly the one in the middle.
   const places = new Set(ask("How many are there?", "$52$").map(({ choices }) =>
     choices!.map((x) => Number(x.slice(1, -1))).filter((x) => x < 52).length
   ));
   ok(places.size >= 4);
-  // Numbers from halfway through the work are among them.
   const work = [{ do: "Add.", math: ["$20 + 17 = 37$"] }, { do: "Double it.", math: ["$37 \\times 2 = 74$"] }];
   const problem = { name: "x", question: "$(20 + 17) \\times 2$", choices: null, answer: "$74$", format: "number", units: "", rtl: false, any_form: false };
   const made = Array.from({ length: 50 }, () => withChoices(problem, work, secureRandomInt)!.choices!);
   ok(made.filter((choices) => choices.includes("$37$")).length > 12);
-  // It keeps a problem's own choices, but only if there are five.
   const own = { ...problem, answer: "B", choices: ["a", "b", "c", "d", "e"], format: "multiplechoice" };
   same(withChoices(own, null, secureRandomInt), own);
   same(withChoices({ ...own, choices: ["a", "b"] }, null, secureRandomInt), null);
@@ -539,7 +506,6 @@ Deno.test("makes wrong choices that look like the answer", () => {
 });
 
 Deno.test("doesn't give the answer away by how close the choices are to each other", () => {
-  // Picks the choice that most others look made from: 1, 2, 5, 10, 20 away, or twice as large.
   const guess = (values: number[]) => {
     const near = values.map((x) =>
       values.filter((y) => x !== y && (/^[125]0*$/.test(`${Math.abs(x - y)}`) || x === 2 * y || y === 2 * x)).length
@@ -553,7 +519,6 @@ Deno.test("doesn't give the answer away by how close the choices are to each oth
     const problem = { name: "x", question: "How many are left?", choices: null, answer: `$${answer}$`, format: "number", units: "", rtl: false, any_form: false };
     if (guess(withChoices(problem, null, secureRandomInt)!.choices!.map((x) => +x.slice(1, -1))) === answer) right++;
   }
-  // Blind guesses are right 200 times.
   ok(right < 330, `${right} of 1000 guesses are right`);
 });
 
@@ -572,18 +537,14 @@ Deno.test("leaves out choices that a glance at the question rules out", () => {
     made.forEach((choices) => ok(choices.every((x) => isFine(+x)), `${choices}`));
   const isEven = (n: number) => n % 2 === 0;
 
-  // One even factor makes a product even.
   every(ask("$28 \\times 43$", "1204"), isEven);
   every(ask("$27 \\times 43$", "1161"), (n) => !isEven(n) && n % 5 > 0);
   every(ask("$35 \\times 17$", "595"), (n) => n % 10 === 5);
-  // The same in words, also for the mistakes that a trick names.
   every(ask("A car goes $24$ miles with a gallon. How far does it go with $13$?", "312", ["$24 \\times 13 = 312$"], [311, 37]), isEven);
-  // After more work one such mistake may stay, because many people make it.
   const term = ["$9 - 1 = 8$", "$8 \\times 4 = 32$", "$62 - 32 = 30$"];
   ask("What is the 9th term of $62, 58, 54, \\dots$?", "30", term, [31, 29, 27, 33]).forEach((choices) =>
     same(choices.filter((x) => !isEven(+x)).length, 1)
   );
-  // Nobody can see whether 72 ÷ 8 is even, but 63 ÷ 9 has to be odd.
   ok(ask("How many rows of $8$ are $72$ chairs?", "9", ["$72 \\div 8 = 9$"]).flat().some((x) => isEven(+x)));
   every(ask("How many rows of $9$ are $63$ chairs?", "7", ["$63 \\div 9 = 7$"]), (n) => !isEven(n));
 
@@ -593,18 +554,14 @@ Deno.test("leaves out choices that a glance at the question rules out", () => {
   every(ask("What is the largest prime factor of $110$?", "11", [], [10, 22, 110]), (n) => !isEven(n));
   every(ask("The 4-digit number $3\\,8\\,4\\,n$ is divisible by $6$. Which digit is $n$?", "6"), isEven);
 
-  // A quarter of a whole number ends in .25 or .75.
   every(ask("A square has an area of $169$ sq ft. How much is a quarter of it?", "42.25"), (n) => Number.isInteger(n * 4));
-  // 350% is 3 and a part.
   ask("$350\\%$", "3\\frac{1}{2}").forEach((choices) => ok(choices.every((x) => x.startsWith("3\\frac")), `${choices}`));
-  // In another base the last digit is the easy one.
   ask("$47_8 + 55_8 + 46_8$", "172", [], [], "(base 8)").forEach((choices) => ok(choices.every((x) => x.endsWith("2")), `${choices}`));
 });
 
 Deno.test("learns from other problems of the same kind which choices look possible", () => {
   const written = (question: string, answer: number) =>
     ({ name: "x", question, choices: null, answer: `$${answer}$`, format: "number", units: "", rtl: false, any_form: false });
-  /** The choices of the first problem, made with the others at hand. */
   const ask = (makeOne: (i: number) => [question: string, answer: number], likely: number[] = []) => {
     const [first, ...others] = Array.from({ length: 41 }, (_, i) => written(...makeOne(i)));
     return Array.from({ length: 60 }, () => {
@@ -615,13 +572,11 @@ Deno.test("learns from other problems of the same kind which choices look possib
   };
   const isSquare = (n: number) => Number.isInteger(Math.sqrt(n));
 
-  // All areas are squares. The radius itself is a likely mistake, and no square.
   const area = (i: number): [string, number] =>
     [`A round pond is $${2 * (i + 13)}$π m around. Its area is $k$π sq m. What is $k$?`, (i + 13) ** 2];
   ask(area).forEach((choices) => ok(choices.every(isSquare), `${choices}`));
   ask(area, [13]).forEach((choices) => ok(choices.includes(13) && choices.filter(isSquare).length === 4, `${choices}`));
 
-  // What is left is less than there was, and a mean is between the others.
   ask((i) => [`Of $${40 + i}$ ducks, $${3 + i % 7}$ fly away. How many stay?`, 37 + i - i % 7]).forEach((choices) =>
     ok(choices.every((n) => n < 40), `${choices}`)
   );
@@ -629,7 +584,6 @@ Deno.test("learns from other problems of the same kind which choices look possib
     ok(choices.every((n) => n > 20 && n < 44), `${choices}`)
   );
 
-  // A few problems, or others that ask something else, teach nothing.
   const [first, ...few] = Array.from({ length: 9 }, (_, i) => written(...area(i)));
   const other = Array.from({ length: 40 }, (_, i) => written(`How many legs do $${i}$ ducks have?`, 2 * i));
   same(learnFrom(first, 169, [...few, ...other]), null);
@@ -653,13 +607,11 @@ Deno.test("takes the wrong choices that a trick names first", () => {
     choices!.forEach((x) => seen.add(x));
   }
   same(seen.size, 8);
-  // Too few are filled up with small slips. A decimal can stand beside whole numbers if the trick says so.
   const few = { ...ducks, code: ducks.code.replace(/@wrong[^]*/, "@wrong [a + 1 / 2]") };
   const { problem, wrong } = new Generator(few).generate();
   const mixed = withChoices(problem, null, secureRandomInt, wrong)!.choices!;
   same(mixed.filter((x) => /^\$\d\.5\$$/.test(x)).length, 1);
   ok(mixed.every((x) => /^\$\d+(\.5)?\$$/.test(x)), `${mixed}`);
-  // Only general math has choices, so a test in number sense never shows them.
   same(problem.choices, null);
 });
 
@@ -679,7 +631,6 @@ Deno.test("puts the answer in every place among the choices that a trick names",
     const right = numbers["ABCDE".indexOf(answer)];
     places[numbers.filter((x) => x < right).length]++;
   }
-  // 100 each on average.
   ok(places.every((x) => x > 50), `${places}`);
 });
 
@@ -812,7 +763,6 @@ const WORKSHEET_CODE = "@var a = rand(11, 999)\n@question {a} - 3\n@read minus(a
 
 const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   let time = OPENS;
-  /** Who pays, when free access ends, and what a code gives. */
   const paying = new Set<string>();
   const free = new Map<string, string>();
   const access = { locksPrints: false, hasDrawings: false, use: "used" as CodeUse, given: "" };
@@ -840,13 +790,10 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   });
   const students = [student(11, "ann", "Maya Patel"), student(12, "bob", "Leo")];
   const accounts = new Map([["ann@example.com", "ann"], ["bob@example.com", "bob"]]);
-  /** Who uses each account, in a competition or not. */
   const names = new Map<string, Pick<Student, "name" | "grade">>();
   const codes: Code[] = [];
   const mails: Mail[] = [];
-  /** How many emails went out today. */
   const mailbox = { today: 0, isFull: false, refuses: "" };
-  /** The emails that are due, and when a parent stopped them. */
   const news: News[] = [];
   const prints: Print[] = [];
   let madePrints = 0;
@@ -865,9 +812,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const practiceScores: (PracticeScore & { student: string })[] = [];
   const others: Contest[] = [];
   const quizzes: Quiz[] = [];
-  /** The kinds of tests that were made. */
   const kinds: TestKind[] = [];
-  /** What another device does just before each save. */
   const meanwhile: ((entry: Entry) => void)[] = [];
   let made: Question[] | null = null;
   let added = 0;
@@ -1163,7 +1108,6 @@ const rightAnswers = (entry: Entry, count: number) =>
 
 Deno.test("makes the questions of a contest only when asked for that", async () => {
   const { call, kinds } = setUp();
-  // Families must never wait for it.
   same((await call("ann", "")).status, 200);
   same(kinds, []);
   same((await call(null, "/make", {})).body, { made: true });
@@ -1178,7 +1122,6 @@ Deno.test("runs a contest from start to ranking", async () => {
   same(started.status, 200);
   same(started.body.milliseconds_left, 600_000);
   same(started.body.questions.length, 80);
-  // The answers and the names of the tricks stay on the server.
   for (const sent of started.body.questions)
     same(Object.keys(sent).sort(), ["any_form", "choices", "estimate", "format", "question", "rtl", "units"]);
 
@@ -1191,9 +1134,7 @@ Deno.test("runs a contest from start to ranking", async () => {
   same(again.body.answers.length, 5);
 
   same((await call("ann", "/finish", { entry, changes: { ...rightAnswers(entries[0], 9) } })).status, 200);
-  // A second try can't improve the score.
   await call("ann", "/finish", { entry, changes: { ...rightAnswers(entries[0], 80) } });
-  // Others may still take the same test, so all but the score waits for the results.
   same((await call("ann", `/review?entry=${entry}`)).body, {
     contest: id(1),
     title: "Practice contest",
@@ -1204,7 +1145,6 @@ Deno.test("runs a contest from start to ranking", async () => {
   });
   same((await start("ann")).status, 409);
 
-  // Bob leaves his test open. The answers saved in time still count.
   const other = (await start("bob")).body.entry;
   await call("bob", "/save", { entry: other, changes: { ...rightAnswers(entries[1], 12) } });
   same((await call("ann", `/ranking?contest=${id(1)}`)).status, 403);
@@ -1213,7 +1153,6 @@ Deno.test("runs a contest from start to ranking", async () => {
   same([review.out, review.score, review.right, review.reached], [true, 45, 9, 9]);
   same([review.questions.length, review.tricks.length, review.answers.length], [80, 80, 9]);
   ok(review.questions[0].answer);
-  // Right answers have a solution too.
   ok(review.solutions.slice(0, 9).some((ways: unknown) => ways));
   same((await call("ann", `/ranking?contest=${id(1)}`)).body.entries, [
     { name: "Leo", grade: 5, score: 60, missed: 0, you: false },
@@ -1226,7 +1165,6 @@ Deno.test("works out every question, but only once results are out", async () =>
     const { call, entries, start, wait } = setUp({}, stepsFail);
     const { entry } = (await start("ann")).body;
     const { questions } = entries[0];
-    // The last answer is right, and all others are skipped.
     const last = questions.findLastIndex(({ name }) => name.startsWith("trick_"));
     await call("ann", "/finish", { entry, changes: { [last]: questions[last].answer } });
     const early = (await call("ann", `/review?entry=${entry}`)).body;
@@ -1236,7 +1174,6 @@ Deno.test("works out every question, but only once results are out", async () =>
     same([out, solutions.length], [true, 80]);
     const steps = solutions.map((x: Solution[] | null) => x?.[0].steps ?? null);
     for (const [i, { name, question, exact }] of questions.entries()) {
-      // These need nothing from the database, and plain ones have no steps.
       if (name === "warmup" || exact !== undefined) {
         same(steps[i], solvePlain(questions[i]));
         continue;
@@ -1311,13 +1248,11 @@ Deno.test("takes number sense answers in any order, but never changes one", asyn
   const save = (changes: Record<number, string>) => call("ann", "/save", { entry, changes });
   same((await save({ 3: right[3] })).status, 200);
   await save({ 0: "$-1$", 5: right[5] });
-  // Another try, and taking one back.
   await save({ 0: right[0], 3: "", 1: right[1] });
   const expected = ["$-1$", right[1], "", right[3], "", right[5]];
   same(entries[0].answers, expected);
   same((await start("ann")).body.answers, expected);
   await call("ann", "/finish", { entry, changes: { 0: right[0], 2: right[2] } });
-  // Four right, one wrong and one skipped before the last answer.
   same([entries[0].score, entries[0].correct, entries[0].missed], [12, 4, 2]);
   for (const changes of [{ 80: "$1$" }, { "-1": "$1$" }, { x: "$1$" }, { 1: 5 }, "$1$", null])
     same((await call("ann", "/save", { entry, changes })).status, 422);
@@ -1329,11 +1264,9 @@ Deno.test("keeps the answers of two devices", async () => {
   const right = rightAnswers(entries[0], 80);
   await call("ann", "/save", { entry, changes: { 0: right[0], 1: right[1] } });
   await call("ann", "/save", { entry, changes: { 4: right[4] } });
-  // Both save at the same moment.
   meanwhile.push((x) => x.answers = [...x.answers.slice(0, 2), right[2], "", right[4]]);
   same((await call("ann", "/save", { entry, changes: { 3: right[3] } })).status, 200);
   same(entries[0].answers, right.slice(0, 5));
-  // One of them ends the test while the other saves.
   meanwhile.push((x) => x.finished_at = x.started_at);
   same((await call("ann", "/save", { entry, changes: { 5: right[5] } })).status, 409);
 });
@@ -1378,13 +1311,11 @@ Deno.test("signs in only who asked for the code", async () => {
   const { accounts, call, codes, mails } = setUp();
   const { status, body: { id } } = await call("cat", "/code", { email: "Dana@Example.com" });
   same([status, mails[0].to], [200, "dana@example.com"]);
-  // Nothing but the code's own row, and the code isn't in it.
   same(accounts.has("dana@example.com"), false);
   const code = codeIn(mails[0]);
   ok(!JSON.stringify(codes).includes(code));
   same((await call("cat", "/enter", { id, code: code === "000000" ? "000001" : "000000" })).status, 422);
   same((await call(null, "/enter", { id, code })).status, 403);
-  // Whoever is signed in stays in that account. The second time is for an answer that got lost.
   for (let i = 0; i < 2; i++) same((await call("cat", "/enter", { id, code })).body, { token: null });
 });
 
@@ -1432,7 +1363,6 @@ Deno.test("changes the name and grade, but not in tests already taken", async ()
   );
   same([students[0].name, students[0].grade], ["Maya Lee", 6]);
 
-  // The new grade gives no second test on the same day.
   others.push({ ...contest, id: id(2), level: "middle" });
   same((await call("ann", "/start", { contest: id(2) })).status, 409);
 
@@ -1440,7 +1370,6 @@ Deno.test("changes the name and grade, but not in tests already taken", async ()
   const { body } = await call("ann", `/ranking?contest=${id(1)}`);
   same([body.entries[0].name, body.entries[0].grade], ["Maya L.", 5]);
 
-  // Without competitions too.
   for (const grade of [3, 8]) {
     same((await call("cat", "/student", { name: "Zoe", grade })).status, 200);
     same(names.get("cat"), { name: "Zoe", grade });
@@ -1682,7 +1611,6 @@ const contestOn = (day: number, ...tricks: string[]): Round => ({
   at: noon(day),
   missed: new Map(tricks.map((trick) => [trick, 1])),
 });
-/** Given newest first, as the database does. */
 const listOn = (day: number, ...rounds: Round[]) =>
   tricksToFix(rounds.reverse(), (trick) => trick !== "estimate", Date.parse(noon(day)) + HOUR);
 
@@ -1691,7 +1619,6 @@ Deno.test("takes a trick off the list after one round, whatever the score", () =
   same(listOn(0, quizOn(0, "a", 4)), ["a"]);
   same(listOn(1, quizOn(0, "a", 4), quizOn(1, "a", 20)), []);
   same(listOn(1, contestOn(0, "a", "b", "estimate"), quizOn(1, "a", 20)), ["b"]);
-  // A later miss puts it back.
   same(listOn(2, quizOn(0, "a", 4), quizOn(1, "a", 20), quizOn(2, "a", 5)), ["a"]);
   same(listOn(2, quizOn(0, "a", 4), quizOn(1, "a", 0), contestOn(2, "a")), ["a"]);
 });
@@ -1702,7 +1629,6 @@ Deno.test("lists few tricks, the most missed lately, and forgets old misses", ()
   same(listOn(9, contestOn(0, "a"), contestOn(7, "b"), quizOn(8, "c", 9)), ["c", "b", "a"]);
   same(listOn(29, contestOn(0, "a")), ["a"]);
   same(listOn(31, contestOn(0, "a")), []);
-  // A cleared trick stays cleared once the misses before it are forgotten.
   same(listOn(35, contestOn(0, "a"), quizOn(20, "a", 9)), []);
 });
 
@@ -1711,7 +1637,6 @@ Deno.test("gets shorter with every practice of the day, and fills up the next da
   const practices = ["a", "b"].map((trick) => quizOn(1, trick, 3));
   same(listOn(1, missed, ...practices), ["c", "d", "e"]);
   same(listOn(2, missed, ...practices), ["c", "d", "e", "f", "g"]);
-  // One that wasn't shown leaves the list as it is.
   same(listOn(1, missed, quizOn(1, "g", 3)), ["a", "b", "c", "d", "e"]);
 });
 
@@ -1724,7 +1649,6 @@ const quizOf = (answers: string[], any_form: boolean | undefined = false): Quiz 
 
 Deno.test("counts the misses of a quiz below 80%", () => {
   const missesOf = (quiz: Quiz) => (readQuiz(quiz) as { misses: number }).misses;
-  // The questions after the last answer were never reached.
   same(missesOf(quizOf(["$$", "$2$"])), 1);
   same(missesOf(quizOf(["$1$", "$2$", "$3$", "$4$", "$9$"])), 0);
   same(missesOf(quizOf(["$1$", "$2$", "$3$", "$9$", "$9$"])), 2);
@@ -1786,7 +1710,6 @@ Deno.test("runs a general math contest beside number sense", async () => {
     [200, 2_400_000, 50, MATH_POINTS],
   );
   for (const hidden of ["name", "answer", "written"]) ok(!(hidden in body.questions[0]));
-  // The other subject has its own test, for the same student.
   same((await call("ann", "/start", { contest: id(2) })).status, 200);
   entries.pop();
 
@@ -1795,7 +1718,6 @@ Deno.test("runs a general math contest beside number sense", async () => {
   same(contests.map((x: Listed) => [x.id, x.questions]), [[id(2), 80]]);
   same(math_contests.map((x: Listed) => [x.id, x.questions, x.suits]), [[id(1), 50, true]]);
 
-  // Both get 10 points. Bob had none wrong, and what he skipped doesn't matter.
   const { questions } = entries[0];
   const right = (i: number) => questions[i].answer;
   const wrong = (i: number) => right(i) === "A" ? "B" : "A";
@@ -1835,7 +1757,6 @@ Deno.test("keeps how long each question took", async () => {
   const answers = rightAnswers(entries[0], 2);
   wait(40_000);
   await call("ann", "/save", { entry, changes: { 0: answers[0] }, seconds: [12.4, 20] });
-  // A second device knows less, and nonsense changes nothing.
   await call("ann", "/save", { entry, changes: { 1: answers[1] }, seconds: [3, "x", 1e9, -4, null] });
   await call("ann", "/save", { entry, changes: {}, seconds: "nonsense" });
   // The app from before doesn't send any.
@@ -1855,7 +1776,6 @@ Deno.test("gives members practice tests, with the solutions right after", async 
   join();
   same((await practice("cat")).status, 402);
 
-  // Its questions stay secret until its results are out.
   const contest = (await start("bob")).body.questions as Question[];
   const secret = new Set(contest.map(({ question }) => question));
   const { status, body } = await practice();
@@ -1863,7 +1783,6 @@ Deno.test("gives members practice tests, with the solutions right after", async 
   ok(body.questions.every((x: Question) => !secret.has(x.question)));
   for (const hidden of ["name", "answer", "exact"]) ok(!(hidden in body.questions[0]));
 
-  // Leaving and coming back goes on with the same test.
   wait(60_000);
   await call("ann", "/save", { entry: body.entry, changes: { 0: "$1.5$" } });
   const again = (await practice()).body;
@@ -1881,7 +1800,6 @@ Deno.test("gives members practice tests, with the solutions right after", async 
   same(past.tests, [{ entry: body.entry, started_at, score: -4 }]);
   same([past.running, tests], [false, []]);
   same(to_fix, [{ trick: questions[0].name }]);
-  // It takes no part in the contest.
   same((await call("ann", "")).body.contests[0].entry, null);
 });
 
@@ -1889,7 +1807,6 @@ Deno.test("gives members general math tests for their grade", async () => {
   const { call, entries, join, kinds, students, wait } = setUp();
   join();
   const practice = (body: object = { subject: "math" }) => call("ann", "/practice", body);
-  // Bob is in grade 5.
   const young = (await call("bob", "/practice", { subject: "math" })).body;
   same([kinds.pop(), young.questions.length, young.points], ["elementary_math", 50, MATH_POINTS]);
   same((await call("bob", "/progress")).body.math_practice.running, true);
@@ -1901,18 +1818,15 @@ Deno.test("gives members general math tests for their grade", async () => {
   same([status, body.milliseconds_left, body.questions.length], [200, 2_400_000, 50]);
   same(kinds.at(-1), "math");
   for (const hidden of ["name", "answer", "written"]) ok(!(hidden in body.questions[0]));
-  // Another subject can run beside it, and each goes on by itself.
   const other = (await practice({})).body;
   same(other.questions.length, 80);
   same((await practice()).body.entry, body.entry);
   const running = (await call("ann", "/progress")).body;
   same([running.math_practice.running, running.practice.running], [true, true]);
 
-  // Two right, one wrong and one skipped.
   const { questions } = entries.find(({ id }) => id === body.entry)!;
   const wrong = questions[2].answer === "A" ? "B" : "A";
   const answers = [questions[0].answer, "", wrong, questions[3].answer];
-  // Any answer can change or be taken back.
   same(body.points, MATH_POINTS);
   await call("ann", "/save", { entry: body.entry, changes: { 0: wrong, 1: "A", 4: "C" } });
   await call("ann", "/save", { entry: body.entry, changes: { 1: "", 4: "" } });
@@ -1922,7 +1836,6 @@ Deno.test("gives members general math tests for their grade", async () => {
   same([review.title, review.score, review.right, review.missed], ["General math practice test", 8, 2, 2]);
   same(review.points, MATH_POINTS);
   same(review.marks.slice(0, 5), ["right", "skipped", "wrong", "right", "not reached"]);
-  // These are warm-ups, which show only their answer here.
   same(review.solutions.slice(0, 4), [null, null, null, null]);
   const after = (await call("ann", "/progress")).body;
   same(after.math_practice.tests.map(({ score }: Entry) => score), [8]);
@@ -1942,7 +1855,6 @@ Deno.test("grades a practice test that was left open, and starts another", async
   same(await scores(), [15]);
   ok(await start() !== first);
   same([entries[0].score, !!entries[0].finished_at], [15, true]);
-  // The second one was only opened.
   wait(600_000 + 11_000);
   same(await scores(), [15]);
 });
@@ -1964,7 +1876,6 @@ Deno.test("keeps only the latest practice tests, and the scores of the others", 
   const older = async () => (await call("ann", "/progress")).body.practice.older;
   const kept = [{ taken_at: oldest.started_at, score: -4 }];
   same(await older(), kept);
-  // The second one had no answers, so it says nothing.
   same([await take(), await older()], [200, kept]);
 });
 
@@ -1984,7 +1895,6 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
     worksheets: [],
     locked: false,
   });
-  // It stays the same test, and nobody else's.
   const { solutions, ...again } = (await call("ann", `/prints?id=${id}`)).body;
   same(again, test);
   same(solutions.length, TEST_LENGTH);
@@ -2055,7 +1965,6 @@ Deno.test("gives members custom quizzes on screen, with new questions each time"
   const save = (changes: object, user = "ann") => call(user, "/quizzes/save", { entry, changes });
   same((await save({ 0: "$1$" }, "bob")).status, 404);
   await save({ 0: "$1$", 2: right[2] });
-  // Unlike in number sense, an answer can change.
   await save({ 0: right[0] });
   const { body: again } = await start();
   same(again, { ...running, answers: [right[0], "", right[2]] });
@@ -2063,7 +1972,6 @@ Deno.test("gives members custom quizzes on screen, with new questions each time"
   same((await review()).status, 409);
   same((await list())[0].taken[0].finished, false);
 
-  // However long it takes.
   wait(100 * HOUR);
   same((await call("ann", "/quizzes/finish", { entry, changes: { 1: right[1], 4: right[4] } })).status, 200);
   same((await save({ 3: right[3] })).status, 409);
@@ -2080,7 +1988,6 @@ Deno.test("gives members custom quizzes on screen, with new questions each time"
   ok(next.entry !== entry && !next.answers.length);
   ok(JSON.stringify(next.questions) !== JSON.stringify(running.questions));
 
-  // What was started or taken stays open.
   free.delete("ann");
   same([(await start()).status, (await review()).status], [200, 200]);
   await call("ann", "/quizzes/finish", { entry: next.entry, changes: {} });
@@ -2108,7 +2015,6 @@ Deno.test("limits custom quizzes against abuse", async () => {
   const { id } = (await add()).body;
   for (let i = 1; i < MOST_SAVED_QUIZZES; i++) same((await add()).status, 200);
   same((await add()).status, 409);
-  // The oldest one comes first once it is taken.
   wait(HOUR);
   const start = () => call("ann", "/quizzes/start", { id });
   await start();
@@ -2137,7 +2043,6 @@ Deno.test("makes worksheets with problems of the topics that someone picked", as
   same([status, sheet.subject, sheet.level, sheet.topics, sheet.shuffled], [200, "worksheet", null, topics, false]);
   const names = sheet.questions.map(({ name }: Question) => name);
   same(names, topics.flatMap(({ name, count }) => Array(count).fill(name)));
-  // The numbers that made a problem stay on the server.
   ok(sheet.questions.every((x: Question) => !x.made && x.answer));
   ok(sheet.questions.slice(12, 15).every((x: Question) => x.exact !== undefined));
 
@@ -2186,10 +2091,8 @@ Deno.test("gives drawings only to apps that can show them", async () => {
   const { status, body: test } = await practice({ figures: 1 });
   same(status, 200);
   ok(drawnIn(test) > 0);
-  // The same words can be asked with other drawings, but nothing outside the drawing tells its numbers.
   const { figure, question } = test.questions.find((x: Question) => x.figure);
   same([question, figure.items.length], ["How long is the whole line?", 3]);
-  // In a page that was opened before the release.
   same((await practice()).status, 409);
   same((await practice({ figures: 1 })).body.entry, test.entry);
   ok(entries.at(-1)!.questions.filter((x) => x.figure).every(({ choices }) => choices!.length === 5));
@@ -2224,7 +2127,6 @@ Deno.test("starts no competition with drawings on an app that can't show them", 
   const refused = await start();
   same(refused.status, 409);
   ok(/drawings.*Reload/.test(JSON.stringify(refused.body)));
-  // The clock isn't running.
   same(entries.length, 0);
   same((await start({ figures: 1 })).status, 200);
 });
@@ -2255,7 +2157,6 @@ Deno.test("stores the PDFs of a printed test for its owner only", async () => {
     same(await put("ann", files), 422);
   same(await get("ann", "test"), null);
   same(await put("ann", { test: "H4sIAA==", key: "H4sIBB==" }), 200);
-  // The first one stays.
   same(await put("ann", { test: "H4sICC==", all: "H4sIDD==" }), 200);
   same([await get("ann", "test"), await get("ann", "key"), await get("ann", "all")], ["H4sIAA==", "H4sIBB==", "H4sIDD=="]);
   same(await get("bob", "test"), 404);
@@ -2269,7 +2170,6 @@ Deno.test("shares no question between a contest and a printed test", async () =>
   const contest = new Set(questionsOf((await start("ann")).body));
   ok(before.every((question) => !contest.has(question)));
   ok((await print()).every((question) => !contest.has(question)));
-  // Its results are out, but students may still remember it.
   wait(20 * DAY);
   ok((await print()).every((question) => !contest.has(question)));
 });
@@ -2309,7 +2209,6 @@ Deno.test("opens contests only at the right time, to the right people", async ()
   late.wait(37 * HOUR);
   same((await late.start("ann")).status, 403);
 
-  // Whoever starts just in time still gets all the minutes.
   const last = setUp();
   last.wait(37 * HOUR - 1);
   const { entry } = (await last.start("ann")).body;
@@ -2341,7 +2240,6 @@ Deno.test("members need no registration, only a parent's yes and a student", asy
     same([status, answer.detail], [403, "First we need a parent's permission, and the student's name and grade"]);
   }
   same((await call("cat", "/progress")).body, { member: false, needs_student: true });
-  // Before the yes, a new account can't save a child's name and grade.
   parents.waiting.add("cat");
   same((await call("cat", "/student", { name: "Zoe", grade: 4 })).status, 403);
   parents.waiting.clear();

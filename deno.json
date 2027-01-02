@@ -1,0 +1,13 @@
+{
+  "lock": false,
+  "fmt": {
+    "include": ["supabase/**/*.ts"],
+    "lineWidth": 120
+  },
+  "lint": {
+    "include": ["supabase/**/*.ts"],
+    "rules": {
+      "exclude": ["require-await", "no-import-prefix"]
+    }
+  }
+}
