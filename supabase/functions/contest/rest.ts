@@ -1,3 +1,4 @@
+import { readPages } from "../problems/pages.ts";
 import { retry } from "../problems/retry.ts";
 
 export class RequestError extends Error {
@@ -34,6 +35,7 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
   };
   const read = <Row>(path: string) =>
     retry(async () => (await (await send(path)).json()) as Row[]);
+  const readAll = <Row>(path: string) => readPages<Row>(path, read);
   const readOne = async <Row>(path: string) => (await read<Row>(path)).at(0) ?? null;
   /** Safe to repeat, because it sets the same values again. */
   const change = (path: string, body: unknown) =>
@@ -69,5 +71,5 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
     return id ?? null;
   };
 
-  return { send, read, readOne, change, remove, auth, userId };
+  return { send, read, readAll, readOne, change, remove, auth, userId };
 };
