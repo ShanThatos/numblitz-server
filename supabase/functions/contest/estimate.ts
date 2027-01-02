@@ -172,6 +172,34 @@ const percent: Kind = (between) => {
   return { question: `What is $${part}\\%$ of $${n}$?`, exact: part * n / 100 };
 };
 
+/** 24.98% of 27,900, which is almost a fourth of it. */
+export const NEAR_PERCENTS: Record<
+  string,
+  [words: string, top: number, bottom: number]
+> = {
+  "9.98": ["a tenth", 1, 10],
+  "10.03": ["a tenth", 1, 10],
+  "12.49": ["an eighth", 1, 8],
+  "19.97": ["a fifth", 1, 5],
+  "20.04": ["a fifth", 1, 5],
+  "24.98": ["a fourth", 1, 4],
+  "25.02": ["a fourth", 1, 4],
+  "33.3": ["a third", 1, 3],
+  "49.9": ["half", 1, 2],
+  "50.2": ["half", 1, 2],
+  "66.7": ["two thirds", 2, 3],
+  "74.9": ["three fourths", 3, 4],
+  "75.1": ["three fourths", 3, 4],
+};
+const nearPercent: Kind = (between) => {
+  const part = oneOf(Object.keys(NEAR_PERCENTS), between);
+  const n = between(41, 988) * 10 * oneOf([1, 1, 10], between);
+  return {
+    question: `What is $${part}\\%$ of $${n}$?`,
+    exact: +part * n / 100,
+  };
+};
+
 const quotient = (
   [least, most]: [number, number],
   [low, high]: [number, number],
@@ -215,6 +243,13 @@ const rootTimesCubeRoot: Kind = (between) => {
   const n = between(712, 3988);
   return formula(`\\sqrt[3]{${n}} \\times \\sqrt{${n}}`, Math.cbrt(n) * Math.sqrt(n));
 };
+/** 101 × √52,900, where the root is a whole number. */
+const timesRoot: Kind = (between) => {
+  const n = oneOf([1, 2, 3, 4, 5, 6], between) * 100 +
+    oneOf([-3, -2, -1, 1, 2, 3], between);
+  const root = between(11, 48) * 10;
+  return formula(`${n} \\times \\sqrt{${root * root}}`, n * root);
+};
 const square: Kind = (between) => {
   const n = notRound(between(112, 488));
   return formula(`${n}^2`, n * n);
@@ -226,6 +261,13 @@ const cube: Kind = (between) => {
 const fourthPower: Kind = (between) => {
   const n = notRound(between(12, 25));
   return formula(`${n}^4`, n ** 4);
+};
+/** 71³ ÷ 69², which is about 70. */
+const cubeBySquare: Kind = (between) => {
+  const times = oneOf([1, 1, 2, 3, 4], between);
+  const other = times === 1 ? between(63, 290) : between(21, 69);
+  const n = times === 1 ? other + oneOf([-1, 1], between) : other * times;
+  return formula(`${n}^3 \\div ${other}^2`, n ** 3 / other ** 2);
 };
 const sumOfSquares: Kind = (between) => {
   const n = between(12, 30);
@@ -458,11 +500,17 @@ const story: Kind = (between) => {
       exact: pay * hours / 100,
     };
   }
-  const [miles, gallons] = [tenths(between(212, 488)), between(13, 88)];
+  const [each, n] = [tenths(between(212, 488)), between(13, 88)];
+  const [known, asked] = oneOf([
+    ["A car goes $#$ miles on a gallon of gas.", "miles does it go on $#$ gallons?"],
+    ["A train goes $#$ miles an hour.", "miles does it go in $#$ hours?"],
+    ["A printer makes $#$ pages a minute.", "pages does it make in $#$ minutes?"],
+    ["One box weighs $#$ pounds.", "pounds do $#$ boxes weigh?"],
+    ["One board is $#$ inches long.", "inches long are $#$ boards in a row?"],
+  ], between);
   return {
-    question: `A car goes $${miles}$ miles on a gallon of gas. ` +
-      `About how many miles does it go on $${gallons}$ gallons?`,
-    exact: miles * gallons,
+    question: `${known.replace("#", `${each}`)} About how many ${asked.replace("#", `${n}`)}`,
+    exact: each * n,
   };
 };
 
@@ -483,10 +531,15 @@ export const PAGES: Record<string, Kind[]> = {
     twoProducts,
     story,
   ],
-  estimating_quotients: [quotientOfThousands, largeQuotient, byDecimal, productThenQuotient],
-  estimating_percents: [percent],
+  estimating_quotients: [
+    quotientOfThousands,
+    largeQuotient,
+    byDecimal,
+    productThenQuotient,
+  ],
+  estimating_percents: [percent, nearPercent],
   estimating_parts_of_100: [partOfHundred, seventh, severalSevenths, otherPart],
-  estimating_powers: [square, cube, fourthPower],
+  estimating_powers: [square, cube, fourthPower, cubeBySquare],
   estimating_roots: [
     smallRoot,
     elementaryRoot,
@@ -495,6 +548,7 @@ export const PAGES: Record<string, Kind[]> = {
     cubeRoot,
     twoRoots,
     rootTimesCubeRoot,
+    timesRoot,
   ],
   estimating_units: [easyAmount, amount],
   estimating_shapes: [
@@ -554,41 +608,148 @@ export const makeEstimateQuiz = (
   return [...problems.values()];
 };
 
+/** Twice as likely: real tests ask for only about one shape in three tests. */
+const twice = (kinds: Kind[]) => [...kinds, ...kinds];
+
 /** For questions 10, 20 and so on, from easy to hard. No test has the same kind twice. */
 export const KINDS: Record<Level, Kind[][]> = {
   elementary: [
-    [fourSmall, fourLarge, longSum],
-    [mixedFive, sum, fourLarge, easyProduct],
-    [easyProduct, timesDecimal, productAndSum],
-    [byTwoDigits, percent, story, timesDecimal],
-    [byTwoDigits, easyAmount, timesMixed, quotientOfThousands],
-    [byThreeDigits, square, easyAmount],
-    [smallRoot, elementaryRoot, volumeOfBox],
-    [largeQuotient, threeProduct, sharedProducts],
+    [fourSmall, fourLarge, longSum, sum],
+    [mixedFive, sum, fourLarge, easyProduct, longSum, quotientOfThousands],
+    [easyProduct, timesDecimal, productAndSum, byTwoDigits, nearPercent, story],
+    [
+      byTwoDigits,
+      percent,
+      story,
+      timesDecimal,
+      nearPercent,
+      quotientOfThousands,
+      easyAmount,
+    ],
+    [
+      byThreeDigits,
+      easyAmount,
+      timesMixed,
+      quotientOfThousands,
+      percent,
+      timesRoot,
+      smallRoot,
+    ],
+    [
+      byThreeDigits,
+      square,
+      easyAmount,
+      elementaryRoot,
+      timesMixed,
+      timesRoot,
+      largeQuotient,
+    ],
+    [
+      smallRoot,
+      elementaryRoot,
+      volumeOfBox,
+      threeProduct,
+      sharedProducts,
+      cubeBySquare,
+      square,
+    ],
+    [
+      largeQuotient,
+      threeProduct,
+      sharedProducts,
+      timesRoot,
+      volumeOfBox,
+      cubeBySquare,
+      productThenQuotient,
+      twoProducts,
+    ],
   ],
   middle: [
     [fourLarge, mixedFive, sum, longSum],
-    [byTwoDigits, quotientOfThousands, productAndSum, sharedProducts],
-    [largeQuotient, byThreeDigits, timesDecimal, square, middleRoot, otherPart],
-    [largeRoot, byDecimal, partOfHundred, seventh, percent, story, amount],
-    [cubeRoot, twoRoots, timesMixed, largeProduct, fourthPower, severalSevenths],
+    [
+      byTwoDigits,
+      quotientOfThousands,
+      productAndSum,
+      easyProduct,
+      timesDecimal,
+      nearPercent,
+    ],
+    [
+      largeQuotient,
+      byThreeDigits,
+      timesDecimal,
+      square,
+      middleRoot,
+      middleRoot,
+      otherPart,
+      amount,
+      threeProduct,
+      twoProducts,
+    ],
+    [
+      largeRoot,
+      largeRoot,
+      byDecimal,
+      partOfHundred,
+      seventh,
+      percent,
+      nearPercent,
+      story,
+      sharedProducts,
+      threeProduct,
+      threeProduct,
+    ],
     [
       cubeRoot,
+      cubeRoot,
+      cubeRoot,
+      timesRoot,
       twoRoots,
-      throughCube,
-      squareFromDiagonal,
+      timesMixed,
+      largeProduct,
+      severalSevenths,
+      twoProducts,
+      threeProduct,
+      volumeOfBox,
+    ],
+    [
+      cubeRoot,
+      cubeRoot,
+      twoRoots,
       powerOfPi,
       powersOfE,
       productThenQuotient,
+      amount,
+      fourthPower,
     ],
-    [powersOfE, areaOfCircle, aroundCircle, volumeOfBox, cube, heightOfTriangle, timesPi, amount],
     [
+      powersOfE,
+      timesPi,
+      cube,
+      cubeBySquare,
+      threeProduct,
+      amount,
+      productThenQuotient,
+      aroundCircle,
+    ],
+    [
+      ...twice([
+        rootTimesCubeRoot,
+        story,
+        amount,
+        twoRoots,
+        timesPi,
+        powerOfPi,
+        cubeRoot,
+      ]),
+      areaOfCircle,
       outsideOfSphere,
       volumeOfSphere,
-      sumOfSquares,
-      rootTimesCubeRoot,
       outsideOfTetrahedron,
-      twoProducts,
+      throughCube,
+      squareFromDiagonal,
+      heightOfTriangle,
+      sumOfSquares,
     ],
   ],
 };

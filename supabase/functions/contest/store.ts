@@ -52,7 +52,7 @@ const QUIZ_ENTRY = `custom_quiz_entries?select=id,questions,answers,finished_at,
 /** More than a student can take in a month. */
 const MOST_QUIZ_ENTRIES = 1000;
 
-type VersionRow = Pick<Version, "trick" | "version" | "kind"> & {
+type VersionRow = Pick<Version, "trick" | "version" | "kind" | "ideas"> & {
   /** The names of the tricks that make the problems. Without any, `rules` is all of the code. */
   parts: string[];
   /** Conditions for the numbers of each part, such as only the easy ones. */
@@ -224,7 +224,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     async versions(kind) {
       const [rows, tricks] = await Promise.all([
         read<VersionRow>(
-          `trick_versions?select=trick,version,kind,parts,rules,range:${kind},chance:${kind}_chance&${kind}=not.is.null&kind=neq.estimate`,
+          `trick_versions?select=trick,version,kind,ideas,parts,rules,range:${kind},chance:${kind}_chance&${kind}=not.is.null&kind=neq.estimate`,
         ),
         read<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden"),
       ]);
@@ -333,12 +333,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
           .map((trick) => [trick.name, trick]),
       ),
     levelRows: (tricks) => read<LevelRow>(`${LEVEL_ROWS}&trick=in.(${tricks.join()})`),
-    print: (id) => readOne<Print>(`printed_tests?select=id,account_id,subject,level,created_at,topics,shuffled,questions&id=eq.${id}`),
-    recentPrints: async (user, { subject, level }, count) =>
-      (await read<{ questions: Question[] }>(
-        `printed_tests?select=questions&account_id=eq.${user}&subject=eq.${subject}&level=eq.${level}` +
-          `&order=created_at.desc&limit=${count}`,
-      )).map(({ questions }) => questions),
+    print: (id) =>
+      readOne<Print>(
+        `printed_tests?select=id,account_id,subject,level,created_at,topics,shuffled,questions&id=eq.${id}`,
+      ),
     printedQuestions: async (since) =>
       (await read<{ questions: Question[] }>(
         `printed_tests?select=questions&subject=neq.worksheet&created_at=gt.${since}&order=created_at.desc&limit=${MOST_PRINTED}`,

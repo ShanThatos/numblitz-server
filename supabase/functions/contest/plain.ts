@@ -3,7 +3,7 @@
 
 import { type Methods, type Solution, type Solved, type Step, type Test, trySolve } from "../problems/steps.ts";
 import type { Question } from "./build.ts";
-import { AMOUNTS, isGoodEstimate, PARTS } from "./estimate.ts";
+import { AMOUNTS, isGoodEstimate, NEAR_PERCENTS, PARTS } from "./estimate.ts";
 import { commonDivisor, frac } from "./fractions.ts";
 
 const step = (words: string, ...math: string[]): Step => ({
@@ -458,6 +458,13 @@ const solveChain = (first: number, rest: Rest): Step[] => {
 
 /** 6 × 9 + 14 - 4 × 7 */
 const solveInOrder = (question: string): Step[] | null => {
+  const brackets = /\((\d+) ([+-]) (\d+)\)/.exec(question);
+  if (brackets) {
+    const [group, a, sign, b] = brackets;
+    const inside = sign === "+" ? +a + +b : +a - +b;
+    const rest = solveInOrder(question.replace(group, `${inside}`));
+    return rest && [step("Start with the brackets.", `${a} ${sign} ${b} = ${inside}`), ...rest];
+  }
   if (!/^\d+( (\+|-|\\times) \d+)*$/.test(question)) return null;
   const terms = question.split(/ (?:\+|-) /);
   const signs: string[] = question.match(/(?<= )[+-](?= )/g) ?? [];
@@ -1234,8 +1241,32 @@ const estimateSumOfSquares = (n: number): [Step[], number] => {
 };
 
 /** The questions with words, and how to work out each one. Their numbers stand in $…$. */
+const estimateNearPercent = (percent: string, n: number): [Step[], number] | null => {
+  const [words, top, bottom] = NEAR_PERCENTS[percent] ?? [];
+  if (!words) return null;
+  // A round number that the division leaves whole.
+  const near = [1, 2, 3, 4, 5]
+    .map((digits) => roundTo(n, bottom * 10 ** Math.max(0, String(n).length - digits)))
+    .find((x) => isClose(x * top / bottom, +percent * n / 100))!;
+  const part = near / bottom;
+  return [[
+    step(
+      `${percent}% is almost ${words}. ${near === n ? "Divide" : "Round, and divide"} by ${bottom}.`,
+      `${n} \\div ${bottom} ${near === n ? "" : `≈ ${near} \\div ${bottom} `}= ${part}`,
+    ),
+    ...(top > 1 ? [step(`Multiply by ${top}.`, `${part} \\times ${top} = ${part * top}`)] : []),
+  ], part * top];
+};
+
 const IN_WORDS: [RegExp, (...numbers: string[]) => [Step[], number] | null][] = [
-  [/^What is \$(\d+)\\%\$ of \$(\d+)\$\?$/, (p, n) => estimatePercent(+p, +n)],
+  [
+    /^What is \$(\d+\.\d+)\\%\$ of \$(\d+)\$\?$/,
+    (p, n) => estimateNearPercent(p, +n),
+  ],
+  [
+    /^What is \$(\d+)\\%\$ of \$(\d+)\$\?$/,
+    (p, n) => estimatePercent(+p, +n),
+  ],
   [/^What is the cube root of \$(\d+)\$\?$/, (n) => estimateBetween(+n, 3)],
   [
     /^What is the cube root of \$(\d+)\$ times the square root of \$\1\$\?$/,
@@ -1250,8 +1281,8 @@ const IN_WORDS: [RegExp, (...numbers: string[]) => [Step[], number] | null][] = 
     (pay, hours) => estimateTwo([+pay, +hours], +pay * +hours, [pay, hours]),
   ],
   [
-    /goes \$([\d.]+)\$ miles on a gallon.* on \$(\d+)\$ gallons\?$/,
-    (miles, gallons) => estimateTwo([+miles, +gallons]),
+    /^(?:A|One) [a-z ]+ \$([\d.]+)\$ [a-z ]+\. About how many [a-z ]+ \$(\d+)\$ [a-z ]+\?$/,
+    (each, n) => estimateTwo([+each, +n]),
   ],
   [
     /^What is the area of a circle with a radius of \$(\d+)\$\?$/,
@@ -1371,6 +1402,42 @@ const estimateFormula = (formula: string): [Step[], number] | null => {
   if (both) return estimateRootTimesCubeRoot(+both[0]);
   const roots = match(String.raw`\\sqrt\{(\d+)\} \\times \\sqrt\{(\d+)\}`)?.map(Number);
   if (roots) return estimateTwoRoots(roots[0], roots[1]);
+  const timesRoot = match(String.raw`(\d+) \\times \\sqrt\{(\d+)\}`)?.map(
+    Number,
+  );
+  if (timesRoot) {
+    const [n, square] = timesRoot;
+    const root = Math.sqrt(square);
+    const near = roundTo(n, 100);
+    return [[
+      step("The root is a whole number.", `\\sqrt{${square}} = ${root}`),
+      step(
+        "Round the other number, and multiply.",
+        `${n} \\times ${root} ≈ ${near} \\times ${root} = ${near * root}`,
+      ),
+    ], near * root];
+  }
+  const cubeBySquare = match(String.raw`(\d+)\^3 \\div (\d+)\^2`)?.map(Number);
+  if (cubeBySquare) {
+    const [n, other] = cubeBySquare;
+    if (n % other === 0) {
+      const times = n / other;
+      const [steps, near] = estimateTwo([times * times, n]);
+      return [[
+        step(
+          `${n} is ${times} times ${other}, so dividing by ${other} twice leaves ${times} twice.`,
+          `${n}^3 \\div ${other}^2 = ${times}^2 \\times ${n}`,
+        ),
+        ...steps,
+      ], near];
+    }
+    return [[
+      step(
+        `${n} and ${other} are almost the same, so two of the three factors almost cancel.`,
+        `${n}^3 \\div ${other}^2 ≈ ${n}^3 \\div ${n}^2 = ${n}`,
+      ),
+    ], n];
+  }
   const fourth = match(String.raw`(\d+)\^4`)?.map(Number);
   if (fourth) {
     const [n] = fourth;

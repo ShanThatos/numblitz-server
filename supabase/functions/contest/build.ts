@@ -4,22 +4,23 @@
 // The rules:
 // - Each question comes from a version of a trick, such as its easy or its hard problems, and only
 //   at a place where contests ask that kind of question.
-// - Real tests ask some things more often than others, such as percents. So each version has its own
-//   chance, which was fitted to them.
-// - A trick comes at most MOST_USES times, each time in a harder version, and with at least TRICK_GAP
-//   questions between (MATH_TRICK_GAP in general math, which has fewer questions). Tricks that feel
-//   alike, such as times 25 and times 75, aren't close together either. Tricks that share one idea
-//   (SHARED_KINDS) keep the distance of a single trick.
-// - One part of a trick comes at most once in general math, and in number sense twice, far apart.
+// - Each test is random on its own, whatever a student had before (the owner's wish, January 2, 2027).
+//   So the chances alone keep tests different: each version has its own, fitted to how often real
+//   tests ask that idea, and what they hardly ever ask is rare here too. `check-repeats.ts` counts it.
+// - A trick comes at most MOST_USES times, and each time it asks an idea again, in a harder version.
+//   At least TRICK_GAP questions are between (MATH_TRICK_GAP in general math, which has fewer
+//   questions), or half of that between two of its ideas, such as the areas of triangles and circles.
+//   Tricks that feel alike, such as times 25 and times 75, aren't close together either. Tricks that
+//   share one idea (SHARED_KINDS) keep the distance of a single trick.
+// - One idea, such as the angle between the hands of a clock, comes at most once in general math, and in
+//   number sense twice, far apart, whichever parts ask it, in words or with a drawing.
 // - Each question of a kind makes another one of that kind less likely, and the narrow kinds, such as
 //   bases, have a limit.
 // - No question comes twice, whichever way it is written, and two in a row never have one answer. No
 //   sentence comes twice with other numbers either. Only formulas, such as 35 × 95, can.
 // - In number sense nothing is multiple choice, as in real contests: "Which is larger, 1/3 or 1/4?"
 //   takes 1/3. In general math every question has five choices, which choices.ts makes.
-// - It differs from the latest tests of its level: no trick has the place it had in one of them, no
-//   question comes back, and some tricks of the last test sit this one out.
-// - A practice test has no question of a contest that isn't over yet.
+// - A practice test has no question of a contest that isn't over yet, and a contest none of the last ones.
 
 import { type Asked, Generator, hasFigure, type Made, type Problem, type Trick } from "../problems/generator.ts";
 import { equal } from "../problems/language.ts";
@@ -43,46 +44,40 @@ interface Shape {
   trickGap: number;
   /** How often one trick can come. */
   mostUses: number;
-  /** How often one part of a trick can come. */
-  partUses: number;
+  /** How often one idea can come. */
+  ideaUses: number;
   /** How many questions of one narrow kind it can have. */
   mostNarrow: number;
 }
 /** Wide tricks, such as Solving for x, come more than twice in many real tests. */
-export const MOST_USES = 4;
+export const MOST_USES = 6;
 export const NUMBER_SENSE: Shape = {
   length: TEST_LENGTH,
   trickGap: TRICK_GAP,
   mostUses: MOST_USES,
-  partUses: 2,
+  ideaUses: 2,
   mostNarrow: 4,
 };
 export const MATH: Shape = {
   length: MATH_LENGTH,
   trickGap: MATH_TRICK_GAP,
   mostUses: MOST_USES,
-  partUses: 1,
+  ideaUses: 1,
   mostNarrow: 2,
 };
-/** How many questions are between two of the same part of a trick. */
-export const PART_GAP = 24;
+/** How many questions are between two about the same idea. */
+export const IDEA_GAP = 24;
 /** Questions with a drawing take room and time: how many a test can have, and how many others are between two. */
-export const MOST_DRAWN = 5;
+export const MOST_DRAWN = 7;
+/** Each test picks its own most, so that not all have the same number. */
+const FEWEST_DRAWN = 4;
 export const DRAWN_GAP = 4;
 /** How much likelier a drawing is where a test has fewer so far than its share. */
 const DRAWN_LATE = 4;
 /** Of a version that has no chance of its own. */
 const USUAL_CHANCE = 100;
-/** How many of the latest tests a new one must differ from. */
-export const RECENT_TESTS = 4;
-/** How much likelier a trick is when this test, or the last one, hasn't used it. */
+/** How much likelier a trick is when this test hasn't used it. */
 const NEW_HERE = 4;
-const NOT_IN_LAST = 3;
-/** One in this many of the tricks of the last test sits the next one out, where others fit. */
-const RESTING = 4;
-/** How much likelier it is when no recent test had it within NEAR places from here. */
-const NOT_NEAR = 8;
-const NEAR = 5;
 /** How much less likely each question of a kind makes the next one. */
 const SAME_KIND = 2;
 /** The kinds about a single idea, where a few questions are plenty. */
@@ -118,7 +113,6 @@ export interface Question extends Problem {
 
 /** Some questions have no trick to learn, so they go by this name. Only `made` says what made them. */
 const NO_TRICK = "warmup";
-const trickOf = ({ name, made }: Pick<Question, "name" | "made">) => name === NO_TRICK && made ? made.by : name;
 
 /** The question as anyone may see it once the answers are out. */
 export const withoutNumbers = ({ made: _, ...question }: Question): Question => question;
@@ -136,6 +130,8 @@ export interface Version {
   to: number;
   /** How often tests ask it where it suits, compared with the others. */
   chance?: number | null;
+  /** What a student would call "that one again". Without any, each maker is an idea of its own. */
+  ideas?: string[] | null;
   /** What makes the problems. */
   makers: Trick[];
 }
@@ -148,37 +144,28 @@ const pickByChance = <T>(items: T[], chanceOf: (item: T) => number, random: Rand
   return items[chances.findIndex((chance) => (left -= chance) < 0)];
 };
 
-/** What a new test needs to know about an earlier one. */
-type Earlier = Pick<Question, "name" | "question" | "choices" | "written" | "made" | "figure">[];
+/** Questions that a new test must not ask again. */
+type Earlier = Pick<
+  Question,
+  "name" | "question" | "choices" | "written" | "made" | "figure"
+>[];
 
 /** With what its drawing shows: "What is the area of this triangle?" alone can be any triangle. */
 const inWords = ({ question, figure }: Pick<Question, "question" | "figure">) =>
   figure ? `${question} ${figure.about}` : question;
 
-/** What a place in the test allows, whatever comes before it. Null where it is taken. */
-type Place = { suited: Version[]; recentTricks: Set<string> } | null;
+const ideasOf = ({ ideas, makers }: Version) =>
+  ideas?.length ? ideas : makers.map(({ name }) => name);
 
-/** Whether a version of this trick made the question. A question without a page names only its part. */
-const isFrom = ({ trick, makers }: Version, question: Earlier[number]) =>
-  [trick, ...makers.map(({ name }) => name)].includes(trickOf(question));
-
-const readPlaces = (versions: Version[], taken: Set<number>, recent: Earlier[], length: number) =>
-  Array.from({ length }, (_, i): Place => {
-    const place = i + 1;
-    if (taken.has(place)) return null;
-    const around = recent.flatMap((test) => test.slice(Math.max(0, i - NEAR), place + NEAR));
-    return {
-      suited: versions.filter((x) =>
-        x.from <= place && place <= x.to && !recent.some((test) => test[i] && isFrom(x, test[i]))
-      ),
-      recentTricks: new Set(around.map(trickOf)),
-    };
-  });
+/** One page can teach several ideas, such as the areas of triangles and circles. */
+const shareIdea = (x: Version, y: Version) =>
+  !x.ideas?.length || !y.ideas?.length ||
+  x.ideas.some((idea) => y.ideas!.includes(idea));
 
 const planOnce = (
-  places: Place[],
-  { trickGap, mostUses, partUses, mostNarrow }: Shape,
-  lastTricks: Set<string>,
+  /** The versions that suit each place, or null where it is taken. */
+  places: (Version[] | null)[],
+  { trickGap, mostUses, ideaUses, mostNarrow }: Shape,
   withDrawing: Set<Version | null>,
   random: RandomInt,
 ) => {
@@ -186,48 +173,50 @@ const planOnce = (
   /** The versions that are planned so far, by their tricks. */
   const uses = new Map<string, Version[]>();
   const kinds = new Map<string, number>();
-  /** Where each part of a trick was asked. */
-  const parts = new Map<string, number[]>();
+  /** Where each idea was asked. */
+  const ideas = new Map<string, number[]>();
   let drawn = 0;
-  const resting = new Set([...lastTricks].filter(() => random(RESTING) === 0));
-  for (const place of places) {
-    if (!place) {
+  const mostDrawn = FEWEST_DRAWN + random(MOST_DRAWN - FEWEST_DRAWN + 1);
+  for (const suited of places) {
+    if (!suited) {
       plan.push(null);
       continue;
     }
     const near = (gap: number) => plan.slice(-gap).filter((x) => x !== null);
-    const nearTricks = near(trickGap).map(({ trick }) => trick);
+    const alike = (x: Version, gap: number) =>
+      near(gap).some((y) => y.trick === x.trick && shareIdea(x, y));
     const nearKinds = near(KIND_GAP).map(({ kind }) => kind);
     const nearShared = near(trickGap).map(({ kind }) => kind).filter((kind) => SHARED_KINDS.includes(kind));
     const usesOf = (name: string) => uses.get(name)?.length ?? 0;
-    const canComeBack = (part: string) => {
-      const before = parts.get(part);
-      return !before || before.length < partUses && plan.length - before.at(-1)! > PART_GAP;
+    const canComeBack = (idea: string) => {
+      const before = ideas.get(idea);
+      return !before ||
+        before.length < ideaUses && plan.length - before.at(-1)! > IDEA_GAP;
     };
-    const canDraw = drawn < MOST_DRAWN && !near(DRAWN_GAP).some((x) => withDrawing.has(x));
-    const isLate = drawn < Math.floor(plan.length / places.length * MOST_DRAWN);
+    const canDraw = drawn < mostDrawn && !near(DRAWN_GAP).some((x) => withDrawing.has(x));
+    const isLate = drawn < Math.floor(plan.length / places.length * mostDrawn);
     const kindUses = (kind: string) => kinds.get(kind) ?? 0;
-    const free = place.suited.filter((x) =>
-      !nearTricks.includes(x.trick) && !nearKinds.includes(x.kind) &&
+    const free = suited.filter((x) =>
+      !alike(x, trickGap) && !near(trickGap / 2).some(({ trick }) => trick === x.trick) &&
+      !nearKinds.includes(x.kind) &&
       !nearShared.includes(x.kind) &&
       usesOf(x.trick) < mostUses &&
       (canDraw || !withDrawing.has(x)) &&
       (kindUses(x.kind) < mostNarrow || !NARROW_KINDS.includes(x.kind)) &&
-      !uses.get(x.trick)?.some((y) => y === x || y.from >= x.from) &&
-      x.makers.every(({ name }) => canComeBack(name))
+      !uses.get(x.trick)?.some((y) => y === x || y.from >= x.from && shareIdea(x, y)) &&
+      ideasOf(x).every(canComeBack)
     );
     if (!free.length) return null;
-    const rested = free.filter(({ trick }) => !resting.has(trick));
     const isNew = (x: Version) =>
       !usesOf(x.trick) && !(SHARED_KINDS.includes(x.kind) && kindUses(x.kind));
     const chanceOf = (x: Version) =>
       (x.chance ?? USUAL_CHANCE) / SAME_KIND ** kindUses(x.kind) *
       (isLate && withDrawing.has(x) ? DRAWN_LATE : 1) *
-      (isNew(x) ? NEW_HERE : 1) *
-      (lastTricks.has(x.trick) ? 1 : NOT_IN_LAST) *
-      (place.recentTricks.has(x.trick) ? 1 : NOT_NEAR);
-    const version = pickByChance(rested.length ? rested : free, chanceOf, random);
-    for (const { name } of version.makers) parts.set(name, [...(parts.get(name) ?? []), plan.length]);
+      (isNew(x) ? NEW_HERE : 1);
+    const version = pickByChance(free, chanceOf, random);
+    for (const idea of ideasOf(version)) {
+      ideas.set(idea, [...(ideas.get(idea) ?? []), plan.length]);
+    }
     kinds.set(version.kind, kindUses(version.kind) + 1);
     if (withDrawing.has(version)) drawn++;
     plan.push(version);
@@ -240,38 +229,21 @@ const planOnce = (
 export const planTest = (
   versions: Version[],
   taken: Set<number>,
-  recent: Earlier[] = [],
   random: RandomInt = secureRandomInt,
   shape: Shape = NUMBER_SENSE,
 ) => {
-  const places = readPlaces(versions, taken, recent, shape.length);
-  const lastTricks = new Set(recent[0]?.map(trickOf));
-  const withDrawing = new Set(versions.filter(({ makers }) => makers.some(hasFigure)));
+  const places = Array.from(
+    { length: shape.length },
+    (_, i) => taken.has(i + 1) ? null : versions.filter((x) => x.from <= i + 1 && i + 1 <= x.to),
+  );
+  const withDrawing = new Set(
+    versions.filter(({ makers }) => makers.some(hasFigure)),
+  );
   for (let tries = 0; tries < PLAN_TRIES; tries++) {
-    const plan = planOnce(places, shape, lastTricks, withDrawing, random);
+    const plan = planOnce(places, shape, withDrawing, random);
     if (plan) return plan;
   }
   return null;
-};
-
-/**
- * The chances suit a test that differs from RECENT_TESTS others, because those make the tricks that
- * are asked often rarer. So a student's first tests follow planned ones that nobody has seen.
- */
-const withUnseen = (
-  versions: Version[],
-  taken: Set<number>,
-  recent: Earlier[],
-  random: RandomInt,
-  shape: Shape,
-) => {
-  const unseen: Earlier[] = [];
-  while (recent.length + unseen.length < RECENT_TESTS) {
-    const plan = planTest(versions, taken, unseen, random, shape);
-    if (!plan) break;
-    unseen.unshift(plan.map((x) => ({ name: x?.trick ?? NO_TRICK, question: "", choices: null })));
-  }
-  return [...recent, ...unseen];
 };
 
 /**
@@ -359,7 +331,6 @@ const writtenAnswer = ({ answer, written }: Question) => written ?? answer;
 const buildOnce = (
   versions: Version[],
   kind: TestKind,
-  recent: Earlier[],
   /** The parts of the questions that mustn't come back. */
   old: Set<string>,
   spent: Set<Version>,
@@ -370,7 +341,7 @@ const buildOnce = (
   const made = makePlain(kind, random);
   const taken = new Set(made.keys());
   const unspent = versions.filter((x) => !spent.has(x));
-  const plan = planTest(unspent, taken, recent, random, isMath ? MATH : NUMBER_SENSE);
+  const plan = planTest(unspent, taken, random, isMath ? MATH : NUMBER_SENSE);
   if (!plan) {
     if (!spent.size) throw new Error("no plan fits these versions");
     // With other luck, the spent ones may still have a problem.
@@ -446,24 +417,20 @@ const buildOnce = (
 };
 
 /**
- * `recent` has the latest tests of this level, newest first. The questions in `secret` aren't asked
- * either, but don't change anything else. `steps` has the ways to work out each trick's problems,
+ * The questions in `avoided` aren't asked again. `steps` has the ways to work out each trick's problems,
  * which only general math needs, for its choices.
  */
 export const buildTest = (
   versions: Version[],
   kind: TestKind,
-  recent: Earlier[] = [],
-  secret: Earlier = [],
+  avoided: Earlier = [],
   random: RandomInt = secureRandomInt,
   steps: Map<string, Methods> = new Map(),
 ): Question[] => {
-  const old = new Set([...recent.flat(), ...secret].map(partsOf));
+  const old = new Set(avoided.map(partsOf));
   const spent = new Set<Version>();
-  const shape = isNumberSense(kind) ? NUMBER_SENSE : MATH;
-  const earlier = withUnseen(versions, new Set(makePlain(kind, random).keys()), recent, random, shape);
   for (let tries = 0; tries < TEST_TRIES; tries++) {
-    const test = buildOnce(versions, kind, earlier, old, spent, random, steps);
+    const test = buildOnce(versions, kind, old, spent, random, steps);
     if (test) return test;
   }
   throw new Error("these versions have too few problems for a new test");
