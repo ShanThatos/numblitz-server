@@ -4,14 +4,29 @@ export interface Step {
   do: string;
   math: string[];
   soFar?: string;
+  how?: BorrowedSolution;
 }
+
+export interface Borrowed {
+  topic: string;
+  question: string;
+  answer: string;
+}
+type DraftStep = Step & { by?: Borrowed };
 
 export interface Solution {
   name?: string;
   steps: Step[];
 }
 
-export type Line = (scope: Scope, solutions: Solution[]) => boolean | void;
+export interface BorrowedSolution extends Solution {
+  problem: string;
+  topic: { name: string; category_name: string; section?: string };
+}
+
+export type Draft = Omit<Solution, "steps"> & { steps: DraftStep[]; section?: string };
+
+export type Line = (scope: Scope, solutions: Draft[]) => boolean | void;
 
 const NAME = /^([A-Za-z_]\w*)\s*=(?!=)(.*)$/s;
 
@@ -21,7 +36,7 @@ export const compileVar = (text: string) => {
   return { name, value: compileExpression(source) };
 };
 
-const lastOf = (solutions: Solution[]) => {
+const lastOf = (solutions: Draft[]) => {
   const step = solutions.at(-1)?.steps.at(-1);
   if (!step) throw new Error("this line needs a @step before it");
   return step;
@@ -63,6 +78,16 @@ const LINES: Record<string, (text: string) => Line> = {
       lastOf(solutions).math.push(...[...iterate(lines(scope))].map((line) => show(line)));
     };
   },
+  by: (text) => {
+    const line = compileTemplate(text);
+    return (scope, solutions) => {
+      const [, topic, question, answer] = /^(\w+)\s+(.+) = (.+)$/.exec(line(scope)) ?? [];
+      if (!topic) throw new Error("@by needs a topic, a problem and its answer");
+      const step = lastOf(solutions);
+      step.math.push(`$${question} = ${answer}$`);
+      step.by = { topic, question: `$${question}$`, answer: `$${answer}$` };
+    };
+  },
   sofar: (text) => {
     const boxes = compileTemplate(text);
     return (scope, solutions) => {
@@ -90,7 +115,7 @@ export const readLines = (code: string): Source[] =>
       return { name, text };
     });
 
-export const runLines = (lines: Line[], scope: Scope, solutions: Solution[]) =>
+export const runLines = (lines: Line[], scope: Scope, solutions: Draft[]) =>
   lines.every((line) => line(scope, solutions) !== false);
 
 export const compileLines = (sources: Source[]): Line[] => {
@@ -118,7 +143,7 @@ export const compileLines = (sources: Source[]): Line[] => {
   return block(false);
 };
 
-export const tidy = (solutions: Solution[], title = ""): Solution[] =>
+export const tidy = (solutions: Draft[], title = ""): Draft[] =>
   solutions
     .map(({ name = title, steps }) => ({
       ...(name && { name }),

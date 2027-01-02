@@ -12,7 +12,7 @@ import { readPages } from "./pages.ts";
 import { retry } from "./retry.ts";
 import { search, SEARCH_RULES, type SearchableTrick, type SearchRule } from "./search.ts";
 import { readSecretKey } from "./secret_key.ts";
-import { methodsOf, type Solved, trySolve } from "./steps.ts";
+import { methodsOf, namesOf, type Solved, trySolve } from "./steps.ts";
 
 const MAX_AMOUNT = 50;
 const MAX_TEXT = 1000;
@@ -65,9 +65,9 @@ const loadSearchRules = cachedRows(
     rows.map(({ rules, trick }) => ({ name: trick.name, rules })),
 );
 
-const loadTitles = cachedRows(
-  "tricks_view?select=name,title&order=name",
-  (rows: { name: string; title: string }[]) => new Map(rows.map((x) => [x.name, x.title])),
+const loadNames = cachedRows(
+  "tricks_view?select=name,title,category_name,sections&order=name",
+  namesOf,
 );
 
 const levelRowsOf = new Map<string, () => Promise<LevelRow[]>>();
@@ -132,14 +132,14 @@ const steps = async (request: Request) => {
     problems.length <= MAX_AMOUNT && problems.every(isSolved);
   if (!isFine) return reply({ detail: "The problems can't be read" }, 422);
   try {
-    const [tricks, titles] = await Promise.all([loadTricks(), loadTitles()]);
+    const [tricks, names] = await Promise.all([loadTricks(), loadNames()]);
     const shown = tricks.get(trick);
     const isShown = shown?.hidden === false;
     if (isShown && isEstimate(shown)) {
-      const title = titles.get(trick);
+      const title = names.get(trick)?.title;
       return reply({ solutions: problems.map((problem) => solveQuizEstimate(problem, title)) });
     }
-    const methods = isShown ? methodsOf(tricks, trick, titles.get(trick)) : undefined;
+    const methods = isShown ? methodsOf(tricks, trick, names) : undefined;
     return reply({ solutions: problems.map((problem) => trySolve(methods, onlyShown(problem, tricks))) });
   } catch (error) {
     console.error("steps", error);

@@ -1,6 +1,6 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import { Generator, type Trick } from "../functions/problems/generator.ts";
-import { methodsOf, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
+import { methodsOf, namesOf, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
 
 const trick = (code: string, name = "test"): Trick => ({ name, code, format: "auto", units: "", rtl: false });
 const byTrick = (...codes: string[]) => ({ parts: codes.map((code) => trick(code)) });
@@ -286,6 +286,46 @@ Deno.test("a group has the ways of its parts", () => {
   same(solve(methods, problem("$5 \\times 40$", "$200$"))?.[0].do, "Halve the tens.");
   same(solve(methods, problem("$5 \\times 12$", "$60$")), null);
   same(solve(methods, problem("$7 \\times 12$", "$84$")), null);
+});
+
+Deno.test("a way is named after the section of its topic's page", () => {
+  const times = trick(
+    "@read times(a, b)\n@answer {a * b}\n@way b == 111\n@section by_111\n@step Go.\n@way\n@step Go.",
+    "times",
+  );
+  const names = namesOf([{ name: "times", title: "Times 11", sections: { by_111: "Times 111" } }]);
+  const methods = methodsOf(new Map([["times", times]]), "times", names);
+  const nameFor = (b: number) => solveAll(methods, problem(`$23 \\times ${b}$`, `$${23 * b}$`))?.[0].name;
+  same([nameFor(111), nameFor(11)], ["Times 111", "Times 11"]);
+});
+
+Deno.test("a step borrows the solution of another topic, one level deep", () => {
+  const known = [
+    trick(
+      "@read times(a, 111)\n@answer {a * 111}\n@way\n@section by_111\n@step Add.\n@by ones {a} \\times 11 = {a * 11}",
+      "elevens",
+    ),
+    trick("@read times(a, 11)\n@answer {a * 11}\n@way\n@step Deep.", "ones"),
+  ];
+  const borrow = (by: string) => {
+    const user = trick(`@read times(a, 37)\n@answer {a * 37}\n@way\n@step Go.\n@by ${by}`, "user");
+    const tricks = new Map([user, ...known].map((x) => [x.name, x]));
+    const names = namesOf([
+      { name: "user", title: "Times 37" },
+      { name: "elevens", title: "Times 11", category_name: "times", sections: { by_111: "Times 111" } },
+    ]);
+    return solveAll(methodsOf(tricks, "user", names), problem("$54 \\times 37$", "$1998$"));
+  };
+  const step = { do: "Go.", math: ["$18 \\times 111 = 1998$"] };
+  const how = {
+    name: "Times 111",
+    problem: "$18 \\times 111$",
+    steps: [{ do: "Add.", math: ["$18 \\times 11 = 198$"] }],
+    topic: { name: "elevens", category_name: "times", section: "by_111" },
+  };
+  same(borrow("elevens {a // 3} \\times 111 = {a * 37}"), [{ name: "Times 37", steps: [{ ...step, how }] }]);
+  same(borrow("missing {a // 3} \\times 111 = {a * 37}"), [{ name: "Times 37", steps: [step] }]);
+  same(borrow("elevens {a // 3} \\times 111 = 7")?.[0].steps[0].how, undefined);
 });
 
 Deno.test("words that weren't picked are read from the text, and never saved", () => {

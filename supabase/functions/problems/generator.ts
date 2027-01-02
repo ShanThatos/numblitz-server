@@ -19,7 +19,16 @@ import { Num } from "./number.ts";
 import type { Part } from "./question.ts";
 import { type RandomInt, secureRandomInt } from "./random.ts";
 import { compilePattern, matches, namesIn, type Pattern } from "./search.ts";
-import { compileLines, compileVar, type Line, readLines, runLines, type Solution, type Source, tidy } from "./ways.ts";
+import {
+  compileLines,
+  compileVar,
+  type Draft as WayDraft,
+  type Line,
+  readLines,
+  runLines,
+  type Source,
+  tidy,
+} from "./ways.ts";
 
 export interface Trick {
   name: string;
@@ -256,6 +265,7 @@ const compileText = (source: string): Text => {
 interface Way {
   fits: ReturnType<typeof compileExpression> | null;
   lines: Line[];
+  section?: string;
 }
 interface Compiled {
   pick: Directive[];
@@ -301,7 +311,8 @@ const compileTrick = (code: string): Compiled => {
     plain: middle.filter(({ name }) => name === "plain").map(({ text }) => compileExpression(text)),
     ways: ways.map(({ fits, lines }) => ({
       fits: fits ? compileExpression(fits) : null,
-      lines: compileLines(lines),
+      lines: compileLines(lines.filter(({ name }) => name !== "section")),
+      section: lines.find(({ name }) => name === "section")?.text,
     })),
     wrong: lines.slice(end).filter(({ name }) => name === "wrong").map(({ text }) => compileExpression(text)),
   };
@@ -508,13 +519,19 @@ export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIt
 
 export const hasFigure = ({ code }: Trick) => /^\s*@draw\s/m.test(code);
 
+export interface TopicNames {
+  title?: string;
+  category?: string;
+  sections?: Map<string, string>;
+}
+
 export const solveFrom = (
   trick: Trick,
   readings: Iterable<Names>,
   answer: string,
   test: Test,
-  title?: string,
-): Solution[] | null | undefined => {
+  names: TopicNames = {},
+): WayDraft[] | null | undefined => {
   const { problem, plain, ways } = compile(trick.code);
   const scopes = [...readings].map((numbers) => scopeOf({ ...numbers, test })).filter((scope) => {
     const draft = newDraft(trick);
@@ -529,12 +546,13 @@ export const solveFrom = (
   if (test !== "choices" && scopes.some((scope) => plain.some((isPlain) => truthy(isPlain(scope))))) {
     return null;
   }
-  for (const { fits, lines } of ways) {
+  for (const { fits, lines, section } of ways) {
     for (const { vars } of scopes) {
       const scope: Scope = { vars: newVars(vars), random: noRandom };
-      const solutions: Solution[] = [];
+      const solutions: WayDraft[] = [];
       if ((!fits || truthy(fits(scope))) && runLines(lines, scope, solutions)) {
-        return tidy(solutions, title);
+        const name = names.sections?.get(section ?? "");
+        return tidy(solutions, name ?? names.title).map((solution) => ({ ...solution, ...(name && { section }) }));
       }
     }
   }
