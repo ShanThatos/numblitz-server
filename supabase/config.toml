@@ -1,0 +1,7 @@
+project_id = "numblitz"
+
+[db]
+major_version = 15
+
+[storage]
+enabled = false

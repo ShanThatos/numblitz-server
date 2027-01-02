@@ -1,6 +1,6 @@
 # NumBlitz server
 
-The Supabase Edge Functions of the NumBlitz app, in TypeScript. `supabase/functions/problems` generates and solves its math problems. There is no backup server.
+The database and the Supabase Edge Functions of the NumBlitz app, in TypeScript. `supabase/functions/problems` generates and solves its math problems. There is no backup server.
 
 Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, and the rules. They apply here too.
 
@@ -8,10 +8,14 @@ Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, 
 
 This file and those in the folders say how to work here. The business rules, such as what a solution should look like, who may practice what or what goes on a test, are in the project's private notes, one for each subject. Read those of a subject before changing it, write new rules there, and never copy them into this public repo.
 
+## The database
+
+**Changes to its structure, rules, functions and jobs are files in `supabase/migrations`, and GitHub applies them after the merge.** Content and other data is edited directly in the live database, without a file (the owner's wish, January 2, 2027). `supabase/README.md` says how to change, build, test, compare and restore it. Whatever decides who may read or change something gets a test in `supabase/tests/database`.
+
 ## The Edge Function
 
 - Every function reads the database's secret key with `readSecretKey` and sends it only as `apikey`, never as `Authorization`: Supabase's newer keys aren't sign-ins.
-- **Merging does not deploy it.** The workflow `deploy-functions.yml`, started by hand on `main`, puts all functions here live at one commit, then uses the live site. It stops while a competition runs and when the commit's checks haven't passed. With an older commit as `commit` it undoes a release. It uses the secret `SUPABASE_ACCESS_TOKEN`, which the owner made. If that stops working, deploy with the Supabase connector: an `index.ts` with only `import "https://raw.githubusercontent.com/ShanThatos/numblitz-server/<commit>/supabase/functions/<name>/index.ts";` and `verify_jwt` off, because installed apps send no key.
+- **Merging does not deploy it,** only new migrations go live by themselves. The workflow `deploy-functions.yml`, started by hand on `main`, puts all functions here live at one commit, then uses the live site. It stops while a competition runs and when the commit's checks haven't passed. With an older commit as `commit` it undoes a release. It uses the secret `SUPABASE_ACCESS_TOKEN`, which the owner made. If that stops working, deploy with the Supabase connector: an `index.ts` with only `import "https://raw.githubusercontent.com/ShanThatos/numblitz-server/<commit>/supabase/functions/<name>/index.ts";` and `verify_jwt` off, because installed apps send no key.
 - The header `X-Commit` of every answer says which commit is live (`commit.ts`).
 - After a deploy, and after adding many questions or topics, run `scripts/healthcheck.js` of `numblitz-app`. `GET /contest/check?kind=math` makes a test without saving or showing it, so that we notice at once when one kind can't be made.
 - Always change it here first, so that this repo matches what is live.

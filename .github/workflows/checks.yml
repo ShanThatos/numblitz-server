@@ -22,3 +22,52 @@ jobs:
       - run: deno fmt --check
       - run: deno check supabase/functions/*/index.ts supabase/*.ts supabase/test-copy/*.ts supabase/tests/*.ts
       - run: deno test --parallel --allow-env --allow-read supabase/tests
+
+  database:
+    name: Database builds and keeps its rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: See whether a pull request can change the database
+        id: database
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 -- supabase/migrations supabase/tests/database 'supabase/*.sql' supabase/config.toml supabase/check-migrations.ts .github; then
+            echo "Nothing here can change the database."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: denoland/setup-deno@v2
+        if: steps.database.outputs.changed
+        with:
+          deno-version: v2.x
+      - run: deno run -A supabase/check-migrations.ts ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        if: steps.database.outputs.changed
+      - run: npx --yes supabase@3.8.0 db start
+        if: steps.database.outputs.changed
+      - run: npx supabase@3.8.0 db lint --schema public,private --fail-on error
+        if: steps.database.outputs.changed
+      - run: npx supabase@3.8.0 test db
+        if: steps.database.outputs.changed
+
+  migrate:
+    name: Database changes go live
+    if: ${{ github.event_name == 'push' }}
+    needs: [edge-function, database]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: live-database
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno run -A supabase/apply-migrations.ts uhfwvrttwkpkezltxzpv
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
