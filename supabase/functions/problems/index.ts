@@ -7,6 +7,7 @@ import { generateQuiz, hasFigure, type Made, type Trick } from "./generator.ts";
 import { LEVEL_ROWS, type LevelRow, makersOf } from "./level.ts";
 import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
+import { readPages } from "./pages.ts";
 import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
 import { methodsOf, type Solved, trySolve } from "./steps.ts";
@@ -30,14 +31,15 @@ const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result
     if (cached && Date.now() - cached.at < CACHE_MS) return cached.result;
     try {
       const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-      const read = async () => {
-        const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${query}`, {
+      const readPage = async (page: string) => {
+        const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${page}`, {
           headers: { apikey: key, Authorization: `Bearer ${key}` },
           signal: AbortSignal.timeout(5000),
         });
         if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
         return (await response.json()) as Row[];
       };
+      const read = () => readPages(query, readPage);
       cached = { result: convert(await (cached ? read() : retry(read))), at: Date.now() };
     } catch (error) {
       if (!cached) throw error;
@@ -49,7 +51,7 @@ const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result
 
 type Tricks = Map<string, Trick & { hidden: boolean }>;
 const loadTricks = cachedRows(
-  "mathgen_models?select=name,code,format,units,rtl,hidden",
+  "mathgen_models?select=name,code,format,units,rtl,hidden&order=name",
   (rows: (Trick & { hidden: boolean })[]): Tricks => new Map(rows.map((x) => [x.name, x])),
 );
 
@@ -62,7 +64,7 @@ const loadSearchRules = cachedRows(
 );
 
 const loadTitles = cachedRows(
-  "tricks_view?select=name,title",
+  "tricks_view?select=name,title&order=name",
   (rows: { name: string; title: string }[]) => new Map(rows.map((x) => [x.name, x.title])),
 );
 
@@ -70,7 +72,7 @@ const levelRowsOf = new Map<string, () => Promise<LevelRow[]>>();
 /** How hard a topic's problems are. Without it a quiz has them all, because quizzes matter more. */
 const loadLevelRows = (name: string) => {
   const load = levelRowsOf.get(name) ??
-    cachedRows(`${LEVEL_ROWS}&trick=eq.${name}`, (rows: LevelRow[]) => rows);
+    cachedRows(`${LEVEL_ROWS}&trick=eq.${name}&order=version`, (rows: LevelRow[]) => rows);
   levelRowsOf.set(name, load);
   return load().catch((error) => {
     console.error(`${name}: can't read what is for elementary school`, error);
@@ -79,7 +81,7 @@ const loadLevelRows = (name: string) => {
 };
 
 const loadLocked = cachedRows(
-  "tricks_view?select=name&for_members=is.true",
+  "tricks_view?select=name&for_members=is.true&order=name",
   (rows: { name: string }[]) => new Set(rows.map(({ name }) => name)),
 );
 /** Without the list everything is open, because quizzes matter more than the lock. */

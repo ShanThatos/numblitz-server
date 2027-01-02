@@ -54,7 +54,7 @@ type VersionRow = Pick<Version, "trick" | "version" | "kind" | "ideas"> & {
 };
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const { send, read, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
+  const { send, read, readAll, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
   const add = async <Row>(table: string, body: unknown) => {
     const response = await send(table, { method: "POST", body, prefer: "return=representation" });
     return ((await response.json()) as Row[])[0];
@@ -212,10 +212,10 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       ),
     async versions(kind) {
       const [rows, tricks] = await Promise.all([
-        read<VersionRow>(
-          `trick_versions?select=trick,version,kind,ideas,parts,rules,range:${kind},chance:${kind}_chance&${kind}=not.is.null&kind=neq.estimate`,
+        readAll<VersionRow>(
+          `trick_versions?select=trick,version,kind,ideas,parts,rules,range:${kind},chance:${kind}_chance&${kind}=not.is.null&kind=neq.estimate&order=trick,version`,
         ),
-        read<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden"),
+        readAll<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden&order=name"),
       ]);
       const byName = new Map(tricks.map((trick) => [trick.name, trick]));
       const find = (name: string) => {
@@ -300,7 +300,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       )).map(({ trick, ...quiz }) => ({ ...quiz, trick: trick.name })),
     async methods() {
       const [tricks, shown] = await Promise.all([
-        read<Trick>("mathgen_models?select=name,code,format,units,rtl"),
+        readAll<Trick>("mathgen_models?select=name,code,format,units,rtl&order=name"),
         read<{ name: string; title: string }>("tricks_view?select=name,title"),
       ]);
       const byName = new Map(tricks.map((trick) => [trick.name, trick]));
@@ -317,7 +317,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       ),
     tricks: async () =>
       new Map(
-        (await read<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden"))
+        (await readAll<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden&order=name"))
           .map((trick) => [trick.name, trick]),
       ),
     levelRows: (tricks) => read<LevelRow>(`${LEVEL_ROWS}&trick=in.(${tricks.join()})`),
