@@ -1217,8 +1217,9 @@ Deno.test("makes the questions of a contest only when asked for that", async () 
 
 Deno.test("checks that each kind of test can be made, without showing or saving it", async () => {
   const { call, entries, kinds, prints, wait } = setUp();
-  for (const [kind, questions] of [["middle", 80], ["elementary", 80], ["quiz", 30]])
+  for (const [kind, questions] of [["middle", 80], ["elementary", 80], ["quiz", 30]]) {
     same(await call(null, `/check?kind=${kind}`), { status: 200, body: { questions } });
+  }
   same(kinds, ["middle", "elementary"]);
   await call(null, "/check?kind=middle");
   same(kinds.length, 2);
