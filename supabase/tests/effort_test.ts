@@ -121,6 +121,15 @@ Deno.test("the easier way has the lower price", () => {
   }
 });
 
+Deno.test("times table facts from 6 to 12 and everything memorized cost the same", () => {
+  const priceOf = (line: string) => effort(line.split(" = ")[0], line);
+  const fact = priceOf("7 \\times 7 = 49");
+  const facts = ["7 \\times 8 = 56", "9 \\times 6 = 54", "12 \\times 11 = 132"];
+  const memorized = ["25^2 = 625", "26^2 = 676", "27^2 = 729", "36^2 = 1296", "3 \\times 37 = 111", "\\sqrt{729} = 27"];
+  for (const line of [...facts, ...memorized]) same(priceOf(line), fact, line);
+  for (const line of ["28^2 = 784", "29^2 = 841", "3 \\times 74 = 222"]) ok(priceOf(line) > fact, line);
+});
+
 Deno.test("a way that can't be read has no price", () => {
   same(effortOf([{ do: "", math: ["$2x = 8$"] }], "$2x = 8$"), null);
   same(effortOf([{ do: "Memorize this one.", math: [] }], "$2^5$"), null);

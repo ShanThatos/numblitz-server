@@ -5,7 +5,6 @@ const PRICES = {
   timesOne: 0.1,
   timesTwoOrFive: 0.6,
   fact: 1,
-  hardFact: 1.4,
   doubleDigit: 0.6,
   addDigit: 0.3,
   carryIntoSum: 0.2,
@@ -29,7 +28,6 @@ const PRICES = {
 
 const MEMORIZED_PRODUCTS = new Set([
   "3,37",
-  "3,74",
   "27,37",
   "7,143",
   "11,91",
@@ -46,7 +44,7 @@ const MEMORIZED_PRODUCTS = new Set([
   "7,715",
 ]);
 const isCountedUp = (few: number, by: number) => few <= 8 && [25, 125].includes(by);
-const LAST_MEMORIZED_SQUARE = 25;
+const isSquareMemorized = (n: number) => n <= 25 || [26, 27, 36].includes(n);
 
 export type Shortcut = (question: string, answer: string) => number | null;
 const LONG = 3;
@@ -66,7 +64,7 @@ const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : Math.abs(a));
 const factPrice = (x: number, y: number) => {
   if (x < 2 || y < 2) return PRICES.timesOne;
   if ([2, 5].includes(x) || [2, 5].includes(y)) return PRICES.timesTwoOrFive;
-  return x > 5 && y > 5 && x < 10 && y < 10 ? PRICES.hardFact : PRICES.fact;
+  return PRICES.fact;
 };
 
 const isRoundSum = (big: number, small: number) => {
@@ -145,7 +143,7 @@ const productPrice = (a: number, b: number): number => {
   if (MEMORIZED_PRODUCTS.has(`${p},${q}`) || isCountedUp(p, q)) return zeros + PRICES.fact;
   if (q <= 12) return zeros + factPrice(p, q);
   if (p === 11) return zeros + timesElevenPrice(q);
-  if (p === q && p <= LAST_MEMORIZED_SQUARE) return zeros + PRICES.fact;
+  if (p === q && isSquareMemorized(p)) return zeros + PRICES.fact;
   if (p === 2) return zeros + Math.min(PRICES.doubleDigit * digitsOf(q).length, additionPrice(q, q));
   return zeros + columnsPrice(p, q);
 };
@@ -329,7 +327,7 @@ class Work {
       case "√": {
         const root = new Num(Math.round(Math.sqrt(top(a))));
         if (!a.isInteger || root.mul(root).cmp(a)) throw new Error("no price for this root");
-        this.add(`√ ${keyOf(a)}`, top(root) <= LAST_MEMORIZED_SQUARE ? PRICES.fact : PRICES.largeRoot, root);
+        this.add(`√ ${keyOf(a)}`, isSquareMemorized(top(root)) ? PRICES.fact : PRICES.largeRoot, root);
         return root;
       }
     }
