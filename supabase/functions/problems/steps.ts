@@ -30,7 +30,7 @@ export interface Methods {
   parts: Trick[];
 }
 
-const withUnits = ({ question, units }: Solved) => {
+export const withUnits = ({ question, units }: Solved) => {
   const [, base] = /^\((base \d+)\)$/.exec(units) ?? [];
   // Without "to", 156 (base 7) can also be read as a number that is written in base 7.
   return base ? `${question} to ${base}` : question;

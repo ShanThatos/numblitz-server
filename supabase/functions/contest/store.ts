@@ -1,6 +1,7 @@
 import type { Trick } from "../problems/generator.ts";
 import { LEVEL_ROWS, type LevelRow } from "../problems/level.ts";
 import { retry } from "../problems/retry.ts";
+import { SEARCH_RULES, type SearchRule } from "../problems/search.ts";
 import { methodsOf } from "../problems/steps.ts";
 import type { Question, Version } from "./build.ts";
 import type {
@@ -52,8 +53,8 @@ type VersionRow = Pick<Version, "trick" | "version" | "kind" | "ideas"> & {
   range: [number, number];
 };
 
-export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const { send, read, readAll, readOne, change, remove, auth, userId, mayEmail } = createRest(supabaseUrl, serviceKey);
+export const createStore = (supabaseUrl: string, secretKey: string): Store => {
+  const { send, read, readAll, readOne, change, remove, auth, userId, mayEmail } = createRest(supabaseUrl, secretKey);
   const add = async <Row>(table: string, body: unknown) => {
     const response = await send(table, { method: "POST", body, prefer: "return=representation" });
     return ((await response.json()) as Row[])[0];
@@ -304,6 +305,23 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       return new Map(
         tricks.map(({ name }) => [name, methodsOf(byName, name, titles.get(name))]),
       );
+    },
+    async solvingTopics() {
+      const [rows, shown, families] = await Promise.all([
+        read<{ rules: SearchRule[]; trick: { name: string } }>(SEARCH_RULES),
+        read<{ name: string; elementary: string | null; family: string }>(
+          "tricks_view?select=name,elementary,family",
+        ),
+        read<{ name: string; tab: string }>("trick_families?select=name,tab"),
+      ]);
+      const rulesOf = new Map(rows.map(({ rules, trick }) => [trick.name, rules]));
+      const tabs = new Map(families.map(({ name, tab }) => [name, tab]));
+      return shown.map(({ name, elementary, family }) => ({
+        name,
+        rules: rulesOf.get(name) ?? [],
+        isMental: tabs.get(family) === "mental",
+        isElementary: elementary !== null,
+      }));
     },
     trickNames: async () => (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
     printsOf: (user) =>

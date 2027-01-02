@@ -8,8 +8,8 @@ import type { Photo } from "./model.ts";
 const CHATS = "tutor_chats?select=id,title,messages";
 const PAGES_MS = 10 * 60_000;
 
-export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const { send, read, readOne, change, remove, userId, mayEmail } = createRest(supabaseUrl, serviceKey);
+export const createStore = (supabaseUrl: string, secretKey: string): Store => {
+  const { send, read, readOne, change, remove, userId, mayEmail } = createRest(supabaseUrl, secretKey);
   let pages: { rows: Page[]; at: number } | null = null;
   return {
     userId,

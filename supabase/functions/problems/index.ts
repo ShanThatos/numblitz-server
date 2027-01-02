@@ -9,7 +9,8 @@ import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
 import { readPages } from "./pages.ts";
 import { retry } from "./retry.ts";
-import { search, type SearchableTrick, type SearchRule } from "./search.ts";
+import { search, SEARCH_RULES, type SearchableTrick, type SearchRule } from "./search.ts";
+import { readSecretKey } from "./secret_key.ts";
 import { methodsOf, type Solved, trySolve } from "./steps.ts";
 
 const MAX_AMOUNT = 50;
@@ -29,10 +30,10 @@ const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result
   return async (): Promise<Result> => {
     if (cached && Date.now() - cached.at < CACHE_MS) return cached.result;
     try {
-      const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+      const key = readSecretKey();
       const readPage = async (page: string) => {
         const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${page}`, {
-          headers: { apikey: key, Authorization: `Bearer ${key}` },
+          headers: { apikey: key },
           signal: AbortSignal.timeout(5000),
         });
         if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
@@ -57,7 +58,7 @@ const loadTricks = cachedRows(
 const isEstimate = ({ format }: Trick) => format === "estimate";
 
 const loadSearchRules = cachedRows(
-  "trick_search?select=rules,trick:mathgen_models!inner(name)&trick.hidden=is.false&order=model_id",
+  SEARCH_RULES,
   (rows: { rules: SearchRule[]; trick: { name: string } }[]): SearchableTrick[] =>
     rows.map(({ rules, trick }) => ({ name: trick.name, rules })),
 );
@@ -91,10 +92,7 @@ const lockedTopics = () =>
   });
 
 const isMember = async (request: Request) => {
-  const { userId, send } = createRest(
-    Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-  );
+  const { userId, send } = createRest(Deno.env.get("SUPABASE_URL") ?? "", readSecretKey());
   const account = await userId(request);
   if (!account) return false;
   const response = await retry(() => send("rpc/membership_of", { method: "POST", body: { account } }));

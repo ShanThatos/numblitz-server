@@ -7,8 +7,8 @@ import type { Setup } from "./stripe.ts";
 const PAYMENTS = "memberships?select=id,account_id,customer,checkout,subscription,status,paid_until,renews_at,ends_at";
 const PURCHASES = "apple_purchases?select=id,account_id,is_test,status,paid_until,renews_at,ends_at";
 
-export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const { send, read, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
+export const createStore = (supabaseUrl: string, secretKey: string): Store => {
+  const { send, read, readOne, change, remove, auth, userId } = createRest(supabaseUrl, secretKey);
   const payment = (user: string) => readOne<Payment>(`${PAYMENTS}&account_id=eq.${user}`);
   /** Safe to repeat, because it leaves the same row. */
   const put = (path: string, body: unknown, resolution: "ignore" | "merge") =>
