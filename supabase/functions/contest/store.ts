@@ -1,6 +1,7 @@
 import type { Trick } from "../problems/generator.ts";
 import { LEVEL_ROWS, type LevelRow } from "../problems/level.ts";
 import { retry } from "../problems/retry.ts";
+import { SEARCH_RULES, type SearchRule } from "../problems/search.ts";
 import { methodsOf } from "../problems/steps.ts";
 import type { Question, Version } from "./build.ts";
 import type {
@@ -303,6 +304,23 @@ export const createStore = (supabaseUrl: string, secretKey: string): Store => {
       return new Map(
         tricks.map(({ name }) => [name, methodsOf(byName, name, titles.get(name))]),
       );
+    },
+    async solvingTopics() {
+      const [rows, shown, families] = await Promise.all([
+        read<{ rules: SearchRule[]; trick: { name: string } }>(SEARCH_RULES),
+        read<{ name: string; elementary: string | null; family: string }>(
+          "tricks_view?select=name,elementary,family",
+        ),
+        read<{ name: string; tab: string }>("trick_families?select=name,tab"),
+      ]);
+      const rulesOf = new Map(rows.map(({ rules, trick }) => [trick.name, rules]));
+      const tabs = new Map(families.map(({ name, tab }) => [name, tab]));
+      return shown.map(({ name, elementary, family }) => ({
+        name,
+        rules: rulesOf.get(name) ?? [],
+        isMental: tabs.get(family) === "mental",
+        isElementary: elementary !== null,
+      }));
     },
     trickNames: async () => (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
     printsOf: (user) =>

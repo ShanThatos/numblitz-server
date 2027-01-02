@@ -9,7 +9,7 @@ import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
 import { readPages } from "./pages.ts";
 import { retry } from "./retry.ts";
-import { search, type SearchableTrick, type SearchRule } from "./search.ts";
+import { search, SEARCH_RULES, type SearchableTrick, type SearchRule } from "./search.ts";
 import { readSecretKey } from "./secret_key.ts";
 import { methodsOf, type Solved, trySolve } from "./steps.ts";
 
@@ -58,7 +58,7 @@ const loadTricks = cachedRows(
 const isEstimate = ({ format }: Trick) => format === "estimate";
 
 const loadSearchRules = cachedRows(
-  "trick_search?select=rules,trick:mathgen_models!inner(name)&trick.hidden=is.false&order=model_id",
+  SEARCH_RULES,
   (rows: { rules: SearchRule[]; trick: { name: string } }[]): SearchableTrick[] =>
     rows.map(({ rules, trick }) => ({ name: trick.name, rules })),
 );
