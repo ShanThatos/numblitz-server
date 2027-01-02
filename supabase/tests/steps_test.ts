@@ -296,7 +296,7 @@ Deno.test("a step borrows the solution of another topic, one level deep", () => 
     return solveAll(methodsOf(tricks, "user", titles), problem("$54 \\times 37$", "$1998$"));
   };
   const step = { do: "Go.", math: ["$18 \\times 111 = 1998$"] };
-  const how = { name: "Times 111", steps: [{ do: "Add.", math: ["$18 \\times 11 = 198$"] }] };
+  const how = { name: "$18 \\times 111$", steps: [{ do: "Add.", math: ["$18 \\times 11 = 198$"] }] };
   same(borrow("elevens {a // 3} \\times 111 = {a * 37}"), [{ name: "Times 37", steps: [{ ...step, how }] }]);
   same(borrow("missing {a // 3} \\times 111 = {a * 37}"), [{ name: "Times 37", steps: [step] }]);
   same(borrow("elevens {a // 3} \\times 111 = 7")?.[0].steps[0].how, undefined);

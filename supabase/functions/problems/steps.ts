@@ -96,7 +96,7 @@ const solveOnce = (
 const borrow = ({ other }: Methods, by: Borrowed | undefined, test: Test): Solution | undefined => {
   const methods = by && other?.(by.topic);
   const [how] = methods ? solveOnce(methods, { ...by, units: "" }, test) ?? [] : [];
-  return how && { ...how, steps: how.steps.map(({ by: _, ...step }) => step) };
+  return by && how && { name: by.question, steps: how.steps.map(({ by: _, ...step }) => step) };
 };
 
 export const solve = (
