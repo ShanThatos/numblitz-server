@@ -38,7 +38,8 @@ for (let i = 0; i < PROBLEMS; i++) {
   const shape = shapeOf(fromNumbers);
   if (shapes.has(shape)) continue;
   shapes.add(shape);
-  if (shapes.size <= MOST_SHOWN)
+  if (shapes.size <= MOST_SHOWN) {
     console.log(`\n${problem.question} ${problem.units}  →  ${problem.answer}\n  ${show(fromNumbers)}`);
+  }
 }
 console.log(`\n${PROBLEMS} problems, ${shapes.size} kinds of solutions. ${plain} problems show only the answer.`);

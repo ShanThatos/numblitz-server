@@ -33,8 +33,10 @@ const LOST: Record<string, string> = { "\f": "\\f", "\t": "\\t", "\b": "\\b", "\
 
 export const readJson = (text: string): unknown => {
   try {
-    return JSON.parse(text, (_, value) =>
-      typeof value === "string" ? value.replace(/[\f\t\b\r]/g, (sign) => LOST[sign]) : value);
+    return JSON.parse(
+      text,
+      (_, value) => typeof value === "string" ? value.replace(/[\f\t\b\r]/g, (sign) => LOST[sign]) : value,
+    );
   } catch {
     throw new ModelError("failed", "the model's answer isn't JSON");
   }

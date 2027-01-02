@@ -98,8 +98,9 @@ const needEmail = (value: unknown) => {
 };
 
 const readNumber = (value: unknown, most: number, name: string) => {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > most)
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > most) {
     throw new Refusal(422, `Pick 1 to ${most} ${name}`);
+  }
   return value;
 };
 
@@ -153,8 +154,7 @@ export const createHandler = (
     return end.toISOString();
   };
 
-  const canPay = ({ is_on, is_live }: Membership) =>
-    !!stripe && is_on && is_live === !stripe.isTest;
+  const canPay = ({ is_on, is_live }: Membership) => !!stripe && is_on && is_live === !stripe.isTest;
 
   const setupFor = async (stripe: Stripe) => {
     const keyHash = await stripe.keyHash();
@@ -222,8 +222,9 @@ export const createHandler = (
     const membership = await store.membership(user);
     if (!stripe || !canPay(membership)) throw new Refusal(403, "Memberships aren't available yet");
     if (membership.free_until) throw new Refusal(409, "You already have a free membership");
-    if ((await store.applePurchases(user)).some(isRunning))
+    if ((await store.applePurchases(user)).some(isRunning)) {
       throw new Refusal(409, "You already have a membership from the iPhone app");
+    }
 
     let payment = await store.addPayment(user);
     if (payment.customer) payment = await refresh(stripe, payment);
@@ -263,8 +264,9 @@ export const createHandler = (
   const manage = async (request: Request, user: string) => {
     const { cancel } = await readBody(request);
     const payment = await store.payment(user);
-    if (!payment?.customer && (await store.applePurchases(user)).some(isRunning))
+    if (!payment?.customer && (await store.applePurchases(user)).some(isRunning)) {
       throw new Refusal(409, "Apple takes this payment. Change or cancel it in your iPhone's settings");
+    }
     if (!stripe || !payment?.customer) throw new Refusal(404, "There are no payments on this account");
     const { portal } = await setupFor(stripe);
     const isEnding = !isRunning(payment) || payment.ends_at !== null;
@@ -296,8 +298,9 @@ export const createHandler = (
     if (!apple) throw new Refusal(403, "Memberships aren't available yet");
     const owner = await refreshApple(apple, transaction, user);
     if (!owner) throw new Refusal(404, "Apple doesn't know this purchase");
-    if (owner !== user)
+    if (owner !== user) {
       throw new Refusal(409, "This membership belongs to another NumBlitz account. Sign in to that one");
+    }
     return show(user);
   };
 
@@ -310,9 +313,11 @@ export const createHandler = (
   const check = async (user: string) => {
     const payment = await store.payment(user);
     if (stripe && payment?.customer) await refresh(stripe, payment);
-    if (apple)
-      for (const { id } of (await store.applePurchases(user)).filter(isRunning))
+    if (apple) {
+      for (const { id } of (await store.applePurchases(user)).filter(isRunning)) {
         await refreshApple(apple, id);
+      }
+    }
     return show(user);
   };
 
@@ -334,8 +339,9 @@ export const createHandler = (
     const body = await request.text();
     const hook = (await store.setup(await stripe.keyHash()))?.hook;
     // Stripe sends it again later, also when we haven't saved the secret yet.
-    if (!hook || !(await isSigned(body, request.headers.get("Stripe-Signature") ?? "", hook.secret, now())))
+    if (!hook || !(await isSigned(body, request.headers.get("Stripe-Signature") ?? "", hook.secret, now()))) {
       throw new Refusal(400, "This isn't signed by Stripe");
+    }
     const event = JSON.parse(body) as { data?: { object?: Record<string, unknown> } };
     const { id, customer } = event.data?.object ?? {};
     if (typeof id === "string" && /^d[pu]_\w+$/.test(id)) await endDisputed(stripe, id);
@@ -352,8 +358,9 @@ export const createHandler = (
     if (now() - tendedAt < TEND_MS) return;
     tendedAt = now();
     const made = await stripe.tendHook(hook, setup.hook);
-    if (made.id !== setup.hook?.id)
+    if (made.id !== setup.hook?.id) {
       await store.saveSetup(await stripe.keyHash(), { ...setup, hook: made });
+    }
   };
 
   const doChores = async () => {
@@ -369,8 +376,9 @@ export const createHandler = (
       }
       await store.removePayment(id);
     });
-    if (apple)
+    if (apple) {
       await each(await store.lateApplePurchases(iso(), AT_ONCE), ({ id }) => refreshApple(apple, id));
+    }
     if (!stripe) return { done: true };
     const setup = await setupFor(stripe);
     await each(await store.latePayments(iso(), AT_ONCE), (payment) => refresh(stripe, payment));
@@ -394,8 +402,9 @@ export const createHandler = (
     const name = typeof note === "string" ? note.trim().slice(0, 100) : "";
     if (!name) throw new Refusal(422, "Say who the code is for");
     const count = readNumber(places, MOST_PLACES, "people");
-    if ((await given()).codes.some((code) => code.note === name))
+    if ((await given()).codes.some((code) => code.note === name)) {
       throw new Refusal(409, "There is already a code with this name");
+    }
     const code = Array.from({ length: 8 }, () => CODE_LETTERS[secureRandomInt(CODE_LETTERS.length)]);
     await store.addCode({ code: code.join(""), note: name, places: count, free_until });
     return given();

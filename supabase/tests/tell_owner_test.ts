@@ -13,7 +13,7 @@ const setUp = ({ waiting = [MAIL], mailStatus = 200 } = {}) => {
     return Promise.resolve(Response.json(url.includes("/rpc/") ? waiting : null));
   }) as typeof fetch;
   const handler = createHandler(
-    { supabaseUrl: "https://db.test", serviceKey: "service", mailKey: "mail" },
+    { supabaseUrl: "https://db.test", secretKey: "sb_secret_test", mailKey: "mail" },
     send,
   );
   const ask = (query: string, init: RequestInit = { method: "POST" }) =>
@@ -30,6 +30,8 @@ Deno.test("sends the waiting email to the owner's address and marks it sent", as
   same(mail.body.to, MAIL.address);
   same(mail.headers.get("Idempotency-Key"), `owner-mail-${ID}`);
   same(mark.url, `https://db.test/rest/v1/owner_mail?id=eq.${ID}`);
+  same(mark.headers.get("apikey"), "sb_secret_test");
+  same(mark.headers.get("Authorization"), null);
 });
 
 Deno.test("sends nothing without the id of a waiting email", async () => {
@@ -38,8 +40,9 @@ Deno.test("sends nothing without the id of a waiting email", async () => {
   same(none.calls.length, 1);
 
   const wrong = setUp();
-  for (const query of ["", "?id=1", `?id=${ID}%26x=1`])
+  for (const query of ["", "?id=1", `?id=${ID}%26x=1`]) {
     same((await wrong.ask(query)).status, 404);
+  }
   same((await wrong.ask(`?id=${ID}`, { method: "GET" })).status, 404);
   same(wrong.calls.length, 0);
 });

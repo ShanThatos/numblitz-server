@@ -1,16 +1,17 @@
 import { createRest } from "../functions/contest/rest.ts";
 import { createStore } from "../functions/membership/store.ts";
 import { toForm } from "../functions/membership/stripe.ts";
+import { readSecretKey } from "../functions/problems/secret_key.ts";
 import { copyUrl } from "./guard.ts";
 
 const DAY = 86_400;
 const CARDS = { works: "pm_card_visa", fails: "pm_card_chargeCustomerFail" };
 
 const url = copyUrl();
-const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const secretKey = readSecretKey();
 const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
-const store = createStore(url, serviceKey);
-const { userId } = createRest(url, serviceKey);
+const store = createStore(url, secretKey);
+const { userId } = createRest(url, secretKey);
 
 const ask = async <T>(path: string, values?: Parameters<typeof toForm>[0]): Promise<T> => {
   if (!/^[a-z]+_test_/.test(stripeKey)) throw new Error("only with a test key");
@@ -84,8 +85,9 @@ const pass = async (user: string, days: number) => {
 Deno.serve(async (request) => {
   try {
     const user = await userId(request);
-    if (!user || request.method !== "POST")
+    if (!user || request.method !== "POST") {
       return Response.json({ error: "Sign in first" }, { status: 401 });
+    }
     const body = await request.json();
     if (body.do === "start") return Response.json(await start(user));
     if (body.do === "card") return Response.json(await setCard(user, body.works === true));

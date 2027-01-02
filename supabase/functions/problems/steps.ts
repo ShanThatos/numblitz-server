@@ -7,13 +7,14 @@ import {
   savedNumbers,
   solveFrom,
   type Test,
+  type TopicNames,
   type Trick,
 } from "./generator.ts";
 import { equal } from "./language.ts";
 import { Num } from "./number.ts";
 import { readQuestion } from "./question.ts";
 import { matches } from "./search.ts";
-import type { Borrowed, Draft, Solution, Step } from "./ways.ts";
+import type { Borrowed, BorrowedSolution, Draft, Solution, Step } from "./ways.ts";
 
 export type { Solution, Step, Test };
 
@@ -25,20 +26,18 @@ export interface Solved {
   made?: Made;
 }
 
-export interface Methods {
-  title?: string;
+export interface Methods extends TopicNames {
   parts: Trick[];
   other?: (topic: string) => Methods;
 }
 
-const withUnits = ({ question, units }: Solved) => {
+export const withUnits = ({ question, units }: Solved) => {
   const [, base] = /^\((base \d+)\)$/.exec(units) ?? [];
   // Without "to", 156 (base 7) can also be read as a number that is written in base 7.
   return base ? `${question} to ${base}` : question;
 };
 
-const answerOf = ({ answer, choices }: Solved) =>
-  choices ? choices["ABCDE".indexOf(answer)] : answer;
+const answerOf = ({ answer, choices }: Solved) => choices ? choices["ABCDE".indexOf(answer)] : answer;
 
 const textOf = ({ question, units, choices }: Solved) => ({
   question,
@@ -50,9 +49,7 @@ const textOf = ({ question, units, choices }: Solved) => ({
 const inOrder = (saved: Names[], readings: Names[]) => {
   const placeOf = (names: Names) => {
     const place = readings.findIndex((reading) =>
-      Object.entries(names).every(([name, value]) =>
-        reading[name] !== undefined && equal(reading[name], value)
-      )
+      Object.entries(names).every(([name, value]) => reading[name] !== undefined && equal(reading[name], value))
     );
     return place < 0 ? readings.length : place;
   };
@@ -60,7 +57,7 @@ const inOrder = (saved: Names[], readings: Names[]) => {
 };
 
 const solveOnce = (
-  { parts, title }: Methods,
+  { parts, ...names }: Methods,
   problem: Solved,
   test: Test,
 ): Draft[] | null => {
@@ -69,12 +66,11 @@ const solveOnce = (
   const maker = made && parts.find(({ name }) => name === made.by);
   const text = textOf(problem);
   const reading = readQuestion(withUnits(problem));
-  const readingsOf = (part: Trick) =>
-    readNumbers(part, (x) => reading ? matches(x, reading.question, {}) : [], text);
+  const readingsOf = (part: Trick) => readNumbers(part, (x) => reading ? matches(x, reading.question, {}) : [], text);
   if (maker) {
     try {
       const saved = inOrder([...savedNumbers(maker, made, text)], [...readingsOf(maker)]);
-      const solutions = solveFrom(maker, saved, answer, test, title);
+      const solutions = solveFrom(maker, saved, answer, test, names);
       if (solutions !== undefined) return solutions;
     } catch (error) {
       // The trick may have changed since then, and its text can still be read.
@@ -83,7 +79,7 @@ const solveOnce = (
   }
   for (const part of parts) {
     try {
-      const solutions = solveFrom(part, readingsOf(part), answer, test, title);
+      const solutions = solveFrom(part, readingsOf(part), answer, test, names);
       if (solutions) return solutions;
     } catch (error) {
       // Its way isn't meant for this problem, such as pencils in a gross for a table of feet and miles.
@@ -93,10 +89,19 @@ const solveOnce = (
   return null;
 };
 
-const borrow = ({ other }: Methods, by: Borrowed | undefined, test: Test): Solution | undefined => {
-  const methods = by && other?.(by.topic);
-  const [how] = methods ? solveOnce(methods, { ...by, units: "" }, test) ?? [] : [];
-  return by && how && { name: by.question, steps: how.steps.map(({ by: _, ...step }) => step) };
+const borrow = ({ other }: Methods, { topic, question, answer }: Borrowed, test: Test) => {
+  const methods = other?.(topic);
+  if (!methods?.title) return undefined;
+  const [solution] = solveOnce(methods, { question, answer, units: "" }, test) ?? [];
+  if (!solution) return undefined;
+  const { name = methods.title, steps, section } = solution;
+  const how: BorrowedSolution = {
+    name,
+    problem: question,
+    steps: steps.map(({ by: _, ...step }) => step),
+    topic: { name: topic, category_name: methods.category ?? "", ...(section && { section }) },
+  };
+  return how;
 };
 
 export const solve = (
@@ -104,21 +109,39 @@ export const solve = (
   problem: Solved,
   test: Test = "number sense",
 ): Solution[] | null =>
-  solveOnce(methods, problem, test)?.map((solution) => ({
+  solveOnce(methods, problem, test)?.map(({ section: _, ...solution }) => ({
     ...solution,
     steps: solution.steps.map(({ by, ...step }) => {
-      const how = borrow(methods, by, test);
+      const how = by && borrow(methods, by, test);
       return { ...step, ...(how && { how }) };
     }),
   })) ?? null;
 
+export interface NamedTopic {
+  name: string;
+  title: string;
+  category_name?: string;
+  sections?: Record<string, string> | null;
+}
+
+export const namesOf = (topics: NamedTopic[]) =>
+  new Map(
+    topics.map(({ name, title, category_name: category, sections }): [string, TopicNames] => [
+      name,
+      { title, category, sections: new Map(Object.entries(sections ?? {})) },
+    ]),
+  );
+
+export const isNamedAfter = ({ title, sections }: TopicNames, name: string | undefined) =>
+  name === title || [...(sections?.values() ?? [])].some((section) => section === name);
+
 export const methodsOf = (
   tricks: Map<string, Trick>,
   name: string,
-  titles: Map<string, string> = new Map(),
+  topics: Map<string, TopicNames> = new Map(),
 ): Methods => ({
-  title: titles.get(name),
-  other: (topic) => methodsOf(tricks, topic, titles),
+  ...topics.get(name),
+  other: (topic) => methodsOf(tricks, topic, topics),
   parts: [...new Set(partsOf(tricks, name))].filter((part) => {
     try {
       return hasWays(part);

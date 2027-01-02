@@ -18,20 +18,13 @@ import {
 } from "./build.ts";
 import { gradeQuiz, gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
 import { hashOf, HEADERS, readBody, readEmail, Refusal, reply } from "./http.ts";
-import {
-  type Mail,
-  type Mailer,
-  MINUTES_TO_ENTER,
-  newsMail,
-  OutOfMail,
-  RefusedMail,
-  signInMail,
-} from "./mail.ts";
+import { type Mail, type Mailer, MINUTES_TO_ENTER, newsMail, OutOfMail, RefusedMail, signInMail } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
 import { createParents, type ParentStore } from "./parent.ts";
 import type { Methods } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
 import { FORGET_MS, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
+import { solveTest, type SolvingTopic } from "./solutions.ts";
 import { makeWorksheet, MOST_PROBLEMS, MOST_TOPICS, readTopics, type Topic } from "./worksheet.ts";
 
 const GRACE_MS = 10_000;
@@ -179,9 +172,11 @@ export type PrintFile = (typeof PRINT_FILES)[number];
 /** As zipped base64. Real ones have about 100,000 characters or fewer. */
 const MOST_FILE_LENGTH = 400_000;
 
-export type PrintSummary = (Omit<PrintedTest, "account_id" | "questions"> | Omit<Worksheet, "account_id" | "questions">) & {
-  length: number;
-};
+export type PrintSummary =
+  & (Omit<PrintedTest, "account_id" | "questions"> | Omit<Worksheet, "account_id" | "questions">)
+  & {
+    length: number;
+  };
 
 export interface CustomQuiz {
   id: string;
@@ -262,6 +257,7 @@ export interface Store extends ParentStore {
   quizzesOf(user: string): Promise<Quiz[]>;
   methods(): Promise<Map<string, Methods>>;
   trickNames(): Promise<string[]>;
+  solvingTopics(): Promise<SolvingTopic[]>;
   tricks(): Promise<Map<string, Trick & { hidden: boolean }>>;
   levelRows(tricks: string[]): Promise<LevelRow[]>;
   printsOf(user: string): Promise<PrintSummary[]>;
@@ -275,7 +271,9 @@ export interface Store extends ParentStore {
   quiz(id: string): Promise<CustomQuiz | null>;
   customQuizzesOf(user: string): Promise<QuizSummary[]>;
   forgetQuiz(id: string): Promise<void>;
-  addQuizEntry(entry: { quiz_id: string; student_id: string; questions: Question[] }): Promise<Pick<QuizEntry, "id"> | null>;
+  addQuizEntry(
+    entry: { quiz_id: string; student_id: string; questions: Question[] },
+  ): Promise<Pick<QuizEntry, "id"> | null>;
   quizEntry(id: string): Promise<QuizEntry | null>;
   openQuizEntry(quiz: string, student: string): Promise<QuizEntry | null>;
   finishedQuizzes(student: string, since: string): Promise<QuizEntry[]>;
@@ -293,13 +291,16 @@ type Changes = Map<number, string>;
 
 const readChanges = ({ changes }: Record<string, unknown>): Changes => {
   if (typeof changes !== "object" || changes === null) throw new Refusal(422, "The answers can't be read");
-  return new Map(Object.entries(changes).map(([key, answer]) => {
-    const index = Number(key);
-    const isQuestion = /^\d+$/.test(key) && index < TEST_LENGTH;
-    if (!isQuestion || typeof answer !== "string" || answer.length > 80)
-      throw new Refusal(422, "The answers can't be read");
-    return [index, answer];
-  }));
+  return new Map(
+    Object.entries(changes).map(([key, answer]) => {
+      const index = Number(key);
+      const isQuestion = /^\d+$/.test(key) && index < TEST_LENGTH;
+      if (!isQuestion || typeof answer !== "string" || answer.length > 80) {
+        throw new Refusal(422, "The answers can't be read");
+      }
+      return [index, answer];
+    }),
+  );
 };
 
 /** The app has the same rule (lib/tournament/paper.ts). */
@@ -360,8 +361,7 @@ const withoutAnswers = (questions: Question[]) =>
     estimate: exact !== undefined,
   }));
 
-const withoutFigures = (versions: Version[]) =>
-  versions.filter(({ makers }) => !makers.some(hasFigure));
+const withoutFigures = (versions: Version[]) => versions.filter(({ makers }) => !makers.some(hasFigure));
 
 type Rules = Pick<Contest, "title" | "minutes"> & {
   id: string | null;
@@ -396,13 +396,15 @@ const wrongOf = ({ score, correct }: Pick<RankedEntry, "score" | "correct">) =>
 const accuracyOf = ({ correct, missed }: Pick<RankedEntry, "correct" | "missed">) =>
   correct ? correct / (correct + missed) : 0;
 
-const deadlineOf = (entry: Entry, { minutes }: Rules) =>
-  Date.parse(entry.started_at) + minutes * 60_000;
+const deadlineOf = (entry: Entry, { minutes }: Rules) => Date.parse(entry.started_at) + minutes * 60_000;
 
 const canTake = ({ grade }: Pick<Student, "grade">, { level }: Pick<Contest, "level">) => {
   const [lowest, highest] = GRADES[level];
   return grade >= lowest && grade <= highest;
 };
+
+const levelOf = (student: Pick<Student, "grade">): Level =>
+  canTake(student, { level: "elementary" }) ? "elementary" : "middle";
 
 const kindOf = (subject: Subject, level: Level): TestKind =>
   subject === "number_sense" ? level : level === "middle" ? "math" : "elementary_math";
@@ -439,8 +441,9 @@ export const createHandler = (
 ) => {
   const contestFor = async (id: string, user: string) => {
     const contest = await store.contest(id);
-    if (!contest || !isVisible(contest, user))
+    if (!contest || !isVisible(contest, user)) {
       throw new Refusal(404, "We can't find this competition");
+    }
     return contest;
   };
 
@@ -448,17 +451,13 @@ export const createHandler = (
     const entry = await store.entry(id);
     const student = entry && (await store.student(entry.student_id));
     if (!entry || student?.account_id !== user) throw new Refusal(404, "We can't find this test");
-    const contest: Rules = entry.contest_id
-      ? await contestFor(entry.contest_id, user)
-      : PRACTICE[entry.subject];
+    const contest: Rules = entry.contest_id ? await contestFor(entry.contest_id, user) : PRACTICE[entry.subject];
     return { entry, contest };
   };
 
-  const isOver = (entry: Entry, rules: Rules) =>
-    !!entry.finished_at || now() > deadlineOf(entry, rules) + GRACE_MS;
+  const isOver = (entry: Entry, rules: Rules) => !!entry.finished_at || now() > deadlineOf(entry, rules) + GRACE_MS;
 
-  const isOut = ({ results_at }: Pick<Rules, "results_at">) =>
-    !results_at || now() >= Date.parse(results_at);
+  const isOut = ({ results_at }: Pick<Rules, "results_at">) => !results_at || now() >= Date.parse(results_at);
 
   const finish = async (entry: Entry, { answers, seconds }: Work, at: number) => {
     const { score, right, missed } = gradeEntry(entry, answers);
@@ -477,8 +476,7 @@ export const createHandler = (
 
   const visibleContests = async (user: string | null) =>
     (await store.contests()).filter(
-      (contest) =>
-        isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
+      (contest) => isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
     );
 
   const forgetCodes = () => store.forgetCodes(new Date(now() - DAY_MS).toISOString());
@@ -502,8 +500,9 @@ export const createHandler = (
   };
 
   const setNews = async (url: URL, stopped_at: string | null) => {
-    if (!(await store.setNews(readId(url.searchParams.get("token")), stopped_at)))
+    if (!(await store.setNews(readId(url.searchParams.get("token")), stopped_at))) {
       throw new Refusal(404, "This link no longer works");
+    }
     return { stopped: stopped_at !== null };
   };
 
@@ -565,9 +564,7 @@ export const createHandler = (
           results_at: contest.results_at,
           members_only: contest.members_only,
           suits: !!student && canTake(student, contest),
-          entry: entry
-            ? { id: entry.id, finished: !!entry.finished_at, score: entry.score }
-            : null,
+          entry: entry ? { id: entry.id, finished: !!entry.finished_at, score: entry.score } : null,
         };
       });
     return {
@@ -588,8 +585,9 @@ export const createHandler = (
     const name = readName(given);
     if (!name) throw new Refusal(422, "Check the name. It needs 2 to 40 letters, without numbers");
     const [lowest, highest] = [GRADES.elementary[0], GRADES.middle[1]];
-    if (typeof grade !== "number" || !Number.isInteger(grade) || grade < lowest || grade > highest)
+    if (typeof grade !== "number" || !Number.isInteger(grade) || grade < lowest || grade > highest) {
       throw new Refusal(422, `NumBlitz is for grades ${lowest} to ${highest}`);
+    }
     return { name, grade };
   };
 
@@ -615,11 +613,13 @@ export const createHandler = (
     if (!mailer) throw new Refusal(403, "We can't send emails right now");
     const id = crypto.randomUUID();
     const sent = await store.codesFor(email);
-    if (sent[0] && now() < Date.parse(sent[0].sent_at) + SEND_AGAIN_MS)
+    if (sent[0] && now() < Date.parse(sent[0].sent_at) + SEND_AGAIN_MS) {
       throw new Refusal(429, "Wait a minute before asking for another code");
+    }
     const today = sent.filter(({ sent_at }) => now() < Date.parse(sent_at) + DAY_MS);
-    if (today.length >= MOST_CODES_A_DAY)
+    if (today.length >= MOST_CODES_A_DAY) {
       throw new Refusal(429, "We already sent 5 codes to this address today. Try again tomorrow");
+    }
 
     const code = secureRandomInt(1_000_000).toString().padStart(6, "0");
     await store.addCode({
@@ -646,12 +646,14 @@ export const createHandler = (
   const enter = async (request: Request, user: string | null) => {
     const body = await readBody(request);
     const code = await store.code(readId(body.id));
-    if (!code || now() >= Date.parse(code.sent_at) + MINUTES_TO_ENTER * 60_000)
+    if (!code || now() >= Date.parse(code.sent_at) + MINUTES_TO_ENTER * 60_000) {
       throw new Refusal(410, "This code has expired. Ask for a new one");
+    }
     if (code.tries >= MOST_TRIES) throw new Refusal(429, "Too many tries. Ask for a new code");
     if (!(await store.countTry(code))) throw new Refusal(409, "Try again");
-    if (typeof body.code !== "string" || (await hashOf(code.id, body.code)) !== code.hash)
+    if (typeof body.code !== "string" || (await hashOf(code.id, body.code)) !== code.hash) {
       throw new Refusal(422, "That's not the right code. Check our latest email");
+    }
     if (code.account_id && code.account_id !== user) throw new Refusal(403, "Sign in again first");
 
     return { token: code.account_id ? null : await store.signIn(await emailToSignIn(code.email)) };
@@ -659,8 +661,9 @@ export const createHandler = (
 
   const saveStudent = async (request: Request, user: string) => {
     const student = readStudent(await readBody(request));
-    if ((await store.parentsYes(user, false)).waits)
+    if ((await store.parentsYes(user, false)).waits) {
       throw new Refusal(403, "First a parent has to give permission");
+    }
     await store.saveStudent(user, student);
     return student;
   };
@@ -684,8 +687,9 @@ export const createHandler = (
     if (!entry) {
       if (now() < Date.parse(contest.opens_at)) throw new Refusal(403, "This competition isn't open yet");
       if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "It's too late to start this test");
-      if (contest.members_only && !isMember(await store.membership(user)))
+      if (contest.members_only && !isMember(await store.membership(user))) {
         throw new Refusal(402, "This competition is for members");
+      }
       const others = (await store.contests())
         .filter(({ id, subject, opens_at }) =>
           id !== contest.id && subject === contest.subject &&
@@ -693,19 +697,19 @@ export const createHandler = (
         )
         .map(({ id }) => id);
       const entries = await store.entriesOf(student.id);
-      if (entries.some(({ contest_id }) => contest_id !== null && others.includes(contest_id)))
+      if (entries.some(({ contest_id }) => contest_id !== null && others.includes(contest_id))) {
         throw new Refusal(409, "You already took the test for another grade in this competition");
+      }
       const questions = await store.questions(contest.id);
       if (!questions) throw new Refusal(403, "This test isn't ready yet. Try again later");
       refuseUndrawn(questions, body.figures);
-      entry =
-        (await store.addEntry({
-          contest_id: contest.id,
-          subject: contest.subject,
-          student_id: student.id,
-          questions,
-          grade: student.grade,
-        })) ??
+      entry = (await store.addEntry({
+        contest_id: contest.id,
+        subject: contest.subject,
+        student_id: student.id,
+        questions,
+        grade: student.grade,
+      })) ??
         // Two taps at once: the first one made the test.
         (await store.entryOf(contest.id, student.id));
       if (!entry) throw new Error("the new entry is missing");
@@ -751,30 +755,31 @@ export const createHandler = (
   const review = async (url: URL, user: string) => {
     const { entry, contest } = await entryFor(readId(url.searchParams.get("entry")), user);
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
-    const { questions, answers, seconds } = entry;
+    const { questions, answers, seconds, subject, grade: tookIn } = entry;
     const { score, ...grade } = gradeEntry(entry, answers);
     const { id, title, results_at } = contest;
     const early = { contest: id, title, results_at, score, points: POINTS[entry.subject] };
     if (!isOut(contest)) return { ...early, out: false };
-    const known = await methods();
+    const [known, topics] = await Promise.all([methods(), solvingTopics()]);
+    const level = tookIn === null ? "middle" : levelOf({ grade: tookIn });
     return {
       ...early,
       out: true,
       ...grade,
-      tricks: questions.map(({ name }) => name),
+      ...solveTest(known, topics, { questions, subject, level }),
       questions: questions.map(withoutNumbers),
       answers,
       time: Math.round((Date.parse(entry.finished_at) - Date.parse(entry.started_at)) / 1000),
       seconds,
-      solutions: questions.map((question) => solutionsFor(known, question)),
     };
   };
 
   const ranking = async (url: URL, user: string) => {
     const contest = await contestFor(readId(url.searchParams.get("contest")), user);
     if (now() < Date.parse(contest.results_at)) throw new Refusal(403, "The results aren't out yet");
-    for (const entry of await store.unfinished(contest.id))
+    for (const entry of await store.unfinished(contest.id)) {
       await finish(entry, entry, deadlineOf(entry, contest));
+    }
     const isMath = contest.subject === "math";
     const entries = (await store.ranked(contest.id)).map((entry) => ({
       ...entry,
@@ -785,9 +790,7 @@ export const createHandler = (
       subject: contest.subject,
       level: contest.level,
       entries: entries
-        .sort((a, b) =>
-          b.score - a.score || (isMath ? accuracyOf(b) - accuracyOf(a) : a.missed - b.missed)
-        )
+        .sort((a, b) => b.score - a.score || (isMath ? accuracyOf(b) - accuracyOf(a) : a.missed - b.missed))
         .map(({ score, missed, grade, student }) => ({
           name: publicName(student.name),
           grade: grade ?? student.grade,
@@ -806,9 +809,7 @@ export const createHandler = (
       store.practiceScores(student.id),
       store.finishedQuizzes(student.id, new Date(now() - FORGET_MS).toISOString()),
     ]);
-    const past = tests.flatMap(({ contest, ...test }) =>
-      contest && isOut(contest) ? [{ ...test, contest }] : []
-    );
+    const past = tests.flatMap(({ contest, ...test }) => contest && isOut(contest) ? [{ ...test, contest }] : []);
     const pastOf = (subject: Subject) =>
       past.filter((test) => test.subject === subject).map((test) => ({
         entry: test.id,
@@ -840,9 +841,7 @@ export const createHandler = (
             readContest(test.finished_at ?? test.started_at, test.questions, test.answers)
           ),
           ...quizzes.map(readQuiz),
-          ...custom.flatMap(({ finished_at, questions, answers }) =>
-            readCustomQuiz(finished_at!, questions, answers)
-          ),
+          ...custom.flatMap(({ finished_at, questions, answers }) => readCustomQuiz(finished_at!, questions, answers)),
         ],
         (name) => names.includes(name),
         now(),
@@ -868,8 +867,9 @@ export const createHandler = (
 
   const practice = async (request: Request, user: string) => {
     const { subject = "number_sense", figures } = await readBody(request);
-    if (subject !== "number_sense" && subject !== "math")
+    if (subject !== "number_sense" && subject !== "math") {
       throw new Refusal(422, "There is no practice test for this");
+    }
     const student = await refuseStranger(user, "Practice tests");
     const isMath = subject === "math";
     const rules = PRACTICE[subject];
@@ -889,7 +889,7 @@ export const createHandler = (
       );
     }
 
-    const level: Level = canTake(student, { level: "elementary" }) ? "elementary" : "middle";
+    const level = levelOf(student);
     const kind = kindOf(subject, level);
     const [versions, secret, steps] = await Promise.all([
       store.versions(kind),
@@ -908,14 +908,14 @@ export const createHandler = (
     return running(entry, rules);
   };
 
-  const isPrintLocked = (membership: Membership) =>
-    membership.prints_locked && !isMember(membership);
+  const isPrintLocked = (membership: Membership) => membership.prints_locked && !isMember(membership);
 
   const refuseTooMany = async (user: string) => {
     const dayAgo = now() - DAY_MS;
     const made = (await store.printsOf(user)).filter((x) => Date.parse(x.created_at) > dayAgo);
-    if (made.length >= MOST_PRINTS_A_DAY)
+    if (made.length >= MOST_PRINTS_A_DAY) {
       throw new Refusal(429, `You made ${MOST_PRINTS_A_DAY} prints since yesterday. Please try again tomorrow`);
+    }
   };
 
   const methods = () =>
@@ -924,8 +924,16 @@ export const createHandler = (
       return new Map<string, Methods>();
     });
 
-  const showPrint = ({ account_id: _, questions, ...print }: Print) =>
-    ({ ...print, questions: questions.map(withoutNumbers) });
+  const solvingTopics = () =>
+    store.solvingTopics().catch((error) => {
+      console.error(error);
+      return [];
+    });
+
+  const showPrint = ({ account_id: _, questions, ...print }: Print) => ({
+    ...print,
+    questions: questions.map(withoutNumbers),
+  });
 
   const printOf = async (id: unknown, user: string) => {
     const print = await store.print(readId(id));
@@ -946,8 +954,9 @@ export const createHandler = (
     for (const [name, pdf] of Object.entries(files ?? {})) {
       const file = readPrintFile(name);
       // Every zipped file starts like this.
-      if (typeof pdf !== "string" || pdf.length > MOST_FILE_LENGTH || !/^H4sI[\w+/]+=*$/.test(pdf))
+      if (typeof pdf !== "string" || pdf.length > MOST_FILE_LENGTH || !/^H4sI[\w+/]+=*$/.test(pdf)) {
         throw new Refusal(422, "This isn't a PDF of a test");
+      }
       stored[file] = pdf;
     }
     if (Object.keys(stored).length) await store.addPrintFiles(print.id, stored);
@@ -970,10 +979,11 @@ export const createHandler = (
     refuseUndrawn(print.questions, url.searchParams.get("figures"));
     if (print.subject === "worksheet") return showPrint(print);
     // Without the steps this must fail, because the website stores the solutions that it draws.
-    const known = await store.methods();
+    const [known, topics] = await Promise.all([store.methods(), store.solvingTopics()]);
+    const { solutions } = solveTest(known, topics, { ...print, level: print.level ?? "middle" });
     return {
       ...showPrint(print),
-      solutions: print.questions.map((question) => solutionsFor(known, question)),
+      solutions,
     };
   };
 
@@ -985,8 +995,9 @@ export const createHandler = (
       store.tricks(),
       level === "elementary" ? store.levelRows(topics.map(({ name }) => name)) : null,
     ]);
-    if (topics.some(({ name }) => tricks.get(name)?.hidden !== false))
+    if (topics.some(({ name }) => tricks.get(name)?.hidden !== false)) {
       throw new Refusal(422, "One of these topics is gone. Please pick again");
+    }
     const shuffled = body.shuffled === true;
     return {
       topics,
@@ -1003,8 +1014,9 @@ export const createHandler = (
 
   const testFrom = async (body: Record<string, unknown>, user: string): Promise<NewPrint> => {
     const { subject = "number_sense" } = body;
-    if (subject !== "number_sense" && subject !== "math")
+    if (subject !== "number_sense" && subject !== "math") {
       throw new Refusal(422, "There are no such tests to print");
+    }
     const isMath = subject === "math";
     const { level } = body;
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
@@ -1022,8 +1034,9 @@ export const createHandler = (
 
   const makePrint = async (request: Request, user: string) => {
     const body = await readBody(request);
-    if (isPrintLocked(await store.membership(user)))
+    if (isPrintLocked(await store.membership(user))) {
       throw new Refusal(402, "Tests to print are for members");
+    }
     await refuseTooMany(user);
     return showPrint(await store.addPrint(await (body.topics ? worksheetFrom : testFrom)(body, user)));
   };
@@ -1037,7 +1050,9 @@ export const createHandler = (
   const lastUse = ({ created_at, entries }: QuizSummary) => Date.parse(entries.at(0)?.started_at ?? created_at);
 
   const quizzes = async (user: string) => ({
-    quizzes: (await store.customQuizzesOf(user)).sort((a, b) => lastUse(b) - lastUse(a)).map(({ id, topics, level, shuffled, entries }) => ({
+    quizzes: (await store.customQuizzesOf(user)).sort((a, b) => lastUse(b) - lastUse(a)).map((
+      { id, topics, level, shuffled, entries },
+    ) => ({
       id,
       topics,
       level,
@@ -1056,8 +1071,9 @@ export const createHandler = (
     const body = await readBody(request);
     await refuseStranger(user, "Custom quizzes");
     const { topics, level, shuffled } = await readPick(body, MOST_QUIZ_PROBLEMS);
-    if ((await store.customQuizzesOf(user)).length >= MOST_SAVED_QUIZZES)
+    if ((await store.customQuizzesOf(user)).length >= MOST_SAVED_QUIZZES) {
       throw new Refusal(409, `You have ${MOST_SAVED_QUIZZES} custom quizzes. Delete one to save another`);
+    }
     return { id: (await store.addQuiz({ account_id: user, topics, level, shuffled })).id };
   };
 
@@ -1077,8 +1093,9 @@ export const createHandler = (
       const dayAgo = now() - DAY_MS;
       const today = (await store.customQuizzesOf(user)).flatMap(({ entries }) => entries)
         .filter(({ started_at }) => Date.parse(started_at) > dayAgo);
-      if (today.length >= MOST_QUIZZES_A_DAY)
+      if (today.length >= MOST_QUIZZES_A_DAY) {
         throw new Refusal(429, `You took ${MOST_QUIZZES_A_DAY} custom quizzes since yesterday. Come back tomorrow`);
+      }
       const questions = (await readPick({ ...quiz, figures }, MOST_QUIZ_PROBLEMS)).make();
       await store.addQuizEntry({ quiz_id: quiz.id, student_id: member.id, questions });
       // Also after two taps at once, when the first one made it.
@@ -1163,8 +1180,9 @@ export const createHandler = (
         return reply({ done: true });
       }
       if (route === "POST /make") return reply(await makeTest());
-      if (route === "POST /mail-stop")
+      if (route === "POST /mail-stop") {
         return reply(await setNews(url, new Date(now()).toISOString()));
+      }
       if (route === "POST /mail-allow") return reply(await setNews(url, null));
       const user = await store.userId(request);
       if (route === "GET ") return reply(await list(user));

@@ -2,7 +2,7 @@
 // repo. CLAUDE.md of `contest` says how to run it.
 
 import { buildTest, type Question, type TestKind, type Version } from "./functions/contest/build.ts";
-import { methodsOf } from "./functions/problems/steps.ts";
+import { methodsOf, namesOf } from "./functions/problems/steps.ts";
 import { secureRandomInt } from "./functions/problems/random.ts";
 
 const IN_A_ROW = 5;
@@ -25,7 +25,9 @@ const versions: Version[] = suited.map((x: any) => ({
     ? x.parts.map((part: string) => ({ ...byName.get(part), rules: x.rules }))
     : [{ ...byName.get(x.trick), code: x.rules }],
 }));
-const methods = new Map([...byName.keys()].map((name) => [name, methodsOf(byName, name, name)]));
+const methods = new Map(
+  [...byName.keys()].map((name) => [name, methodsOf(byName, name, namesOf([{ name, title: name }]))]),
+);
 const ideas = new Map(
   suited.flatMap((x: { parts?: string[]; trick: string; ideas?: string[] }) =>
     (x.parts?.length ? x.parts : [x.trick]).map((part) => [part, x.ideas?.join(" / ") ?? part] as const)
@@ -35,7 +37,8 @@ const ideas = new Map(
 const sentence = (text: string) => text.replace(/\$[^$]*\$/g, "#").replace(/\d+/g, "#");
 const WAYS: Record<string, (question: Question, place: number) => string | null | undefined> = {
   "the same idea": ({ made }) => made && `${ideas.get(made.by) ?? made.by}`,
-  "the same sentence": ({ question }) => sentence(question).replace(/[^a-z]/gi, "").length > 25 ? sentence(question) : null,
+  "the same sentence": ({ question }) =>
+    sentence(question).replace(/[^a-z]/gi, "").length > 25 ? sentence(question) : null,
   "the same question": ({ question, figure }) => question + (figure?.about ?? ""),
   "the same kind of picture": ({ figure, made }) => figure && made?.by,
   "the same idea at the same place": ({ made }, place) => made && `${place}: ${ideas.get(made.by) ?? made.by}`,

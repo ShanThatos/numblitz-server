@@ -19,8 +19,21 @@ const ask = (kind: string, ...parts: Part[]): Question => ({ kind, parts });
 const whole = (text: string | number) => new Num(BigInt(text));
 
 const FRACTIONS: Record<string, string> = {
-  "½": "1/2", "⅓": "1/3", "⅔": "2/3", "¼": "1/4", "¾": "3/4", "⅕": "1/5", "⅖": "2/5",
-  "⅗": "3/5", "⅘": "4/5", "⅙": "1/6", "⅚": "5/6", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8",
+  "½": "1/2",
+  "⅓": "1/3",
+  "⅔": "2/3",
+  "¼": "1/4",
+  "¾": "3/4",
+  "⅕": "1/5",
+  "⅖": "2/5",
+  "⅗": "3/5",
+  "⅘": "4/5",
+  "⅙": "1/6",
+  "⅚": "5/6",
+  "⅛": "1/8",
+  "⅜": "3/8",
+  "⅝": "5/8",
+  "⅞": "7/8",
 };
 
 const WORDS: [RegExp, string][] = [
@@ -70,7 +83,10 @@ const tidy = (text: string) => {
   let out = text.toLowerCase().replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, (c) => ` ${FRACTIONS[c]} `);
   for (const [from, to] of WORDS) out = out.replace(from, to);
   return out
-    .replace(/^(\s*(what|whats|is|are|find|solve|calculate|compute|evaluate|how do (you|i) do|the)\b)+(?!\s*\d+\s*(prime|divisible))/, "")
+    .replace(
+      /^(\s*(what|whats|is|are|find|solve|calculate|compute|evaluate|how do (you|i) do|the)\b)+(?!\s*\d+\s*(prime|divisible))/,
+      "",
+    )
     .replace(/\s+/g, " ")
     .replace(/(?:[\s=?.]|(?<![\d) ])!)+$/, "")
     .trim();
@@ -98,10 +114,11 @@ const readNumber = (text: string): Written | null => {
   if (!decimal || !/\d/.test(text)) return null;
   const [, front, digits = "", repeating] = decimal;
   let value = new Num(BigInt((front || "0") + digits), 10n ** BigInt(digits.length));
-  if (repeating)
+  if (repeating) {
     value = value.add(
       new Num(BigInt(repeating), 10n ** BigInt(digits.length) * (10n ** BigInt(repeating.length) - 1n)),
     );
+  }
   return {
     value,
     shown: repeating ? `${front}{.${digits}~${repeating}}` : digits ? `${front}.${digits}` : front,
@@ -113,46 +130,70 @@ const readSigned = (text: string) => {
   return !value ? null : text.startsWith("-") ? whole(0).sub(value) : value;
 };
 
-const findRepeating = (text: string) =>
-  text.replace(/(\d*\.\d*?)(\d+?)\2+…/g, "$1~$2");
+const findRepeating = (text: string) => text.replace(/(\d*\.\d*?)(\d+?)\2+…/g, "$1~$2");
 
 const listOf = (text: string) => (text.match(/\d+/g) ?? []).map(whole);
 const isList = (text: string) => /^[\s(]*\d+(?:(?:\s*,\s*(?:and )?|\s*&\s*|\s+and\s+|\s+)\d+)+[\s)]*$/.test(text);
 
 const ROMAN: [number, string][] = [
-  [1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"],
-  [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"],
+  [1000, "m"],
+  [900, "cm"],
+  [500, "d"],
+  [400, "cd"],
+  [100, "c"],
+  [90, "xc"],
+  [50, "l"],
+  [40, "xl"],
+  [10, "x"],
+  [9, "ix"],
+  [5, "v"],
+  [4, "iv"],
+  [1, "i"],
 ];
 const readRoman = (text: string): number | null => {
   let rest = text;
   let total = 0;
-  for (const [value, letters] of ROMAN)
+  for (const [value, letters] of ROMAN) {
     while (rest.startsWith(letters)) {
       total += value;
       rest = rest.slice(letters.length);
     }
+  }
   if (rest || !total || total > 3999) return null;
   let left = total;
   let proper = "";
-  for (const [value, letters] of ROMAN)
+  for (const [value, letters] of ROMAN) {
     while (left >= value) {
       proper += letters;
       left -= value;
     }
+  }
   return proper === text ? total : null;
 };
 
 const SIDES: Record<string, number> = {
-  triangular: 3, triangle: 3, square: 4, pentagonal: 5, hexagonal: 6, heptagonal: 7,
-  octagonal: 8, nonagonal: 9, decagonal: 10,
+  triangular: 3,
+  triangle: 3,
+  square: 4,
+  pentagonal: 5,
+  hexagonal: 6,
+  heptagonal: 7,
+  octagonal: 8,
+  nonagonal: 9,
+  decagonal: 10,
 };
 
 const inBase = (digits: string, base: number) =>
   base >= 2 && base <= 10 && [...digits].every((digit) => Number(digit) < base);
 
 const PREFIXES: [string, string, number][] = [
-  ["milli", "m", 1], ["centi", "c", 10], ["deci", "d", 100], ["", "", 1000],
-  ["deka", "da", 10000], ["hecto", "h", 100000], ["kilo", "k", 1000000],
+  ["milli", "m", 1],
+  ["centi", "c", 10],
+  ["deci", "d", 100],
+  ["", "", 1000],
+  ["deka", "da", 10000],
+  ["hecto", "h", 100000],
+  ["kilo", "k", 1000000],
 ];
 const metric = (unit: string, letter: string): [string, number][] =>
   PREFIXES.map(([prefix, short, size]) => [`${prefix}${unit}|${prefix}${unit}s|${short}${letter}`, size]);
@@ -161,12 +202,18 @@ const MEASURES: [string, number][][] = [
   [["inch|inches|in", 1], ["foot|feet|ft", 12], ["yard|yards|yd|yds", 36], ["mile|miles|mi", 63360]],
   [["ounce|ounces|oz", 1], ["pound|pounds|lb|lbs", 16], ["ton|tons", 32000]],
   [
-    ["fluid ounce|fluid ounces|fl oz", 1], ["cup|cups", 8], ["pint|pints|pt", 16],
-    ["quart|quarts|qt", 32], ["gallon|gallons|gal", 128],
+    ["fluid ounce|fluid ounces|fl oz", 1],
+    ["cup|cups", 8],
+    ["pint|pints|pt", 16],
+    ["quart|quarts|qt", 32],
+    ["gallon|gallons|gal", 128],
   ],
   [
-    ["second|seconds|sec|secs", 1], ["minute|minutes|min|mins", 60], ["hour|hours|hr|hrs", 3600],
-    ["day|days", 86400], ["week|weeks", 604800],
+    ["second|seconds|sec|secs", 1],
+    ["minute|minutes|min|mins", 60],
+    ["hour|hours|hr|hrs", 3600],
+    ["day|days", 86400],
+    ["week|weeks", 604800],
   ],
   metric("meter", "m"),
   metric("gram", "g"),
@@ -179,7 +226,9 @@ const LENGTHS = [MEASURES[0], MEASURES[4]];
 
 const names = (lists: [string, number][][]) =>
   lists.flat().flatMap(([all]) => all.split("|")).sort((a, b) => b.length - a.length).join("|");
-const UNIT = `(?:(?:square|sq|cubic|cu)\\.? (?:${names(LENGTHS)})\\b|(?:${names(LENGTHS)})\\^[23]|(?:${names(MEASURES)})\\b)`;
+const UNIT = `(?:(?:square|sq|cubic|cu)\\.? (?:${names(LENGTHS)})\\b|(?:${names(LENGTHS)})\\^[23]|(?:${
+  names(MEASURES)
+})\\b)`;
 
 interface Unit {
   kind: string;
@@ -189,10 +238,13 @@ const readUnit = (text: string): Unit | null => {
   const m = /^(?:(square|sq|cubic|cu)\.? )?([a-z ]+)(\^[23])?$/.exec(text);
   if (!m) return null;
   const power = POWERS[m[1] ?? m[3]] ?? 1;
-  for (const [i, list] of MEASURES.entries())
-    for (const [all, size] of list)
-      if (all.split("|").includes(m[2]))
+  for (const [i, list] of MEASURES.entries()) {
+    for (const [all, size] of list) {
+      if (all.split("|").includes(m[2])) {
         return { kind: `${i}^${power}`, size: whole(size).pow(whole(power)) };
+      }
+    }
+  }
   return null;
 };
 
@@ -200,7 +252,11 @@ const MPH = "(?:mph|miles (?:per|an|a) hour)";
 const FPS = "(?:fps|ft/s|ft/sec|feet (?:per|a) second)";
 
 const changeUnit = (
-  amount: string, from: string, to: string, more?: string, moreUnit?: string,
+  amount: string,
+  from: string,
+  to: string,
+  more?: string,
+  moreUnit?: string,
 ): Reading | null => {
   const number = readNumber(amount);
   const [a, b] = [readUnit(from), readUnit(to)];
@@ -228,14 +284,37 @@ const changeDozens = (amount: string, from: string, to: string): Reading | null 
 };
 
 const SHAPES: Record<string, string> = {
-  square: "square", rectangle: "rectangle", triangle: "triangle", trapezoid: "trapezoid",
-  rhombus: "rhombus", circle: "circle", cube: "cube", box: "box", "rectangular prism": "box",
-  "rectangular box": "box", cylinder: "cylinder", cone: "cone", sphere: "sphere",
+  square: "square",
+  rectangle: "rectangle",
+  triangle: "triangle",
+  trapezoid: "trapezoid",
+  rhombus: "rhombus",
+  circle: "circle",
+  cube: "cube",
+  box: "box",
+  "rectangular prism": "box",
+  "rectangular box": "box",
+  cylinder: "cylinder",
+  cone: "cone",
+  sphere: "sphere",
 };
 const MEASURED: Record<string, string> = {
-  "surface area": "surface", "lateral area": "lateral", "lateral surface area": "lateral", area: "area", perimeter: "perimeter", circumference: "circumference",
-  volume: "volume", radius: "radius", diameter: "diameter", base: "base", height: "height",
-  diagonal: "diagonal", side: "side", edge: "side", length: "side", width: "side",
+  "surface area": "surface",
+  "lateral area": "lateral",
+  "lateral surface area": "lateral",
+  area: "area",
+  perimeter: "perimeter",
+  circumference: "circumference",
+  volume: "volume",
+  radius: "radius",
+  diameter: "diameter",
+  base: "base",
+  height: "height",
+  diagonal: "diagonal",
+  side: "side",
+  edge: "side",
+  length: "side",
+  width: "side",
 };
 const MEASURED_NAMES = Object.keys(MEASURED).join("|");
 const GIVEN = new RegExp(`\\b(${MEASURED_NAMES})s?\\b|(${NUMBER})`, "g");
@@ -274,8 +353,15 @@ const readSolid = (wanted: string, name: string): Reading | null => {
 };
 
 const POLYGONS: Record<string, number> = {
-  triangle: 3, quadrilateral: 4, pentagon: 5, hexagon: 6, heptagon: 7, octagon: 8, nonagon: 9,
-  decagon: 10, dodecagon: 12,
+  triangle: 3,
+  quadrilateral: 4,
+  pentagon: 5,
+  hexagon: 6,
+  heptagon: 7,
+  octagon: 8,
+  nonagon: 9,
+  decagon: 10,
+  dodecagon: 12,
 };
 const readSides = (text: string): number | null => {
   const sides = /\b(\d+)(?: |-)?(?:sides|sided)\b/.exec(text);
@@ -290,7 +376,10 @@ const readPolygon = (text: string): Reading | null => {
   if (angle && /how many sides|number of sides/.test(text)) {
     const kind = outside ? "polygon_sides" : "polygon_sides_inside";
     return +angle[1] > 0 && +angle[1] < 180
-      ? { question: ask(kind, whole(angle[1])), shown: `regular polygon with ${outside ? "exterior" : "interior"} angles of ${angle[1]}°` }
+      ? {
+        question: ask(kind, whole(angle[1])),
+        shown: `regular polygon with ${outside ? "exterior" : "interior"} angles of ${angle[1]}°`,
+      }
       : null;
   }
   const n = readSides(text);
@@ -298,10 +387,10 @@ const readPolygon = (text: string): Reading | null => {
   const [kind, wanted] = /\bdiagonals?\b/.test(text)
     ? ["polygon_diagonals", "diagonals"]
     : outside
-      ? ["polygon_outside", "each exterior angle"]
-      : /\b(?:each|one|regular)\b/.test(text) && !/\b(?:sum|total|add)\b/.test(text)
-        ? ["polygon_inside", "each interior angle"]
-        : ["polygon_total", "sum of the interior angles"];
+    ? ["polygon_outside", "each exterior angle"]
+    : /\b(?:each|one|regular)\b/.test(text) && !/\b(?:sum|total|add)\b/.test(text)
+    ? ["polygon_inside", "each interior angle"]
+    : ["polygon_total", "sum of the interior angles"];
   return { question: ask(kind, whole(n)), shown: `${wanted} of a polygon with ${n} sides` };
 };
 
@@ -311,13 +400,14 @@ const readAngles = (text: string): Reading | null => {
   if (!a) return null;
   const names = numbers.map((x) => `${x.format()}°`);
   if (/\btriangle\b/.test(text)) {
-    if (/\bratio\b/.test(text))
+    if (/\bratio\b/.test(text)) {
       return numbers.length === 3 && numbers.every((x) => x.num)
         ? {
-            question: ask("angle_ratio", ...numbers),
-            shown: `triangle with angles in the ratio ${numbers.map((x) => x.format()).join(":")}`,
-          }
+          question: ask("angle_ratio", ...numbers),
+          shown: `triangle with angles in the ratio ${numbers.map((x) => x.format()).join(":")}`,
+        }
         : null;
+    }
     return numbers.length === 2 && a.add(b).cmp(whole(180)) < 0
       ? { question: ask("third_angle", a, b), shown: `third angle of a triangle with ${names.join(" and ")}` }
       : null;
@@ -334,9 +424,7 @@ const readAngles = (text: string): Reading | null => {
 };
 
 const chooses = (n: string, k: string): Reading | null =>
-  +k > 0 && +k <= +n
-    ? { question: ask("choose", whole(n), whole(k)), shown: `ways to choose ${k} of ${n}` }
-    : null;
+  +k > 0 && +k <= +n ? { question: ask("choose", whole(n), whole(k)), shown: `ways to choose ${k} of ${n}` } : null;
 const arranges = (n: string, k: number): Reading | null =>
   k > 0 && k <= +n
     ? { question: ask("arrange", whole(n), whole(k)), shown: `ways to put ${k} of ${n} in order` }
@@ -352,7 +440,10 @@ const CARDS: [RegExp, number][] = [
 ];
 
 const readChance = (text: string): Reading | null => {
-  const dice = /\bdice\b.*\b(?:add(?:s|ing)? (?:up )?to|sum (?:of|is)|total (?:of|is)) ?(\d+)|\bsum of (\d+)\b.*\bdice\b/.exec(text);
+  const dice =
+    /\bdice\b.*\b(?:add(?:s|ing)? (?:up )?to|sum (?:of|is)|total (?:of|is)) ?(\d+)|\bsum of (\d+)\b.*\bdice\b/.exec(
+      text,
+    );
   if (dice) {
     const sum = dice[1] ?? dice[2];
     return +sum >= 2 && +sum <= 12 && !/\b(?:3|three|4|four) dice\b/.test(text)
@@ -360,20 +451,22 @@ const readChance = (text: string): Reading | null => {
       : null;
   }
   const coins = /\b(\d) coins?\b.*?\b(?:exactly )?(\d) (?:heads?|tails?)\b/.exec(text);
-  if (coins)
+  if (coins) {
     return +coins[2] <= +coins[1]
       ? {
-          question: ask("coins", whole(coins[1]), whole(coins[2])),
-          shown: `chance of exactly ${coins[2]} heads with ${coins[1]} coins`,
-        }
+        question: ask("coins", whole(coins[1]), whole(coins[2])),
+        shown: `chance of exactly ${coins[2]} heads with ${coins[1]} coins`,
+      }
       : null;
+  }
   const bag = /\b(\d+) ([a-z]+) (?:marbles? )?and (\d+) ([a-z]+) (?:marbles?|balls?)\b.*\b(\2|\4)\b/.exec(text);
   if (bag) {
     const [, a, color, b, other, wanted] = bag;
     const parts = wanted === color ? [a, b] : [b, a];
-    return color === other || parts.every((x) => +x === 0)
-      ? null
-      : { question: ask("bag", ...parts.map(whole)), shown: `chance of ${wanted} from ${a} ${color} and ${b} ${other}` };
+    return color === other || parts.every((x) => +x === 0) ? null : {
+      question: ask("bag", ...parts.map(whole)),
+      shown: `chance of ${wanted} from ${a} ${color} and ${b} ${other}`,
+    };
   }
   if (/\bcards?\b|\bdeck\b/.test(text)) {
     const found = CARDS.find(([pattern]) => pattern.test(text));
@@ -465,7 +558,9 @@ const readAbsolute = (inside: string, sign: string, size: string): Reading | nul
   if (!curve?.[1].num || curve[2].num) return null;
   const parts = [curve[1], curve[0], whole(size)];
   return {
-    question: sign === "=" ? ask("absolute", ...parts) : ask("absolute_integers", ...parts, whole(sign === "≤" ? 1 : 0)),
+    question: sign === "="
+      ? ask("absolute", ...parts)
+      : ask("absolute_integers", ...parts, whole(sign === "≤" ? 1 : 0)),
     shown: `|${showCurve(inside)}| ${sign} ${size}`,
   };
 };
@@ -506,11 +601,12 @@ const readRightTriangle = (text: string): Reading | null => {
     return { question: ask("special_triangle", whole(small)), shown: `a ${small}-${middle}-90 triangle` };
   }
   const apart = /\b(?:leg|side)s? (?:of |is |= ?)?(\d+)\b.*(?:\b1 apart|\bone apart|consecutive|in a row)/.exec(text);
-  if (apart)
+  if (apart) {
     return {
       question: ask("right_triangle_apart", whole(apart[1])),
       shown: `right triangle with a leg of ${apart[1]}, and the other two sides 1 apart`,
     };
+  }
   const given: { name: string; number: Written }[] = [];
   let name = "leg";
   for (const m of text.matchAll(new RegExp(`\\b(hypotenuse|legs?|sides?)\\b|(${NUMBER})`, "g"))) {
@@ -547,10 +643,10 @@ const readPoints = (text: string): Reading | null => {
     shown: isEnd
       ? `one end ${from}, midpoint ${to}`
       : kind === "points"
-        ? `${from} and ${to}`
-        : kind === "midpoint"
-          ? `midpoint of ${from} and ${to}`
-          : `${kind} from ${from} to ${to}`,
+      ? `${from} and ${to}`
+      : kind === "midpoint"
+      ? `midpoint of ${from} and ${to}`
+      : `${kind} from ${from} to ${to}`,
   };
 };
 
@@ -633,13 +729,13 @@ const readQuadratic = (text: string): Reading | null => {
   if (!curve?.[2].num) return null;
   const [c, b, a] = curve;
   const shown = `${showCurve(source)}${/= ?0/.test(text) ? " = 0" : ""}`;
-  return free
-    ? { question: ask("quadratic_k", a, b), shown }
-    : { question: ask("quadratic", a, b, c), shown };
+  return free ? { question: ask("quadratic_k", a, b), shown } : { question: ask("quadratic", a, b, c), shown };
 };
 
 const readFunction = (text: string): Reading | null => {
-  const m = /^(?:if )?f\(x\) ?= ?([^=]+?)(?:,? (?:and )?g\(x\) ?= ?([^=]+?))?,? ?(?:then |what is |find )*(?:f(\^-1)?\((-?\d+)\)|f\(g\((-?\d+)\)\))$/.exec(text);
+  const m =
+    /^(?:if )?f\(x\) ?= ?([^=]+?)(?:,? (?:and )?g\(x\) ?= ?([^=]+?))?,? ?(?:then |what is |find )*(?:f(\^-1)?\((-?\d+)\)|f\(g\((-?\d+)\)\))$/
+      .exec(text);
   if (!m) return null;
   const [, f, g, inverse, at, inner] = m;
   const curve = readCurve(f);
@@ -655,10 +751,11 @@ const readFunction = (text: string): Reading | null => {
       shown: `${start}, g(x) = ${showCurve(g)}, f(g(${minus(inner)}))`,
     };
   }
-  if (inverse)
+  if (inverse) {
     return a.num || !b.num
       ? null
       : { question: ask("inverse", b, c, whole(at)), shown: `inverse of ${start}, at ${minus(at)}` };
+  }
   return { question: ask("function", a, b, c, whole(at)), shown: `${start}, f(${minus(at)})` };
 };
 
@@ -690,11 +787,12 @@ const LETTER_PRODUCT = new RegExp(`^\\(?${MONOMIAL}\\)? ?([*÷/])? ?\\(?${MONOMI
 const readLetters = (typed: string): Reading | null => {
   const text = typed.replace(/^(?:which is |equal to |simplify )+/, "");
   const power = LETTER_POWER.exec(text);
-  if (power && power[2] !== power[4])
+  if (power && power[2] !== power[4]) {
     return {
       question: ask("letters_power", ...monomial(power, 1), whole(power[6])),
       shown: `(${showLetters(power.slice(1, 6))})^${power[6]}`,
     };
+  }
   const m = LETTER_PRODUCT.exec(text);
   if (!m || m[2] === m[4] || m[2] !== m[8] || m[4] !== m[10]) return null;
   const divide = m[6] === "÷" || m[6] === "/";
@@ -707,7 +805,9 @@ const readLetters = (typed: string): Reading | null => {
 
 const COINS: [string, number][] = [["quarter", 25], ["dime", 10], ["nickel", 5], ["penn", 1]];
 const readCoins = (text: string): Reading | null => {
-  const make = /how many (quarter|dime|nickel|penn)\w* (?:make|are in|are there in) (\d*\.?\d+)(?: dollars)?$/.exec(text);
+  const make = /how many (quarter|dime|nickel|penn)\w* (?:make|are in|are there in) (\d*\.?\d+)(?: dollars)?$/.exec(
+    text,
+  );
   if (make) {
     const amount = readNumber(make[2]);
     const [name, cents] = COINS.find(([x]) => x === make[1]) ?? COINS[0];
@@ -719,14 +819,17 @@ const readCoins = (text: string): Reading | null => {
   const counts = COINS.map(([name]) => new RegExp(`(\\d+) ${name}`).exec(text)?.[1] ?? "0");
   if (counts.every((x) => !+x) || text.match(/\d+/g)?.length !== counts.filter((x) => +x).length) return null;
   const words = COINS.flatMap(([name], i) =>
-    +counts[i] ? `${counts[i]} ${name === "penn" ? "pennies" : `${name}s`}` : []);
+    +counts[i] ? `${counts[i]} ${name === "penn" ? "pennies" : `${name}s`}` : []
+  );
   return { question: ask("coins", ...counts.map(whole)), shown: words.join(", ") };
 };
 
 const FLIPPED: Record<string, string> = { "=": "=", "<": ">", ">": "<", "≤": "≥", "≥": "≤" };
 
 const readEquation = (text: string): Reading | null => {
-  const words = /^(?:if |solve )?(?:(?:the )?(?:largest|biggest|greatest|smallest|least) (?:whole number|number|integer) ([a-z]) (?:with|where|so that|such that|if) )?(.+?)(?:,? (?:then |what is |whats |find |solve for |for )+([a-z]))?$/.exec(text);
+  const words =
+    /^(?:if |solve )?(?:(?:the )?(?:largest|biggest|greatest|smallest|least) (?:whole number|number|integer) ([a-z]) (?:with|where|so that|such that|if) )?(.+?)(?:,? (?:then |what is |whats |find |solve for |for )+([a-z]))?$/
+      .exec(text);
   if (!words) return null;
   const m = /^([^=<>≤≥]+)([=<>≤≥])([^=<>≤≥]+)$/.exec(words[2]);
   if (!m) return null;
@@ -749,8 +852,9 @@ const readEquation = (text: string): Reading | null => {
   if (!left || !right || left[2].num || right[2].num) return null;
   if (left[1].cmp(right[1]) === 0) return null;
   if (sides.includes(letter) && sides.some((side) => /^-?\d+$/.test(side))) return null;
-  if (m[2] === "=")
+  if (m[2] === "=") {
     return { question: ask("equation", left[1], left[0], right[1], right[0]), shown };
+  }
   const [a, b, sign] = left[1].num ? [left, right, m[2]] : [right, left, FLIPPED[m[2]]];
   if (b[1].num) return null;
   return {
@@ -769,10 +873,16 @@ const readPrice = (text: string): Reading | null => {
   if (prices.length !== 1 || !price || (!less && !more)) return null;
   const extra = more ? ` plus ${more.shown}% ${tax?.[2]}` : "";
   if (!less) return more && { question: ask("taxed", price.value, more.value), shown: `${price.shown}${extra}` };
-  if (/\b(?:before|original|regular|old)\b/.test(text))
-    return more ? null : { question: ask("before_sale", price.value, less.value), shown: `${price.shown} after ${less.shown}% off` };
+  if (/\b(?:before|original|regular|old)\b/.test(text)) {
+    return more
+      ? null
+      : { question: ask("before_sale", price.value, less.value), shown: `${price.shown} after ${less.shown}% off` };
+  }
   const parts = [price, less, ...(more ? [more] : [])].map((x) => x.value);
-  return { question: ask(more ? "sale_and_tax" : "sale", ...parts), shown: `${price.shown} at ${less.shown}% off${extra}` };
+  return {
+    question: ask(more ? "sale_and_tax" : "sale", ...parts),
+    shown: `${price.shown} at ${less.shown}% off${extra}`,
+  };
 };
 
 const readInterest = (text: string): Reading | null => {
@@ -784,11 +894,12 @@ const readInterest = (text: string): Reading | null => {
   const inMonths = time[2].startsWith("m");
   const span = `${time[1]} ${inMonths ? "months" : "years"}`;
   const percent = rate && readNumber(rate[1]);
-  if (percent && amounts.length === 1)
+  if (percent && amounts.length === 1) {
     return {
       question: ask("interest", whole(amounts[0]), percent.value, whole(+time[1] * (inMonths ? 1 : 12))),
       shown: `simple interest on ${amounts[0]} at ${percent.shown}% for ${span}`,
     };
+  }
   if (rate || inMonths || amounts.length !== 2 || amounts.concat(time[1]).some((x) => !+x)) return null;
   return {
     question: ask("interest_rate", ...[...amounts, time[1]].map(whole)),
@@ -810,25 +921,34 @@ const change = (from: string, to: string): Reading | null => {
 };
 
 const readRatio = (text: string): Reading | null => {
-  const chain = /ratio of (\w+) to (\w+)\b[^.:]*? is (\d+) ?(?::|to) ?(\d+)\b.*?ratio of (\w+) to (\w+)\b[^.:]*? is (\d+) ?(?::|to) ?(\d+)/.exec(text);
+  const chain =
+    /ratio of (\w+) to (\w+)\b[^.:]*? is (\d+) ?(?::|to) ?(\d+)\b.*?ratio of (\w+) to (\w+)\b[^.:]*? is (\d+) ?(?::|to) ?(\d+)/
+      .exec(text);
   if (chain) {
     const [, a, b, p, q, c, d, r, s] = chain;
     return b === c && [q, s].every((x) => +x)
-      ? { question: ask("ratio_chain", ...[p, q, r, s].map(whole)), shown: `${a} to ${b} is ${p}:${q}, ${c} to ${d} is ${r}:${s}` }
+      ? {
+        question: ask("ratio_chain", ...[p, q, r, s].map(whole)),
+        shown: `${a} to ${b} is ${p}:${q}, ${c} to ${d} is ${r}:${s}`,
+      }
       : null;
   }
-  const people = /^(\w+) and (\w+) (?:share|split|divide) .*? ratio (?:of )?(\d+) ?(?::|to) ?(\d+)\b(?:.*?\b(\w+) gets (\d+) more\b)?.* does (\w+) get$/.exec(text);
+  const people =
+    /^(\w+) and (\w+) (?:share|split|divide) .*? ratio (?:of )?(\d+) ?(?::|to) ?(\d+)\b(?:.*?\b(\w+) gets (\d+) more\b)?.* does (\w+) get$/
+      .exec(text);
   const total = /\b(?:share|split|divide) \D*?(\d+)\b.*? ratio (?:of )?(\d+) ?(?::|to) ?(\d+)\b/.exec(text);
   const [p, q] = people ? [people[3], people[4]] : [total?.[2], total?.[3]];
   if (!p || !q || !+p || !+q) return null;
   const second = people?.[7] === people?.[2] && !!people;
   const parts = (second ? [q, p] : [p, q]).map(whole);
-  if (people?.[6])
+  if (people?.[6]) {
     return p === q ? null : {
       question: ask("share_gap", whole(people[6]), ...parts),
       shown: `shared ${p}:${q}, and one gets ${people[6]} more`,
     };
-  return total && { question: ask("share", whole(total[1]), ...parts), shown: `${total[1]} shared in the ratio ${p}:${q}` };
+  }
+  return total &&
+    { question: ask("share", whole(total[1]), ...parts), shown: `${total[1]} shared in the ratio ${p}:${q}` };
 };
 
 const SPEEDS = "(\\d+) (?:mph |miles per hour )?and (\\d+)";
@@ -850,7 +970,9 @@ const readSystem = (text: string): Reading | null => {
   const m = new RegExp(`${TWO_LETTERS}(?: ?[,;]| and| ,? ?and)+ ?${TWO_LETTERS}(.*)$`).exec(text);
   if (!m) return null;
   const times = (x: string) => whole(x === "" ? 1 : x === "-" ? -1 : x);
-  const line = (at: number) => [times(m[at]), m[at + 1] === "-" ? times(m[at + 2]).neg() : times(m[at + 2]), whole(m[at + 3])];
+  const line = (
+    at: number,
+  ) => [times(m[at]), m[at + 1] === "-" ? times(m[at + 2]).neg() : times(m[at + 2]), whole(m[at + 3])];
   const [first, second] = [line(1), line(5)];
   if (first[0].mul(second[1]).cmp(first[1].mul(second[0])) === 0) return null;
   const want = /x ?\+ ?y/.test(m[9]) ? 3 : /\by\b/.test(m[9]) ? 2 : 1;
@@ -859,14 +981,18 @@ const readSystem = (text: string): Reading | null => {
 };
 
 const readTwoKinds = (text: string): Reading | null => {
-  const jar = /\b(\d+) coins\b.*?\b(quarter|dime|nickel|penn)\w* and (quarter|dime|nickel|penn).*?\b(\d+) cents.* how many (quarter|dime|nickel|penn)/.exec(text);
-  const seats = /\badult tickets cost (\d+)\b.*?\bchild tickets cost (\d+)\b.*?\b(\d+) tickets cost (\d+)\b.* how many (adult|child)/.exec(text);
+  const jar =
+    /\b(\d+) coins\b.*?\b(quarter|dime|nickel|penn)\w* and (quarter|dime|nickel|penn).*?\b(\d+) cents.* how many (quarter|dime|nickel|penn)/
+      .exec(text);
+  const seats =
+    /\badult tickets cost (\d+)\b.*?\bchild tickets cost (\d+)\b.*?\b(\d+) tickets cost (\d+)\b.* how many (adult|child)/
+      .exec(text);
   const cents = (name: string) => COINS.find(([x]) => x === name)?.[1] ?? 0;
   const [count, a, b, worth, first] = jar
     ? [jar[1], cents(jar[2]), cents(jar[3]), jar[4], jar[5] === jar[2]]
     : seats
-      ? [seats[3], +seats[1], +seats[2], seats[4], seats[5] === "adult"]
-      : [];
+    ? [seats[3], +seats[1], +seats[2], seats[4], seats[5] === "adult"]
+    : [];
   if (!count || !worth || !a || !b || a === b || (jar && !first && jar[5] !== jar[3])) return null;
   return {
     question: ask("two_kinds", ...[count, ...(first ? [a, b] : [b, a]), worth].map(whole)),
@@ -892,11 +1018,12 @@ const signed = (sign: string, n: string) => (sign === "-" ? whole(n).neg() : who
 const readExpand = (text: string): Reading | null => {
   const product = text.replace(/[ .,]*(?:what is )?\b[a-z]$/, "");
   const [m, square] = [FACTORS.exec(product), SQUARED.exec(product)];
-  if (m)
+  if (m) {
     return {
       question: ask("expand", whole(m[1] || 1), signed(m[2], m[3]), whole(m[4] || 1), signed(m[5], m[6])),
       shown: showCurve(`(${m[1]}x ${m[2]} ${m[3]})(${m[4]}x ${m[5]} ${m[6]})`),
     };
+  }
   return square && {
     question: ask("expand_square", whole(square[1] || 1), signed(square[2], square[3])),
     shown: showCurve(`(${square[1]}x ${square[2]} ${square[3]})^2`),
@@ -904,22 +1031,31 @@ const readExpand = (text: string): Reading | null => {
 };
 
 const readRoots = (text: string): Reading | null => {
-  const m = /^(?:which is |equal to |simplify )*(\d*) ?√ ?(\d+)(?: ?([-+*x]|(?=√)) ?(\d*) ?√ ?(\d+))?(?: ?=.*)?$/.exec(text);
+  const m = /^(?:which is |equal to |simplify )*(\d*) ?√ ?(\d+)(?: ?([-+*x]|(?=√)) ?(\d*) ?√ ?(\d+))?(?: ?=.*)?$/.exec(
+    text,
+  );
   if (!m || !+m[2] || (m[5] && !+m[5])) return null;
   const [, p, a, sign, q, b] = m;
   if (!b) return p ? null : { question: ask("root", whole(a)), shown: `√${a}` };
-  if (sign === "+" || sign === "-")
+  if (sign === "+" || sign === "-") {
     return {
       question: ask("roots_sum", whole(p || 1), whole(a), signed(sign, q || "1"), whole(b)),
       shown: minus(`${p}√${a} ${sign} ${q}√${b}`),
     };
+  }
   return p || q ? null : { question: ask("roots_product", whole(a), whole(b)), shown: `√${a} × √${b}` };
 };
 
 const SPREADS: Record<string, string> = {
-  median: "median", range: "range", "lower quartile": "lower_quartile", "first quartile": "lower_quartile",
-  "upper quartile": "upper_quartile", "third quartile": "upper_quartile", "interquartile range": "quartile_range",
-  iqr: "quartile_range", "mean absolute deviation": "deviation",
+  median: "median",
+  range: "range",
+  "lower quartile": "lower_quartile",
+  "first quartile": "lower_quartile",
+  "upper quartile": "upper_quartile",
+  "third quartile": "upper_quartile",
+  "interquartile range": "quartile_range",
+  iqr: "quartile_range",
+  "mean absolute deviation": "deviation",
 };
 const readSpread = (text: string): Reading | null => {
   const m = new RegExp(`^(${Object.keys(SPREADS).join("|")}) (?:of |for )?(.+)$`).exec(text);
@@ -941,9 +1077,14 @@ const readCubes = (x: string, sign: string, y: string, known: string, product: s
 });
 
 const READERS: Reader[] = [
-  [/^(?:sum of the solutions|(?:larger|smaller) solution|solutions?)? ?(?:of|to)? ?\|([^|]*x[^|]*)\| ?(=) ?(\d+)$/, (m) => readAbsolute(m[1], m[2], m[3])],
-  [/^(?:how many|(?:sum of|add) (?:all )?(?:the )?) ?integers x (?:that )?(?:make|with) \|([^|]*x[^|]*)\| ?([<≤]) ?(\d+)(?: true)?$/, (m) =>
-    readAbsolute(m[1], m[2], m[3])],
+  [
+    /^(?:sum of the solutions|(?:larger|smaller) solution|solutions?)? ?(?:of|to)? ?\|([^|]*x[^|]*)\| ?(=) ?(\d+)$/,
+    (m) => readAbsolute(m[1], m[2], m[3]),
+  ],
+  [
+    /^(?:how many|(?:sum of|add) (?:all )?(?:the )?) ?integers x (?:that )?(?:make|with) \|([^|]*x[^|]*)\| ?([<≤]) ?(\d+)(?: true)?$/,
+    (m) => readAbsolute(m[1], m[2], m[3]),
+  ],
   [/^solutions of \|x ?- ?([a-wyz])\| ?= ?([a-wyz]) are (-?\d+) and (-?\d+)\b/, (m) => ({
     question: ask("absolute_ends", whole(m[3]), whole(m[4])),
     shown: minus(`|x - ${m[1]}| = ${m[2]}, solved by ${m[3]} and ${m[4]}`),
@@ -961,47 +1102,71 @@ const READERS: Reader[] = [
     question: ask("prime_powers", whole(m[1])),
     shown: `prime factorization of ${m[1]}`,
   })],
-  [/^(largest|biggest|greatest|sum of(?: the| all)?(?: different| distinct)?) prime (?:factors?|divisors?) of (\d+)$/, (m) => ({
-    question: ask(m[1].startsWith("sum") ? "prime_sum" : "largest_prime", whole(m[2])),
-    shown: `${m[1].startsWith("sum") ? "sum of the different prime factors" : "largest prime factor"} of ${m[2]}`,
-  })],
+  [
+    /^(largest|biggest|greatest|sum of(?: the| all)?(?: different| distinct)?) prime (?:factors?|divisors?) of (\d+)$/,
+    (m) => ({
+      question: ask(m[1].startsWith("sum") ? "prime_sum" : "largest_prime", whole(m[2])),
+      shown: `${m[1].startsWith("sum") ? "sum of the different prime factors" : "largest prime factor"} of ${m[2]}`,
+    }),
+  ],
   [/\bzeros?\b.* (?:end|ending) .*?(\d+) ?!$|^trailing zeros (?:of|in) (\d+) ?!$/, (m) => ({
     question: ask("end_zeros", whole(m[1] ?? m[2])),
     shown: `zeros at the end of ${m[1] ?? m[2]}!`,
   })],
   [/\bratio\b.*\d ?(?::|to) ?\d/, (m) => (/\bangles?\b/.test(m.input) ? null : readRatio(m.input))],
   [/\bmiles apart\b/, (m) => readRates(m.input)],
-  [/^(\d+) ([a-z]+) (?!apart).*? in (\d+) (days|hours)\b.* how (?:many \4|long) (?:do|will|would) (\d+) \2\b/, (m) =>
-    +m[5] ? {
-      question: ask("crew", ...[m[1], m[3], m[5]].map(whole)),
-      shown: `${m[1]} ${m[2]} need ${m[3]} ${m[4]}, so ${m[5]} ${m[2]} need ?`,
-    } : null],
+  [
+    /^(\d+) ([a-z]+) (?!apart).*? in (\d+) (days|hours)\b.* how (?:many \4|long) (?:do|will|would) (\d+) \2\b/,
+    (m) =>
+      +m[5]
+        ? {
+          question: ask("crew", ...[m[1], m[3], m[5]].map(whole)),
+          shown: `${m[1]} ${m[2]} need ${m[3]} ${m[4]}, so ${m[5]} ${m[2]} need ?`,
+        }
+        : null,
+  ],
   [/\b(\d+) (hours|minutes|days)\b.*?\b(\d+) \2\b.*\btogether\b/, (m) =>
-    +m[1] && +m[3] ? {
-      question: ask("together", whole(m[1]), whole(m[3])),
-      shown: `${m[1]} and ${m[3]} ${m[2]} alone, so together ?`,
-    } : null],
+    +m[1] && +m[3]
+      ? {
+        question: ask("together", whole(m[1]), whole(m[3])),
+        shown: `${m[1]} and ${m[3]} ${m[2]} alone, so together ?`,
+      }
+      : null],
   [/y ?= ?-?\d+.*y ?= ?-?\d/, (m) => readSystem(m.input)],
   [/\bcoins\b|\badult tickets\b/, (m) => readTwoKinds(m.input)],
-  [/^(\d+) ([a-z]+) and (\d+) ([a-z]+) cost (\d+) dollars\. (\d+) \2 and (\d+) \4 cost (\d+) dollars\..* one of each\b/, (m) => ({
-    question: ask("price_of_both", ...[m[1], m[3], m[5], m[6], m[7], m[8]].map(whole)),
-    shown: `${m[1]} ${m[2]} + ${m[3]} ${m[4]} = ${m[5]}, ${m[6]} ${m[2]} + ${m[7]} ${m[4]} = ${m[8]}`,
-  })],
-  [/^two numbers (?:add up to|add to|have a sum of) (\d+)\b.*?\b(\d+) more than the other\b(?:.*\b(smaller|smallest|less)\b)?/, (m) => ({
-    question: ask("sum_and_difference", whole(m[1]), whole(m[2]), whole(m[3] ? -1 : 1)),
-    shown: `two numbers add up to ${m[1]}, and one is ${m[2]} more`,
-  })],
+  [
+    /^(\d+) ([a-z]+) and (\d+) ([a-z]+) cost (\d+) dollars\. (\d+) \2 and (\d+) \4 cost (\d+) dollars\..* one of each\b/,
+    (m) => ({
+      question: ask("price_of_both", ...[m[1], m[3], m[5], m[6], m[7], m[8]].map(whole)),
+      shown: `${m[1]} ${m[2]} + ${m[3]} ${m[4]} = ${m[5]}, ${m[6]} ${m[2]} + ${m[7]} ${m[4]} = ${m[8]}`,
+    }),
+  ],
+  [
+    /^two numbers (?:add up to|add to|have a sum of) (\d+)\b.*?\b(\d+) more than the other\b(?:.*\b(smaller|smallest|less)\b)?/,
+    (m) => ({
+      question: ask("sum_and_difference", whole(m[1]), whole(m[2]), whole(m[3] ? -1 : 1)),
+      shown: `two numbers add up to ${m[1]}, and one is ${m[2]} more`,
+    }),
+  ],
   [/([a-z]) ?([-+]) ?([a-z]) ?= ?(\d+)(?:,| and)+ \1\3 ?= ?(\d+)\b.*?\1 ?\^ ?2 ?\+ ?\3 ?\^ ?2/, (m) => ({
     question: ask(m[2] === "+" ? "squares_from_sum" : "squares_from_difference", whole(m[4]), whole(m[5])),
     shown: minus(`${m[1]} ${m[2]} ${m[3]} = ${m[4]}, ${m[1]}${m[3]} = ${m[5]}, so ${m[1]}^2 + ${m[3]}^2 = ?`),
   })],
-  [/([a-z]) ?([-+]) ?([a-z]) ?= ?(\d+)(?:,| and)+ \1\3 ?= ?(\d+)\b.*?\1 ?\^ ?3 ?\2 ?\3 ?\^ ?3/, (m) => readCubes(m[1], m[2], m[3], m[4], m[5])],
-  [/([a-z])([a-z]) ?= ?(\d+)(?:,| and)+ \1 ?([-+]) ?\2 ?= ?(\d+)\b.*?\1 ?\^ ?3 ?\4 ?\2 ?\^ ?3/, (m) => readCubes(m[1], m[4], m[2], m[5], m[3])],
+  [
+    /([a-z]) ?([-+]) ?([a-z]) ?= ?(\d+)(?:,| and)+ \1\3 ?= ?(\d+)\b.*?\1 ?\^ ?3 ?\2 ?\3 ?\^ ?3/,
+    (m) => readCubes(m[1], m[2], m[3], m[4], m[5]),
+  ],
+  [
+    /([a-z])([a-z]) ?= ?(\d+)(?:,| and)+ \1 ?([-+]) ?\2 ?= ?(\d+)\b.*?\1 ?\^ ?3 ?\4 ?\2 ?\^ ?3/,
+    (m) => readCubes(m[1], m[4], m[2], m[5], m[3]),
+  ],
   [/([a-z]) ?\^ ?2 ?- ?([a-z]) ?\^ ?2 ?= ?(\d+)(?:,| and)+ \1 ?([-+]) ?\2 ?= ?(\d+)/, (m) =>
-    +m[5] ? {
-      question: ask("other_factor", whole(m[3]), whole(m[5])),
-      shown: minus(`${m[1]}^2 - ${m[2]}^2 = ${m[3]}, ${m[1]} ${m[4]} ${m[2]} = ${m[5]}`),
-    } : null],
+    +m[5]
+      ? {
+        question: ask("other_factor", whole(m[3]), whole(m[5])),
+        shown: minus(`${m[1]}^2 - ${m[2]}^2 = ${m[3]}, ${m[1]} ${m[4]} ${m[2]} = ${m[5]}`),
+      }
+      : null],
   [/^remainder (?:when |of |if |for )?(.*x.*?) (?:is )?(?:÷|\/|by) ?\(?x ?([-+]) ?(\d+)\)?$/, (m) => {
     const p = readPolynomial(m[1]);
     return p && {
@@ -1009,7 +1174,10 @@ const READERS: Reader[] = [
       shown: `remainder of (${showCurve(m[1])}) ÷ (${showCurve(`x ${m[2]} ${m[3]}`)})`,
     };
   }],
-  [/\(\d*x ?[-+] ?\d+\) ?(?:\* ?)?(?:\(|\^ ?2)/, (m) => (/\b(?:vertex|roots?|f\(x\))|y ?=|= ?0/.test(m.input) ? null : readExpand(m.input))],
+  [
+    /\(\d*x ?[-+] ?\d+\) ?(?:\* ?)?(?:\(|\^ ?2)/,
+    (m) => (/\b(?:vertex|roots?|f\(x\))|y ?=|= ?0/.test(m.input) ? null : readExpand(m.input)),
+  ],
   [/^(\d*)x ?\^ ?2 ?([-+]) ?(\d+)x ?\+ ?[a-z] (?:is |to be |makes )?a? ?perfect square\b/, (m) => ({
     question: ask("complete_square", whole(m[1] || 1), signed(m[2], m[3])),
     shown: minus(`${m[1]}x^2 ${m[2]} ${m[3]}x + ?`),
@@ -1020,28 +1188,43 @@ const READERS: Reader[] = [
   }],
   [/\bequilateral triangle\b/, (m) => readEquilateral(m.input)],
   [/^square root (?:of |for )?(\d+)$/, (m) => ({ question: ask("root", whole(m[1])), shown: `√${m[1]}` })],
-  [/^cube root (?:of |for )?(\d+)$/, (m) => ({ question: ask("cube_root", whole(m[1])), shown: `the cube root of ${m[1]}` })],
+  [
+    /^cube root (?:of |for )?(\d+)$/,
+    (m) => ({ question: ask("cube_root", whole(m[1])), shown: `the cube root of ${m[1]}` }),
+  ],
   [/√/, (m) => readRoots(m.input)],
-  [/^(?:which is |equal to |simplify )*(\d+) ?[/÷] ?√ ?(\d+)$/, (m) =>
-    +m[2] ? { question: ask("over_root", whole(m[1]), whole(m[2])), shown: `${m[1]} ÷ √${m[2]}` } : null],
-  [/^(?:median|range|(?:lower|upper|first|third) quartile|interquartile range|iqr|mean absolute deviation)\b/, (m) => readSpread(m.input)],
-  [/^(?:how many |number of )?(faces|edges|vertices|corners) (?:does |are (?:there )?(?:on|in) |of |on |in )?(?:an? |the )?([a-z ]+?)(?: have| has)?$/, (m) =>
-    readSolid(m[1], m[2])],
-  [/\bsolid\b.*? (\d+) (faces|edges|vertices) and (\d+) (faces|edges|vertices)\b.*\bhow many (faces|edges|vertices)\b/, (m) => {
-    const [, a, first, b, second, wanted] = m;
-    if (new Set([first, second, wanted]).size !== 3) return null;
-    const parts = first === "edges" ? [b, a] : [a, b];
-    return {
-      question: ask(wanted === "edges" ? "euler_edges" : "euler_other", ...parts.map(whole)),
-      shown: `${wanted} of a solid with ${a} ${first} and ${b} ${second}`,
-    };
-  }],
+  [
+    /^(?:which is |equal to |simplify )*(\d+) ?[/÷] ?√ ?(\d+)$/,
+    (m) => +m[2] ? { question: ask("over_root", whole(m[1]), whole(m[2])), shown: `${m[1]} ÷ √${m[2]}` } : null,
+  ],
+  [
+    /^(?:median|range|(?:lower|upper|first|third) quartile|interquartile range|iqr|mean absolute deviation)\b/,
+    (m) => readSpread(m.input),
+  ],
+  [
+    /^(?:how many |number of )?(faces|edges|vertices|corners) (?:does |are (?:there )?(?:on|in) |of |on |in )?(?:an? |the )?([a-z ]+?)(?: have| has)?$/,
+    (m) => readSolid(m[1], m[2]),
+  ],
+  [
+    /\bsolid\b.*? (\d+) (faces|edges|vertices) and (\d+) (faces|edges|vertices)\b.*\bhow many (faces|edges|vertices)\b/,
+    (m) => {
+      const [, a, first, b, second, wanted] = m;
+      if (new Set([first, second, wanted]).size !== 3) return null;
+      const parts = first === "edges" ? [b, a] : [a, b];
+      return {
+        question: ask(wanted === "edges" ? "euler_edges" : "euler_other", ...parts.map(whole)),
+        shown: `${wanted} of a solid with ${a} ${first} and ${b} ${second}`,
+      };
+    },
+  ],
   [/\bfaces of a solid\b.*? are (\d+) (\w+?)s and (\d+) (\w+?)s\b.*\bhow many (edges|vertices)\b/, (m) => {
     const [s, t] = [m[2], m[4]].map((name) => (name === "square" ? 4 : POLYGONS[name]));
-    return s && t ? {
-      question: ask("solid_faces", ...[m[1], s, m[3], t].map(whole)),
-      shown: `${m[5]} of a solid with ${m[1]} ${m[2]}s and ${m[3]} ${m[4]}s as faces`,
-    } : null;
+    return s && t
+      ? {
+        question: ask("solid_faces", ...[m[1], s, m[3], t].map(whole)),
+        shown: `${m[5]} of a solid with ${m[1]} ${m[2]}s and ${m[3]} ${m[4]}s as faces`,
+      }
+      : null;
   }],
   [/\bfaces of a box\b.*?\bareas? of (\d+)\D+?(\d+)\D+?(\d+)\D*\bvolume\b/, (m) => ({
     question: ask("box_from_faces", ...m.slice(1, 4).map(whole)),
@@ -1051,22 +1234,34 @@ const READERS: Reader[] = [
     question: ask("box_diagonal_side_side_side", ...m.slice(1, 4).map(whole)),
     shown: `diagonal of a box of ${m[1]} by ${m[2]} by ${m[3]}`,
   })],
-  [/\bbases of a trapezoid\b\D*(\d+)\D+(\d+)\D*\bmedian\b|\bmedian of a trapezoid\b\D*\bbases\b\D*(\d+)\D+(\d+)\D*$/, (m) => {
-    const [a, b] = [m[1] ?? m[3], m[2] ?? m[4]];
-    return { question: ask("trapezoid_median", whole(a), whole(b)), shown: `median of a trapezoid with bases ${a} and ${b}` };
-  }],
-  [/\bisosceles triangle\b.*?\b(base|vertex) angles? (?:of |is |are |= ?)?(\d+)\b.*\b(base|vertex) angle\b/, (m) =>
-    m[1] !== m[3] && +m[2] > 0 && +m[2] < (m[1] === "base" ? 90 : 180) ? {
-      question: ask(`isosceles_${m[1]}`, whole(m[2])),
-      shown: `isosceles triangle with a ${m[1]} angle of ${m[2]}°`,
-    } : null],
-  [/^(?:how many degrees (?:is|are|in) )?(\d*) ?π(?:\/(\d+))? (?:radians?|rad)(?: (?:to|in|into) degrees)?$/, (m) =>
-    +(m[2] ?? 1) === 0
-      ? null
-      : {
-          question: ask("radians", whole(m[1] || 1).div(whole(m[2] ?? 1))),
-          shown: m[2] ? `{${m[1]}π/${m[2]}} radians in degrees` : `${m[1]}π radians in degrees`,
-        }],
+  [
+    /\bbases of a trapezoid\b\D*(\d+)\D+(\d+)\D*\bmedian\b|\bmedian of a trapezoid\b\D*\bbases\b\D*(\d+)\D+(\d+)\D*$/,
+    (m) => {
+      const [a, b] = [m[1] ?? m[3], m[2] ?? m[4]];
+      return {
+        question: ask("trapezoid_median", whole(a), whole(b)),
+        shown: `median of a trapezoid with bases ${a} and ${b}`,
+      };
+    },
+  ],
+  [
+    /\bisosceles triangle\b.*?\b(base|vertex) angles? (?:of |is |are |= ?)?(\d+)\b.*\b(base|vertex) angle\b/,
+    (m) =>
+      m[1] !== m[3] && +m[2] > 0 && +m[2] < (m[1] === "base" ? 90 : 180)
+        ? {
+          question: ask(`isosceles_${m[1]}`, whole(m[2])),
+          shown: `isosceles triangle with a ${m[1]} angle of ${m[2]}°`,
+        }
+        : null,
+  ],
+  [
+    /^(?:how many degrees (?:is|are|in) )?(\d*) ?π(?:\/(\d+))? (?:radians?|rad)(?: (?:to|in|into) degrees)?$/,
+    (m) =>
+      +(m[2] ?? 1) === 0 ? null : {
+        question: ask("radians", whole(m[1] || 1).div(whole(m[2] ?? 1))),
+        shown: m[2] ? `{${m[1]}π/${m[2]}} radians in degrees` : `${m[1]}π radians in degrees`,
+      },
+  ],
   [/^(\d+) ?(?:°|degrees) (?:is|to|in|into|as)\b.*\bradians\b/, (m) => ({
     question: ask("to_radians", whole(m[1])),
     shown: `${m[1]}° in radians`,
@@ -1075,40 +1270,58 @@ const READERS: Reader[] = [
     const [h, min] = [+(m[1] ?? m[3]), +(m[2] ?? m[4] ?? 0)];
     return h >= 1 && h <= 12 && min < 60
       ? {
-          question: ask("clock", whole(h), whole(min)),
-          shown: `clock hands at ${h}:${min.toString().padStart(2, "0")}`,
-        }
+        question: ask("clock", whole(h), whole(min)),
+        shown: `clock hands at ${h}:${min.toString().padStart(2, "0")}`,
+      }
       : null;
   }],
   [/\bcomplement|\bsupplement|\bangles? of (?:a|the) triangle\b/, (m) => readAngles(m.input)],
   [/\b(?:diagonals?|interior|exterior)\b/, (m) => readPolygon(m.input)],
-  [/^(?:how many |number of )?(proper )?subsets (?:does |do |are in |of |in )?(?:a |the )?set (?:with |of |has )?(\d+)(?: elements?| members?| things?)?(?: have| has)?$/, (m) => ({
-    question: ask(m[1] ? "proper_subsets" : "subsets", whole(m[2])),
-    shown: `${m[1] ?? ""}subsets of a set with ${m[2]} elements`,
-  })],
+  [
+    /^(?:how many |number of )?(proper )?subsets (?:does |do |are in |of |in )?(?:a |the )?set (?:with |of |has )?(\d+)(?: elements?| members?| things?)?(?: have| has)?$/,
+    (m) => ({
+      question: ask(m[1] ? "proper_subsets" : "subsets", whole(m[2])),
+      shown: `${m[1] ?? ""}subsets of a set with ${m[2]} elements`,
+    }),
+  ],
   [/^(?:if )?(?:a |the )?set has (\d+) subsets\b/, (m) => ({
     question: ask("set_with_subsets", whole(m[1])),
     shown: `a set with ${m[1]} subsets`,
   })],
-  [/^(?:how many ways (?:can (?:you |i |we )?|to |are there to )|ways to )?(?:choose|pick|select) (\d+) (?:[a-z]+ )?(?:of|from|out of) (?:a group of )?(\d+)(?: [a-z]+)?$/, (m) =>
-    chooses(m[2], m[1])],
+  [
+    /^(?:how many ways (?:can (?:you |i |we )?|to |are there to )|ways to )?(?:choose|pick|select) (\d+) (?:[a-z]+ )?(?:of|from|out of) (?:a group of )?(\d+)(?: [a-z]+)?$/,
+    (m) => chooses(m[2], m[1]),
+  ],
   [/^(\d+) ?(c|p|choose|permute) ?(\d+)$/, (m) => (m[2][0] === "c" ? chooses(m[1], m[3]) : arranges(m[1], +m[3]))],
   [/^(?:if )?(\d+) people\b.*\bshake hands\b/, (m) => chooses(m[1], "2")],
-  [/^(\d+) (?:runners|people|racers|students) race\b.*\bfirst(,)?(?: and)? second( and third|, third)?\b/, (m) =>
-    arranges(m[1], m[3] ? 3 : 2)],
-  [/^(?:how many ways can )?(\d+) (?:people|students|friends|books|kids) (?:can )?(?:stand|line up|sit|be put|go) ?(?:in (?:a |one )?(?:line|row)|on a shelf)?$/, (m) =>
-    arranges(m[1], +m[1])],
-  [/\b(\d+) shirts?,? (?:and )?(\d+) (?:pants|pairs? of pants)(?:,? (?:and )?(\d+) (?:hats|shoes|pairs? of shoes))?\b/, (m) => ({
-    question: ask("one_of_each", ...[m[1], m[2], m[3] ?? 1].map(whole)),
-    shown: `one of each from ${[m[1], m[2], m[3]].filter(Boolean).join(", ")}`,
-  })],
-  [/^(?:if )?(?:the )?odds (?:of|in|for|are)\b.*?(\d+) (?:to|:) (\d+)\b/, (m) =>
-    +m[1] + +m[2] === 0
-      ? null
-      : { question: ask("odds", whole(m[1]), whole(m[2])), shown: `odds of ${m[1]} to ${m[2]}, as a probability` }],
+  [
+    /^(\d+) (?:runners|people|racers|students) race\b.*\bfirst(,)?(?: and)? second( and third|, third)?\b/,
+    (m) => arranges(m[1], m[3] ? 3 : 2),
+  ],
+  [
+    /^(?:how many ways can )?(\d+) (?:people|students|friends|books|kids) (?:can )?(?:stand|line up|sit|be put|go) ?(?:in (?:a |one )?(?:line|row)|on a shelf)?$/,
+    (m) => arranges(m[1], +m[1]),
+  ],
+  [
+    /\b(\d+) shirts?,? (?:and )?(\d+) (?:pants|pairs? of pants)(?:,? (?:and )?(\d+) (?:hats|shoes|pairs? of shoes))?\b/,
+    (m) => ({
+      question: ask("one_of_each", ...[m[1], m[2], m[3] ?? 1].map(whole)),
+      shown: `one of each from ${[m[1], m[2], m[3]].filter(Boolean).join(", ")}`,
+    }),
+  ],
+  [
+    /^(?:if )?(?:the )?odds (?:of|in|for|are)\b.*?(\d+) (?:to|:) (\d+)\b/,
+    (m) =>
+      +m[1] + +m[2] === 0
+        ? null
+        : { question: ask("odds", whole(m[1]), whole(m[2])), shown: `odds of ${m[1]} to ${m[2]}, as a probability` },
+  ],
   [/\b(?:probability|chance|likely|dice)\b/, (m) => readChance(m.input)],
   [/\b(?:mean|average)\b/, (m) => readMean(m.input)],
-  [/^(?:.*? sum of the two before it\. (?:what is )?)?(\d+(?: ?\+ ?\d+){3,} ?\+ ?… ?\+ ?\d+(?: ?\+ ?\d+)?)$/, (m) => readFibonacci(m[1])],
+  [
+    /^(?:.*? sum of the two before it\. (?:what is )?)?(\d+(?: ?\+ ?\d+){3,} ?\+ ?… ?\+ ?\d+(?: ?\+ ?\d+)?)$/,
+    (m) => readFibonacci(m[1]),
+  ],
   [/^1\/\d+(?: *\+ *1\/\d+){2,}(?: *\+? *… *\+? *1\/\d+)?(?= *(?:\(fraction\))?$)/, (m) => readTelescope(m[0])],
   [new RegExp(`^${NUMBER}(?: *[-+] *${NUMBER}){2,} *[-+]? *…$`), (m) => readEndless(m[0])],
   [/^\d+ ?- ?\d+(?: ?[-+] ?\d+)* ?[-+]? ?… ?[-+] ?\d+$/, (m) => readAlternating(m.input)],
@@ -1117,25 +1330,41 @@ const READERS: Reader[] = [
   [/x ?[-+] ?\d* ?y ?=/, (m) => readLine(m.input)],
   [/\b(?:vertex|axis of symmetry)\b/, (m) => readVertex(m.input)],
   [/[<≤].*x.*[<≤]/, (m) => readBetween(m.input)],
-  [/^(?:which is |equal to |simplify )*\(?\d* ?([a-z])(?:\^\d+)? ?(?!\1)[a-z](?:\^\d+)?\)? ?(?:\^|\(|[*÷/]|\d)/, (m) => readLetters(m.input)],
+  [
+    /^(?:which is |equal to |simplify )*\(?\d* ?([a-z])(?:\^\d+)? ?(?!\1)[a-z](?:\^\d+)?\)? ?(?:\^|\(|[*÷/]|\d)/,
+    (m) => readLetters(m.input),
+  ],
   [/x ?\^ ?2/, (m) => (/f\(x\)/.test(m.input) ? null : readQuadratic(m.input))],
   [/f\(x\) ?=/, (m) => readFunction(m.input)],
-  [/^(?:if )?(\d+) ([a-z]+) costs? (\d+) dollars,? (?:then )?(?:how many dollars do|what do|how much (?:do|are|is)) (\d+)(?: \2)?(?: costs?)?$/, (m) => ({
-    question: ask("proportion", ...[m[4], m[3], m[1]].map(whole)),
-    shown: `${m[1]} ${m[2]} cost ${m[3]} dollars, so ${m[4]} ${m[2]} cost ?`,
-  })],
-  [/^on (?:a|the) map,? (\d+) ([a-z]+) (?:is|are|stands?(?: for)?|=) (\d+) ([a-z]+)\. how many ([a-z]+)\b.*? (\d+) [a-z]+/, (m) => {
-    const back = m[5].slice(0, 2) === m[2].slice(0, 2);
-    const [from, to] = back ? [m[3], m[1]] : [m[1], m[3]];
-    return +from ? {
-      question: ask("proportion", ...[m[6], to, from].map(whole)),
-      shown: `map: ${m[1]} ${m[2]} for ${m[3]} ${m[4]}, so ${m[6]} ${back ? m[4] : m[2]} for ?`,
-    } : null;
-  }],
-  [/^(?:how many|number of) (?:positive )?(?:whole )?(?:numbers|integers) (?:that are )?(?:less than|below|under) (\d+) (?:that )?(?:are )?(?:relatively prime|coprime) to (?:\1|it)$/, (m) =>
-    relativelyPrime(m[1])],
+  [
+    /^(?:if )?(\d+) ([a-z]+) costs? (\d+) dollars,? (?:then )?(?:how many dollars do|what do|how much (?:do|are|is)) (\d+)(?: \2)?(?: costs?)?$/,
+    (m) => ({
+      question: ask("proportion", ...[m[4], m[3], m[1]].map(whole)),
+      shown: `${m[1]} ${m[2]} cost ${m[3]} dollars, so ${m[4]} ${m[2]} cost ?`,
+    }),
+  ],
+  [
+    /^on (?:a|the) map,? (\d+) ([a-z]+) (?:is|are|stands?(?: for)?|=) (\d+) ([a-z]+)\. how many ([a-z]+)\b.*? (\d+) [a-z]+/,
+    (m) => {
+      const back = m[5].slice(0, 2) === m[2].slice(0, 2);
+      const [from, to] = back ? [m[3], m[1]] : [m[1], m[3]];
+      return +from
+        ? {
+          question: ask("proportion", ...[m[6], to, from].map(whole)),
+          shown: `map: ${m[1]} ${m[2]} for ${m[3]} ${m[4]}, so ${m[6]} ${back ? m[4] : m[2]} for ?`,
+        }
+        : null;
+    },
+  ],
+  [
+    /^(?:how many|number of) (?:positive )?(?:whole )?(?:numbers|integers) (?:that are )?(?:less than|below|under) (\d+) (?:that )?(?:are )?(?:relatively prime|coprime) to (?:\1|it)$/,
+    (m) => relativelyPrime(m[1]),
+  ],
   [/^(?:numbers )?(?:relatively prime|coprime) to (\d+)$/, (m) => relativelyPrime(m[1])],
-  [/^how many (?:positive )?(?:divisors|factors) (?:does |do |are (?:there )?(?:in|of) |of |in )?(\d+)(?: have| has)?$/, (m) => divisors(m[1])],
+  [
+    /^how many (?:positive )?(?:divisors|factors) (?:does |do |are (?:there )?(?:in|of) |of |in )?(\d+)(?: have| has)?$/,
+    (m) => divisors(m[1]),
+  ],
   [/^(?:number of )?(?:positive )?(?:divisors|factors) of (\d+)$/, (m) => divisors(m[1])],
   [/^(?:sum of|add)(?: all)?(?: the)? (?:positive )?(?:divisors|factors) of (\d+)$/, (m) => ({
     question: ask("divisor_sum", whole(m[1])),
@@ -1164,34 +1393,52 @@ const READERS: Reader[] = [
   [/[=<>≤≥]/, (m) => readEquation(m.input)],
   [/\b(?:quarter|dime|nickel|penn(?:y|ies))/, (m) => readCoins(m.input)],
   [/^(\d+) ?° ?(c|f)(?: (?:to|in|into|as))? ?(?:°|degrees)? ?(c|f)?$/, (m) => temperature(m[1], m[2], m[3])],
-  [/^(\d+) (?:degrees )?(c|f)(?:elsius|ahrenheit)? (?:to|in|into|as) (?:degrees )?(c|f)(?:elsius|ahrenheit)?$/, (m) =>
-    temperature(m[1], m[2], m[3])],
+  [
+    /^(\d+) (?:degrees )?(c|f)(?:elsius|ahrenheit)? (?:to|in|into|as) (?:degrees )?(c|f)(?:elsius|ahrenheit)?$/,
+    (m) => temperature(m[1], m[2], m[3]),
+  ],
   [new RegExp(`^(${NUMBER}) ?${MPH} (?:to|in|into|as|=|is how many) ${FPS}$`), (m) => speed(m[1], true)],
   [new RegExp(`^(${NUMBER}) ?${FPS} (?:to|in|into|as|=|is how many) ${MPH}$`), (m) => speed(m[1], false)],
   [new RegExp(`^how many ${FPS} (?:is|are in|in) (${NUMBER}) ?${MPH}$`), (m) => speed(m[1], true)],
   [new RegExp(`^how many ${MPH} (?:is|are in|in) (${NUMBER}) ?${FPS}$`), (m) => speed(m[1], false)],
-  [new RegExp(`^how many (${UNIT}) (?:are |is )?(?:there )?(?:in|=) (${NUMBER}) ?(${UNIT})(?:,? (?:and )?(\\d+) ?(${UNIT}))?$`), (m) =>
-    changeUnit(m[2], m[3], m[1], m[4], m[5])],
-  [new RegExp(`^(?:convert |change )?(${NUMBER}) ?(${UNIT})(?:,? (?:and )?(\\d+) ?(${UNIT}))? ?(?:to|in|into|as|=|is|equals)(?: how many)?(?: \\?)? (${UNIT})$`), (m) =>
-    changeUnit(m[1], m[2], m[5], m[3], m[4])],
+  [
+    new RegExp(
+      `^how many (${UNIT}) (?:are |is )?(?:there )?(?:in|=) (${NUMBER}) ?(${UNIT})(?:,? (?:and )?(\\d+) ?(${UNIT}))?$`,
+    ),
+    (m) => changeUnit(m[2], m[3], m[1], m[4], m[5]),
+  ],
+  [
+    new RegExp(
+      `^(?:convert |change )?(${NUMBER}) ?(${UNIT})(?:,? (?:and )?(\\d+) ?(${UNIT}))? ?(?:to|in|into|as|=|is|equals)(?: how many)?(?: \\?)? (${UNIT})$`,
+    ),
+    (m) => changeUnit(m[1], m[2], m[5], m[3], m[4]),
+  ],
   [/^how many ([a-z]+) (?:are |is )?(?:there )?in (\d+) ([a-z]+)$/, (m) => changeDozens(m[2], m[3], m[1])],
   [/^(\d+) ([a-z]+) (?:to|in|into|=) ([a-z]+)$/, (m) => changeDozens(m[1], m[2], m[3])],
-  [new RegExp(`^(${MEASURED_NAMES}) (?:of|for) (?:a |an |the )?(${Object.keys(SHAPES).join("|")})\\b(.*)$`), (m) =>
-    readShape(m[1], m[2], m[3])],
+  [
+    new RegExp(`^(${MEASURED_NAMES}) (?:of|for) (?:a |an |the )?(${Object.keys(SHAPES).join("|")})\\b(.*)$`),
+    (m) => readShape(m[1], m[2], m[3]),
+  ],
   [/\bprimes?\b/, (_, typed) => {
     const numbers = listOf(typed);
     if (!numbers.length && !/\b(which|how many)\b/i.test(typed)) return null;
     const largest = numbers.reduce((a, b) => (a.cmp(b) > 0 ? a : b), whole(0));
     return { question: ask("prime", largest), shown: "prime numbers" };
   }],
-  [/^(?:gcd|gcf|hcf|g\.c\.d\.?|(?:greatest|highest|largest) common (?:divisor|factor))(?: (?:of|for))?(.*)$/, (m) =>
-    isList(m[1])
-      ? { question: ask("gcd", ...listOf(m[1])), shown: `GCD of ${listOf(m[1]).map((x) => x.format()).join(", ")}` }
-      : null],
-  [/^(?:lcm|(?:least|lowest|smallest) common multiple)(?: (?:of|for))?(.*)$/, (m) =>
-    isList(m[1])
-      ? { question: ask("lcm", ...listOf(m[1])), shown: `LCM of ${listOf(m[1]).map((x) => x.format()).join(", ")}` }
-      : null],
+  [
+    /^(?:gcd|gcf|hcf|g\.c\.d\.?|(?:greatest|highest|largest) common (?:divisor|factor))(?: (?:of|for))?(.*)$/,
+    (m) =>
+      isList(m[1])
+        ? { question: ask("gcd", ...listOf(m[1])), shown: `GCD of ${listOf(m[1]).map((x) => x.format()).join(", ")}` }
+        : null,
+  ],
+  [
+    /^(?:lcm|(?:least|lowest|smallest) common multiple)(?: (?:of|for))?(.*)$/,
+    (m) =>
+      isList(m[1])
+        ? { question: ask("lcm", ...listOf(m[1])), shown: `LCM of ${listOf(m[1]).map((x) => x.format()).join(", ")}` }
+        : null,
+  ],
   [/^(\d+)(?: \^ ?)?\^?(?:st|nd|rd|th) term (?:of|in|for)(?: the sequence)? ([\d,\s…]+)$/, (m) => {
     const terms = listOf(m[2]);
     if (terms.length < 2) return null;
@@ -1202,10 +1449,13 @@ const READERS: Reader[] = [
       shown: `term ${m[1]} of ${terms.map((x) => x.format()).join(", ")}, …`,
     };
   }],
-  [/^(\d+)\^?(?:st|nd|rd|th) (\w+) number$/, (m) =>
-    SIDES[m[2]]
-      ? { question: ask("polygon", whole(m[1]), whole(SIDES[m[2]])), shown: `${m[2]} number ${m[1]}` }
-      : null],
+  [
+    /^(\d+)\^?(?:st|nd|rd|th) (\w+) number$/,
+    (m) =>
+      SIDES[m[2]]
+        ? { question: ask("polygon", whole(m[1]), whole(SIDES[m[2]])), shown: `${m[2]} number ${m[1]}` }
+        : null,
+  ],
   [/^(?:is )?(\d+) (?:is )?(?:perfectly |evenly )?divisible by (\d+)$/, (m) => divides(m[1], m[2])],
   [/^(?:does |can )?(\d+) (?:divides?|go into|goes into) (\d+)(?: evenly)?$/, (m) => divides(m[2], m[1])],
   [/^remainder (?:of|when|if|for) (\d+) ?(?:is )?(?:[÷/]|by) ?(\d+)$/, (m) => remainder(m[1], m[2])],
@@ -1215,27 +1465,39 @@ const READERS: Reader[] = [
   [/^(\d+) ?\(? ?mod ?(\d+)\)?$/, (m) => remainder(m[1], m[2])],
   [/^(\d+) (?:as|in|to|into) (?:a |an )?roman(?: numerals?)?$/, (m) => toRoman(m[1])],
   [/^(?:write )?(?:the )?roman numerals? (?:for|of) (\d+)$/, (m) => toRoman(m[1])],
-  [/^([ivxlcdm]+)( ?[-+*] ?| x )([ivxlcdm]+)(?:(?: (?:as|in|to|into))? (?:a |an )?(?:arabic |regular |normal )?(?:numerals?|numbers?)?)?$/, (m) => {
-    const [a, b] = [readRoman(m[1]), readRoman(m[3])];
-    if (a === null || b === null || m[1].length + m[3].length < 3) return null;
-    const [kind, sign] = { "+": ["roman_plus", "+"], "-": ["roman_minus", "−"] }[m[2].trim()] ?? ["roman_times", "×"];
-    return { question: ask(kind, whole(a), whole(b)), shown: `${m[1].toUpperCase()} ${sign} ${m[3].toUpperCase()}` };
-  }],
-  [/^([ivxlcdm]+)( (?:as|in|to|into) (?:a |an )?(?:arabic |regular |normal )?(?:numerals?|numbers?)| roman numerals?)?$/, (m, typed) => {
-    // "mix" is 1009, but more likely the start of "mixed numbers".
-    if (!m[2] && m[1].length < 4 && !/^[\sIVXLCDM?=]+$/.test(typed)) return null;
-    if (!m[2] && m[1].length < 2) return null;
-    const value = readRoman(m[1]);
-    return value === null
-      ? null
-      : { question: ask("from_roman", whole(value)), shown: `${m[1].toUpperCase()} as a number` };
-  }],
+  [
+    /^([ivxlcdm]+)( ?[-+*] ?| x )([ivxlcdm]+)(?:(?: (?:as|in|to|into))? (?:a |an )?(?:arabic |regular |normal )?(?:numerals?|numbers?)?)?$/,
+    (m) => {
+      const [a, b] = [readRoman(m[1]), readRoman(m[3])];
+      if (a === null || b === null || m[1].length + m[3].length < 3) return null;
+      const [kind, sign] = { "+": ["roman_plus", "+"], "-": ["roman_minus", "−"] }[m[2].trim()] ?? ["roman_times", "×"];
+      return { question: ask(kind, whole(a), whole(b)), shown: `${m[1].toUpperCase()} ${sign} ${m[3].toUpperCase()}` };
+    },
+  ],
+  [
+    /^([ivxlcdm]+)( (?:as|in|to|into) (?:a |an )?(?:arabic |regular |normal )?(?:numerals?|numbers?)| roman numerals?)?$/,
+    (m, typed) => {
+      // "mix" is 1009, but more likely the start of "mixed numbers".
+      if (!m[2] && m[1].length < 4 && !/^[\sIVXLCDM?=]+$/.test(typed)) return null;
+      if (!m[2] && m[1].length < 2) return null;
+      const value = readRoman(m[1]);
+      return value === null
+        ? null
+        : { question: ask("from_roman", whole(value)), shown: `${m[1].toUpperCase()} as a number` };
+    },
+  ],
   [/\binterest\b/, (m) => readInterest(m.input)],
   [/% (?:off|discount|(?:sales )?tax|tip)\b/, (m) => readPrice(m.input)],
   [new RegExp(`^(${NUMBER}) (?:is|=) (?:what|which|how many) ?% of (${NUMBER})$`), (m) => whatPercent(m[1], m[2])],
   [new RegExp(`^% of (${NUMBER}) (?:is|=) (${NUMBER})$`), (m) => whatPercent(m[2], m[1])],
-  [new RegExp(`^(?=.*%).*\\bfrom (${NUMBER})(?: dollars)? to (${NUMBER})(?: dollars)?\\b(?:$|[^\\d/.]|\\.(?!\\d))`), (m) => change(m[1], m[2])],
-  [new RegExp(`^(${NUMBER}) ?% of (?:what|which)(?: number)?(?: is| =)? (${NUMBER})$`), (m) => percentOfWhat(m[1], m[2])],
+  [
+    new RegExp(`^(?=.*%).*\\bfrom (${NUMBER})(?: dollars)? to (${NUMBER})(?: dollars)?\\b(?:$|[^\\d/.]|\\.(?!\\d))`),
+    (m) => change(m[1], m[2]),
+  ],
+  [
+    new RegExp(`^(${NUMBER}) ?% of (?:what|which)(?: number)?(?: is| =)? (${NUMBER})$`),
+    (m) => percentOfWhat(m[1], m[2]),
+  ],
   [new RegExp(`^(${NUMBER}) (?:is|=) (${NUMBER}) ?% of (?:what|which)(?: number)?$`), (m) => percentOfWhat(m[2], m[1])],
   [new RegExp(`^(${NUMBER}) ?% (?:of|\\*) (${NUMBER})(?: is(?: what)?(?: number)?)?$`), (m) => {
     const percent = readNumber(m[1]);
@@ -1244,49 +1506,83 @@ const READERS: Reader[] = [
       ? { question: ask("percent", percent.value, of.value), shown: `${percent.shown}% of ${of.shown}` }
       : null;
   }],
-  [/^(\d+)(?: ?_ ?| \(?base )(\d+)\)? ?([-+*÷]) ?(\d+)(?: ?_ ?| \(?base )(\d+)\)?(?:,? ?=? ?\??,? ?\(?(?:to |in |into )?base (\d+)\)?)?$/, (m) => {
-    const [, a, from, sign, b, second, to = from] = m;
-    if (!inBase(a, +from) || !inBase(b, +second) || +to < 2 || +to > 10) return null;
-    const [kind, drawn] = { "+": ["base_plus", "+"], "-": ["base_minus", "−"], "*": ["base_times", "×"], "÷": ["base_divide", "÷"] }[sign]!;
-    return {
-      question: ask(kind, ...[a, from, b, second, to].map(whole)),
-      shown: `${a}_${from} ${drawn} ${b}_${second} in base ${to}`,
-    };
-  }],
-  [/^(?:convert |change )?(\d+)(?: ?_ ?| ?\(?(?:in |from )?base )(\d+)\)?(?:,? ?=? ?\??,? ?\(?(?:to |in |into |as )?base (\d+)\)?)?$/, (m) => {
-    // "72 base 9" has one base, so 72 is in base 10 when it cannot be in base 9.
-    const [, digits, from, to = "10"] = m;
-    if (!inBase(digits, +from) || +to < 2 || +to > 10 || from === to) return null;
-    return convert(digits, from, to);
-  }],
-  [/^(?:convert |change )?(\d+),? ?=? ?\??,? ?(?:to |in |into |\()base (\d+)\)?$/, (m) =>
-    +m[2] >= 2 && +m[2] < 10 ? convert(m[1], "10", m[2]) : null],
-  [/^(\d+)(\^[23])? ?\+ ?(\d+)(\^[23])? ?(?:\+ ?(\d+)(\^[23])? ?)?(?:\+ ?(\d+)(\^[23])? ?)?\+? ?… ?\+? ?(\d+)(\^[23])?$/, (m) => {
-    const powers = [m[2], m[4], m[10]];
-    const middle = [[m[5], m[6]], [m[7], m[8]]].filter(([x]) => x);
-    const [first, second, last] = [m[1], m[3], m[9]].map(whole);
-    const step = second.sub(first);
-    if (step.num <= 0n || last.sub(first).mod(step).num !== 0n) return null;
-    if ([...powers, ...middle.map(([, power]) => power)].some((power) => power !== powers[0])) return null;
-    if (middle.some(([x], i) => whole(x).cmp(second.add(step.mul(whole(i + 1)))) !== 0)) return null;
-    const power = powers[0] ?? "";
-    return series(first, second, last, power);
-  }],
-  [/^(?:sum (?:of|from) |add )(?:all )?(?:the )?(?:numbers |integers )?(?:from )?1 (?:to|through|-) (\d+)$/, (m) =>
-    series(whole(1), whole(2), whole(m[1]), "")],
-  [new RegExp(`^(?:(?:which|which one|which fraction) is )?(?:larger|bigger|greater|smaller|less|compare)[,:]? (${NUMBER}) ?(?:,|or|and|vs\\.?|to|with) ?(${NUMBER})$`), (m) => compared(m[1], m[2])],
-  [new RegExp(`^(${NUMBER}) ?(?:or|vs\\.?|[<>]) ?(${NUMBER})(?:,? (?:which|which one) is (?:larger|bigger|greater|smaller|less))?$`), (m) => compared(m[1], m[2])],
-  [new RegExp(`^(${NUMBER}) ?(%)?(?: ?\\(?(?:as|to|in|into|is)?(?: a| an)? ?(?:fraction|decimal|%|percentage)?\\)?)?$`), (m, typed) => {
-    const number = readNumber(m[1]);
-    if (!number || (/^\d+$/.test(m[1]) && !m[2])) return null;
-    if (/^\d+ \d+$/.test(typed.trim())) return null;
-    if (m[1].includes("~") && !m[2])
-      return { question: ask("repeating", number.value), shown: number.shown };
-    return {
-      question: ask("value", m[2] ? number.value.div(whole(100)) : number.value),
-      shown: number.shown + (m[2] ?? ""),
-    };
-  }],
+  [
+    /^(\d+)(?: ?_ ?| \(?base )(\d+)\)? ?([-+*÷]) ?(\d+)(?: ?_ ?| \(?base )(\d+)\)?(?:,? ?=? ?\??,? ?\(?(?:to |in |into )?base (\d+)\)?)?$/,
+    (m) => {
+      const [, a, from, sign, b, second, to = from] = m;
+      if (!inBase(a, +from) || !inBase(b, +second) || +to < 2 || +to > 10) return null;
+      const [kind, drawn] = {
+        "+": ["base_plus", "+"],
+        "-": ["base_minus", "−"],
+        "*": ["base_times", "×"],
+        "÷": ["base_divide", "÷"],
+      }[sign]!;
+      return {
+        question: ask(kind, ...[a, from, b, second, to].map(whole)),
+        shown: `${a}_${from} ${drawn} ${b}_${second} in base ${to}`,
+      };
+    },
+  ],
+  [
+    /^(?:convert |change )?(\d+)(?: ?_ ?| ?\(?(?:in |from )?base )(\d+)\)?(?:,? ?=? ?\??,? ?\(?(?:to |in |into |as )?base (\d+)\)?)?$/,
+    (m) => {
+      // "72 base 9" has one base, so 72 is in base 10 when it cannot be in base 9.
+      const [, digits, from, to = "10"] = m;
+      if (!inBase(digits, +from) || +to < 2 || +to > 10 || from === to) return null;
+      return convert(digits, from, to);
+    },
+  ],
+  [
+    /^(?:convert |change )?(\d+),? ?=? ?\??,? ?(?:to |in |into |\()base (\d+)\)?$/,
+    (m) => +m[2] >= 2 && +m[2] < 10 ? convert(m[1], "10", m[2]) : null,
+  ],
+  [
+    /^(\d+)(\^[23])? ?\+ ?(\d+)(\^[23])? ?(?:\+ ?(\d+)(\^[23])? ?)?(?:\+ ?(\d+)(\^[23])? ?)?\+? ?… ?\+? ?(\d+)(\^[23])?$/,
+    (m) => {
+      const powers = [m[2], m[4], m[10]];
+      const middle = [[m[5], m[6]], [m[7], m[8]]].filter(([x]) => x);
+      const [first, second, last] = [m[1], m[3], m[9]].map(whole);
+      const step = second.sub(first);
+      if (step.num <= 0n || last.sub(first).mod(step).num !== 0n) return null;
+      if ([...powers, ...middle.map(([, power]) => power)].some((power) => power !== powers[0])) return null;
+      if (middle.some(([x], i) => whole(x).cmp(second.add(step.mul(whole(i + 1)))) !== 0)) return null;
+      const power = powers[0] ?? "";
+      return series(first, second, last, power);
+    },
+  ],
+  [
+    /^(?:sum (?:of|from) |add )(?:all )?(?:the )?(?:numbers |integers )?(?:from )?1 (?:to|through|-) (\d+)$/,
+    (m) => series(whole(1), whole(2), whole(m[1]), ""),
+  ],
+  [
+    new RegExp(
+      `^(?:(?:which|which one|which fraction) is )?(?:larger|bigger|greater|smaller|less|compare)[,:]? (${NUMBER}) ?(?:,|or|and|vs\\.?|to|with) ?(${NUMBER})$`,
+    ),
+    (m) => compared(m[1], m[2]),
+  ],
+  [
+    new RegExp(
+      `^(${NUMBER}) ?(?:or|vs\\.?|[<>]) ?(${NUMBER})(?:,? (?:which|which one) is (?:larger|bigger|greater|smaller|less))?$`,
+    ),
+    (m) => compared(m[1], m[2]),
+  ],
+  [
+    new RegExp(
+      `^(${NUMBER}) ?(%)?(?: ?\\(?(?:as|to|in|into|is)?(?: a| an)? ?(?:fraction|decimal|%|percentage)?\\)?)?$`,
+    ),
+    (m, typed) => {
+      const number = readNumber(m[1]);
+      if (!number || (/^\d+$/.test(m[1]) && !m[2])) return null;
+      if (/^\d+ \d+$/.test(typed.trim())) return null;
+      if (m[1].includes("~") && !m[2]) {
+        return { question: ask("repeating", number.value), shown: number.shown };
+      }
+      return {
+        question: ask("value", m[2] ? number.value.div(whole(100)) : number.value),
+        shown: number.shown + (m[2] ?? ""),
+      };
+    },
+  ],
 ];
 
 const divisors = (n: string): Reading => ({
@@ -1298,12 +1594,10 @@ const relativelyPrime = (n: string): Reading => ({
   shown: `numbers less than ${n} that are relatively prime to it`,
 });
 const temperature = (degrees: string, from: string, to?: string): Reading | null =>
-  from === to
-    ? null
-    : {
-        question: ask(from === "c" ? "from_celsius" : "from_fahrenheit", whole(degrees)),
-        shown: `${degrees}°${from.toUpperCase()} in °${from === "c" ? "F" : "C"}`,
-      };
+  from === to ? null : {
+    question: ask(from === "c" ? "from_celsius" : "from_fahrenheit", whole(degrees)),
+    shown: `${degrees}°${from.toUpperCase()} in °${from === "c" ? "F" : "C"}`,
+  };
 const speed = (amount: string, fromMiles: boolean): Reading | null => {
   const number = readNumber(amount);
   const [a, b] = fromMiles ? ["mph", "feet per second"] : ["feet per second", "mph"];
@@ -1322,10 +1616,12 @@ const remainder = (n: string, by: string): Reading => ({
 });
 const remainderOf = (expression: string, by: string): Reading | null => {
   const inside = readArithmetic(expression);
-  return inside && !(inside.part instanceof Num) ? {
-    question: ask("remainder", inside.part, whole(by)),
-    shown: `the remainder of ${inside.level < 3 ? `(${inside.shown})` : inside.shown} ÷ ${by}`,
-  } : null;
+  return inside && !(inside.part instanceof Num)
+    ? {
+      question: ask("remainder", inside.part, whole(by)),
+      shown: `the remainder of ${inside.level < 3 ? `(${inside.shown})` : inside.shown} ÷ ${by}`,
+    }
+    : null;
 };
 const toRoman = (n: string): Reading => ({
   question: ask("to_roman", whole(n)),
@@ -1347,9 +1643,7 @@ const percentOfWhat = (percent: string, part: string): Reading | null => {
 };
 const compared = (a: string, b: string): Reading | null => {
   const [x, y] = [readNumber(a), readNumber(b)];
-  return x && y
-    ? { question: ask("compare", x.value, y.value), shown: `${x.shown} or ${y.shown}` }
-    : null;
+  return x && y ? { question: ask("compare", x.value, y.value), shown: `${x.shown} or ${y.shown}` } : null;
 };
 
 interface Shown {
@@ -1461,9 +1755,12 @@ const readArithmetic = (text: string): Shown | null => {
   if (!result || at !== tokens.length) return null;
   // With only a power or a factorial and one other sign, the order is not the hard part.
   // Nor is it with bars, which say themselves what goes first.
-  const kinds = result.part instanceof Num ? [] : [...kindsIn(result.part)].filter((kind) => !/^(power|factorial)$/.test(kind));
-  if (!(result.part instanceof Num) && kinds.length > 1 && !kinds.includes("absolute"))
+  const kinds = result.part instanceof Num
+    ? []
+    : [...kindsIn(result.part)].filter((kind) => !/^(power|factorial)$/.test(kind));
+  if (!(result.part instanceof Num) && kinds.length > 1 && !kinds.includes("absolute")) {
     result.first = first ?? firstStep(result.part);
+  }
   return result;
 };
 
@@ -1486,15 +1783,34 @@ const kindsIn = (part: Part): Set<string> =>
   part instanceof Num ? new Set() : new Set([part.kind, ...part.parts.flatMap((x) => [...kindsIn(x)])]);
 
 const REWORDED: [RegExp, string][] = [
-  [new RegExp(`^an? (${Object.keys(SHAPES).join("|")}) (?:has|is|with) ([^(]*?)\\. (?:what is |find )?its (${MEASURED_NAMES})\\b(.*)$`), "$3 of a $1 with $2$4"],
+  [
+    new RegExp(
+      `^an? (${
+        Object.keys(SHAPES).join("|")
+      }) (?:has|is|with) ([^(]*?)\\. (?:what is |find )?its (${MEASURED_NAMES})\\b(.*)$`,
+    ),
+    "$3 of a $1 with $2$4",
+  ],
   [/^bases of a trapezoid are (.*?)\. (?:what is |find )?its area$/, "area of a trapezoid with bases of $1"],
   [/^diagonals of a rhombus are (.*?)\. (?:what is |find )?its area$/, "area of a rhombus with diagonals of $1"],
   [/^a triangle has angles of (\d+) ?° and (\d+) ?°\./, "two angles of a triangle are $1° and $2°."],
   [/^it takes (\d+) (\w+) (\d+) (days|hours) to ([^.]+)\./, "$1 $2 $5 in $3 $4."],
-  [/^a show sells (\d+) tickets for (\d+) dollars in all\. (adult tickets cost \d+ dollars,? and child tickets cost \d+ dollars)\./, "$3. $1 tickets cost $2 dollars."],
-  [/^sum of two numbers is (\d+),? and their difference is (\d+)\./, "two numbers add up to $1. one is $2 more than the other."],
-  [/^one class has (\d+) students and a mean score of (\d+)\. another class has (\d+) students and a mean score of (\d+)\./, "on a test, $1 students have a mean score of $2, and $3 others have a mean score of $4."],
-  [/^how many (?:different )?groups of (\d+) can (?:you |i |we )?(?:pick|choose|make|form) from (\d+) (\w+)$/, "choose $1 of $2 $3"],
+  [
+    /^a show sells (\d+) tickets for (\d+) dollars in all\. (adult tickets cost \d+ dollars,? and child tickets cost \d+ dollars)\./,
+    "$3. $1 tickets cost $2 dollars.",
+  ],
+  [
+    /^sum of two numbers is (\d+),? and their difference is (\d+)\./,
+    "two numbers add up to $1. one is $2 more than the other.",
+  ],
+  [
+    /^one class has (\d+) students and a mean score of (\d+)\. another class has (\d+) students and a mean score of (\d+)\./,
+    "on a test, $1 students have a mean score of $2, and $3 others have a mean score of $4.",
+  ],
+  [
+    /^how many (?:different )?groups of (\d+) can (?:you |i |we )?(?:pick|choose|make|form) from (\d+) (\w+)$/,
+    "choose $1 of $2 $3",
+  ],
   [/^(\d+) people meet,? and every two of them shake hands\b/, "$1 people all shake hands"],
   [/^(?:in )?how many (?:different )?orders can (\d+) people\b/, "how many ways can $1 people"],
 ];
@@ -1526,8 +1842,6 @@ export const readQuestion = (typed: string): Reading | null => {
   const { part, first, shown } = result;
   const isDecimal = /\.\d/.test(joined) &&
     ["times", "divide", ...(joined.includes("/") ? [] : ["plus", "minus"])].includes(part.kind);
-  const also = first
-    ? ask("first", first)
-    : isDecimal && ask(`decimal_${part.kind}`, ...part.parts);
+  const also = first ? ask("first", first) : isDecimal && ask(`decimal_${part.kind}`, ...part.parts);
   return { question: part, ...(also && { also }), shown };
 };

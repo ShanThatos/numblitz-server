@@ -191,8 +191,7 @@ const quotient = (
 const largeQuotient = quotient([21, 49], [310, 3890]);
 const quotientOfThousands = quotient([18, 79], [210, 890]);
 const byDecimal: Kind = (between) => {
-  const divisor =
-    (between(2, 9) * 100 + oneOf([-9, -8, -7, -6, -4, -3, -2, 2, 3, 4, 6, 7, 8, 9], between)) / 10;
+  const divisor = (between(2, 9) * 100 + oneOf([-9, -8, -7, -6, -4, -3, -2, 2, 3, 4, 6, 7, 8, 9], between)) / 10;
   const dividend = Math.round(divisor * between(112, 890));
   return formula(`${dividend} \\div ${divisor}`, dividend / divisor);
 };
@@ -531,8 +530,7 @@ export const PAGES: Record<string, Kind[]> = {
   estimating_pi_and_e: [timesPi, powerOfPi, powersOfE],
 };
 const NO_PAGE = "estimate";
-const pageOf = (kind: Kind) =>
-  Object.keys(PAGES).find((page) => PAGES[page].includes(kind)) ?? NO_PAGE;
+const pageOf = (kind: Kind) => Object.keys(PAGES).find((page) => PAGES[page].includes(kind)) ?? NO_PAGE;
 
 const ask = (kind: Kind, name: string, random: RandomInt) => {
   const { question, exact, units = "" } = kind((low, high) => low + random(high - low + 1));

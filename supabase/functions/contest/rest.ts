@@ -13,42 +13,38 @@ interface Options {
   prefer?: string;
 }
 
-export const createRest = (supabaseUrl: string, serviceKey: string) => {
+export const createRest = (supabaseUrl: string, secretKey: string) => {
   const send = async (path: string, { method = "GET", body, prefer }: Options = {}) => {
     const response = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
       method,
       headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+        apikey: secretKey,
         "Content-Type": "application/json",
         ...(prefer && { Prefer: prefer }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok)
+    if (!response.ok) {
       throw new RequestError(
         response.status,
         `${method} ${path.split("?")[0]}: ${response.status} ${await response.text()}`,
       );
+    }
     return response;
   };
-  const read = <Row>(path: string) =>
-    retry(async () => (await (await send(path)).json()) as Row[]);
+  const read = <Row>(path: string) => retry(async () => (await (await send(path)).json()) as Row[]);
   const readAll = <Row>(path: string) => readPages<Row>(path, read);
   const readOne = async <Row>(path: string) => (await read<Row>(path)).at(0) ?? null;
   /** Safe to repeat, because it sets the same values again. */
-  const change = (path: string, body: unknown) =>
-    retry(async () => void (await send(path, { method: "PATCH", body })));
+  const change = (path: string, body: unknown) => retry(async () => void (await send(path, { method: "PATCH", body })));
 
-  const remove = (path: string) =>
-    retry(async () => void (await send(path, { method: "DELETE" })));
+  const remove = (path: string) => retry(async () => void (await send(path, { method: "DELETE" })));
   const auth = (path: string, body?: unknown, method = body ? "POST" : "GET") =>
     fetch(`${supabaseUrl}/auth/v1/${path}`, {
       method,
       headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+        apikey: secretKey,
         "Content-Type": "application/json",
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -60,7 +56,7 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
     if (!authorization) return null;
     const response = await retry(async () => {
       const answer = await fetch(`${supabaseUrl}/auth/v1/user`, {
-        headers: { apikey: serviceKey, Authorization: authorization },
+        headers: { apikey: secretKey, Authorization: authorization },
         signal: AbortSignal.timeout(5000),
       });
       if (answer.status >= 500) throw new Error(`sign-in answered ${answer.status}`);

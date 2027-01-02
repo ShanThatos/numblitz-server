@@ -1,7 +1,8 @@
 import type { Trick } from "../problems/generator.ts";
 import { LEVEL_ROWS, type LevelRow } from "../problems/level.ts";
 import { retry } from "../problems/retry.ts";
-import { methodsOf } from "../problems/steps.ts";
+import { SEARCH_RULES, type SearchRule } from "../problems/search.ts";
+import { methodsOf, type NamedTopic, namesOf } from "../problems/steps.ts";
 import type { Question, Version } from "./build.ts";
 import type {
   Code,
@@ -40,8 +41,7 @@ const MOST_PRINTS = 200;
 /** How many printed tests a new contest keeps clear of. With more, it would run out of problems. */
 const MOST_PRINTED = 10;
 
-const CONTEST =
-  "id,title,subject:event,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
+const CONTEST = "id,title,subject:event,level,minutes,opens_at,closes_at,results_at,hidden,testers,members_only";
 
 const QUIZ = "id,account_id,topics,level,shuffled";
 const QUIZ_ENTRY = `custom_quiz_entries?select=id,questions,answers,finished_at,quiz:custom_quizzes(${QUIZ})`;
@@ -53,8 +53,8 @@ type VersionRow = Pick<Version, "trick" | "version" | "kind" | "ideas"> & {
   range: [number, number];
 };
 
-export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const { send, read, readAll, readOne, change, remove, auth, userId } = createRest(supabaseUrl, serviceKey);
+export const createStore = (supabaseUrl: string, secretKey: string): Store => {
+  const { send, read, readAll, readOne, change, remove, auth, userId } = createRest(supabaseUrl, secretKey);
   const add = async <Row>(table: string, body: unknown) => {
     const response = await send(table, { method: "POST", body, prefer: "return=representation" });
     return ((await response.json()) as Row[])[0];
@@ -67,8 +67,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
   return {
     userId,
     contest: (id) => readOne<Contest>(`contests?select=${CONTEST}&id=eq.${id}`),
-    contests: () =>
-      read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
+    contests: () => read<Contest>(`contests?select=${CONTEST}&questions=not.is.null&order=opens_at.desc&limit=50`),
     studentOf: (user) => readOne<Student>(`${STUDENTS}&account_id=eq.${user}`),
     saveStudent: (user, { name, grade }) =>
       retry(async () =>
@@ -117,8 +116,9 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         const answer = await auth(`admin/users/${account_id}`, undefined, "DELETE");
         await answer.body?.cancel();
         // 404: an earlier try deleted it, but its answer got lost.
-        if (!answer.ok && answer.status !== 404)
+        if (!answer.ok && answer.status !== 404) {
           throw new Error(`deleting an account: ${answer.status}`);
+        }
       });
     },
     async accountWith(email) {
@@ -194,9 +194,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     entryOf: (contest, student) =>
       readOne<Entry>(`tournament_entries?contest_id=eq.${contest}&student_id=eq.${student}`),
     membership: async (user) => {
-      const response = await retry(() =>
-        send("rpc/membership_of", { method: "POST", body: { account: user } })
-      );
+      const response = await retry(() => send("rpc/membership_of", { method: "POST", body: { account: user } }));
       return ((await response.json()) as Membership[])[0];
     },
     async useAccessCode(user, code) {
@@ -238,8 +236,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
         `contests?select=questions&event=eq.${subject}&level=eq.${level}&questions=not.is.null` +
           `&order=opens_at.desc&limit=${count}`,
       )).map(({ questions }) => questions),
-    saveQuestions: (contest, questions) =>
-      change(`contests?id=eq.${contest}&questions=is.null`, { questions }),
+    saveQuestions: (contest, questions) => change(`contests?id=eq.${contest}&questions=is.null`, { questions }),
     questions: async (contest) =>
       (await readOne<{ questions: Question[] | null }>(`contests?select=questions&id=eq.${contest}`))
         ?.questions ?? null,
@@ -282,8 +279,7 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     },
     finish: (entry, work, result) =>
       change(`tournament_entries?id=eq.${entry}&finished_at=is.null`, { ...work, ...result }),
-    unfinished: (contest) =>
-      read<Entry>(`tournament_entries?contest_id=eq.${contest}&finished_at=is.null`),
+    unfinished: (contest) => read<Entry>(`tournament_entries?contest_id=eq.${contest}&finished_at=is.null`),
     ranked: (contest) =>
       read<RankedEntry>(
         "tournament_entries?select=score,missed,correct,grade,student:tournament_students(account_id,name,grade)" +
@@ -301,23 +297,41 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
     async methods() {
       const [tricks, shown] = await Promise.all([
         readAll<Trick>("mathgen_models?select=name,code,format,units,rtl&order=name"),
-        read<{ name: string; title: string }>("tricks_view?select=name,title"),
+        read<NamedTopic>("tricks_view?select=name,title,category_name,sections"),
       ]);
       const byName = new Map(tricks.map((trick) => [trick.name, trick]));
-      const titles = new Map(shown.map(({ name, title }) => [name, title]));
+      const names = namesOf(shown);
       return new Map(
-        tricks.map(({ name }) => [name, methodsOf(byName, name, titles)]),
+        tricks.map(({ name }) => [name, methodsOf(byName, name, names)]),
       );
     },
-    trickNames: async () =>
-      (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
+    async solvingTopics() {
+      const [rows, shown, families] = await Promise.all([
+        read<{ rules: SearchRule[]; trick: { name: string } }>(SEARCH_RULES),
+        read<{ name: string; elementary: string | null; family: string }>(
+          "tricks_view?select=name,elementary,family",
+        ),
+        read<{ name: string; tab: string }>("trick_families?select=name,tab"),
+      ]);
+      const rulesOf = new Map(rows.map(({ rules, trick }) => [trick.name, rules]));
+      const tabs = new Map(families.map(({ name, tab }) => [name, tab]));
+      return shown.map(({ name, elementary, family }) => ({
+        name,
+        rules: rulesOf.get(name) ?? [],
+        isMental: tabs.get(family) === "mental",
+        isElementary: elementary !== null,
+      }));
+    },
+    trickNames: async () => (await read<{ name: string }>("tricks_view?select=name")).map(({ name }) => name),
     printsOf: (user) =>
       read<PrintSummary>(
         `printed_tests?select=id,subject,level,created_at,topics,shuffled,length&account_id=eq.${user}&order=created_at.desc&limit=${MOST_PRINTS}`,
       ),
     tricks: async () =>
       new Map(
-        (await readAll<Trick & { hidden: boolean }>("mathgen_models?select=name,code,format,units,rtl,hidden&order=name"))
+        (await readAll<Trick & { hidden: boolean }>(
+          "mathgen_models?select=name,code,format,units,rtl,hidden&order=name",
+        ))
           .map((trick) => [trick.name, trick]),
       ),
     levelRows: (tricks) => read<LevelRow>(`${LEVEL_ROWS}&trick=in.(${tricks.join()})`),
@@ -372,7 +386,6 @@ export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
       );
       return ((await response.json()) as unknown[]).length > 0;
     },
-    finishQuiz: (entry, result) =>
-      change(`custom_quiz_entries?id=eq.${entry}&finished_at=is.null`, result),
+    finishQuiz: (entry, result) => change(`custom_quiz_entries?id=eq.${entry}&finished_at=is.null`, result),
   };
 };

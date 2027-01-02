@@ -2,15 +2,15 @@ import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
   buildTest,
   DRAWN_GAP,
+  IDEA_GAP,
   isNumberSense,
   KIND_GAP,
+  MATH,
   MATH_LENGTH,
   MATH_TRICK_GAP,
-  MATH,
   MOST_DRAWN,
   MOST_USES,
   NUMBER_SENSE,
-  IDEA_GAP,
   planTest,
   type Question,
   TEST_LENGTH,
@@ -30,14 +30,14 @@ import {
   type CodeUse,
   type Contest,
   createHandler,
-  type Entry,
   type CustomQuiz,
+  type Entry,
   KEPT_PRACTICES,
-  type PracticeScore,
   MOST_PRINTS_A_DAY,
   MOST_QUIZZES_A_DAY,
   MOST_SAVED_QUIZZES,
   type News,
+  type PracticeScore,
   type Print,
   type QuizEntry,
   type QuizSummary,
@@ -78,29 +78,31 @@ const VERSIONS: Version[] = Array.from({ length: 45 }, (_, i) =>
         `@var x = rand(${isHard ? "100, 200" : "10, 60"})\n@question {x} + ${i}\n@answer {x + ${i}}`,
       ),
     ],
-  }))
-).flat();
+  }))).flat();
 
 const MATH_VERSIONS = VERSIONS.map((x) =>
   x.version === "easy" ? { ...x, to: 28 } : { ...x, from: 22, to: MATH_LENGTH }
 );
 
-const DRAWN_VERSIONS = [...MATH_VERSIONS, ...MATH_VERSIONS.map((x, i): Version => ({
-  ...x,
-  trick: `drawn_${x.trick}`,
-  kind: `drawn_${x.kind}`,
-  chance: 100_000,
-  makers: x.makers.map((y) => ({
-    ...y,
-    name: `drawn_${y.name}`,
-    code: `@var x = rand(100, 900)
+const DRAWN_VERSIONS = [
+  ...MATH_VERSIONS,
+  ...MATH_VERSIONS.map((x, i): Version => ({
+    ...x,
+    trick: `drawn_${x.trick}`,
+    kind: `drawn_${x.kind}`,
+    chance: 100_000,
+    makers: x.makers.map((y) => ({
+      ...y,
+      name: `drawn_${y.name}`,
+      code: `@var x = rand(100, 900)
 @textquestion How long is the whole line?
 @drawing Line ${"AEIOU"[i % 5]}${String.fromCharCode(65 + i % 26)} has two parts, {x} cm and 5 cm long.
 @draw line (0, 0), (x, 0), (x + 5, 0)
 @draw each side [((0, 0), (x, 0), f"{x} cm"), ((x, 0), (x + 5, 0), "5 cm")]
 @answer {x + 5}`,
+    })),
   })),
-}))];
+];
 
 const stepsFor = (...x: Parameters<typeof solutionsFor>) => solutionsFor(...x)?.[0].steps;
 
@@ -173,7 +175,11 @@ Deno.test("asks one part of a trick at most twice in number sense, and once in g
     chance: 3000,
     makers: [maker("one_part", "")],
   }));
-  const more = VERSIONS.map((x) => ({ ...x, trick: `more_${x.trick}`, makers: [maker(`more_${x.makers[0].name}`, "")] }));
+  const more = VERSIONS.map((x) => ({
+    ...x,
+    trick: `more_${x.trick}`,
+    makers: [maker(`more_${x.makers[0].name}`, "")],
+  }));
   for (const [shape, limit] of [[NUMBER_SENSE, 2], [MATH, 1]] as const) {
     let most = 0;
     for (let run = 0; run < 50; run++) {
@@ -210,7 +216,8 @@ Deno.test("asks only a few questions about a narrow idea", () => {
 });
 
 Deno.test("never asks one sentence twice in a test, with other numbers", () => {
-  const count = (i: number) => maker(`count_${i}`, "@var n = rand(20, 9000)\n@textquestion How many digits are in ${n}$?\n@answer {n}");
+  const count = (i: number) =>
+    maker(`count_${i}`, "@var n = rand(20, 9000)\n@textquestion How many digits are in ${n}$?\n@answer {n}");
   const versions = [
     ...VERSIONS,
     ...[1, 2, 3, 4, 5].map((i): Version => ({
@@ -222,8 +229,9 @@ Deno.test("never asks one sentence twice in a test, with other numbers", () => {
       makers: [count(i)],
     })),
   ];
-  const counts = Array.from({ length: 20 }, () =>
-    buildTest(versions, "middle").filter(({ question }) => question.startsWith("How many digits")).length
+  const counts = Array.from(
+    { length: 20 },
+    () => buildTest(versions, "middle").filter(({ question }) => question.startsWith("How many digits")).length,
   );
   same(Math.max(...counts), 1);
 });
@@ -239,7 +247,11 @@ Deno.test("asks an idea at most twice in number sense and once in general math, 
     ideas: ["clock hands"],
     makers: [maker(`clock_${x.trick}`, "")],
   }));
-  const more = VERSIONS.map((x) => ({ ...x, trick: `more_${x.trick}`, makers: [maker(`more_${x.makers[0].name}`, "")] }));
+  const more = VERSIONS.map((x) => ({
+    ...x,
+    trick: `more_${x.trick}`,
+    makers: [maker(`more_${x.makers[0].name}`, "")],
+  }));
   for (const [shape, limit] of [[NUMBER_SENSE, 2], [MATH, 1]] as const) {
     let most = 0;
     for (let run = 0; run < 50; run++) {
@@ -265,16 +277,23 @@ Deno.test("never asks the same question twice, however it is written", () => {
     same(new Set(written).size, written.length);
     questions.forEach(({ answer }, i) => ok(i === 0 || answer !== questions[i - 1].answer));
   }
-  const squares = (i: number) => maker(`squares_${i}`, "@var x = rand(10, 90)\n@question {x}^2\n@question {x} \\times {x}\n@answer {x * x}");
+  const squares = (i: number) =>
+    maker(`squares_${i}`, "@var x = rand(10, 90)\n@question {x}^2\n@question {x} \\times {x}\n@answer {x * x}");
   for (let run = 0; run < 10; run++) {
     const answers = buildTest(VERSIONS.map((x, i) => ({ ...x, makers: [squares(i)] })), "middle")
       .filter(({ exact, name }) => exact === undefined && name !== "warmup")
       .map(({ answer }) => answer);
     same(new Set(answers).size, answers.length);
   }
-  const divide = { ...VERSIONS[0], trick: "divide", to: 80, chance: 3000, makers: [
-    maker("divide", "@question \\frac{{2}}{{5}} \\div \\frac{{10}}{{7}}\n@answer \\frac{{7}}{{25}}"),
-  ] };
+  const divide = {
+    ...VERSIONS[0],
+    trick: "divide",
+    to: 80,
+    chance: 3000,
+    makers: [
+      maker("divide", "@question \\frac{{2}}{{5}} \\div \\frac{{10}}{{7}}\n@answer \\frac{{7}}{{25}}"),
+    ],
+  };
   const asksIt = (secret: Question[]) =>
     buildTest([divide, ...VERSIONS], "middle", secret).some(({ name }) => name === "divide");
   ok(Array.from({ length: 10 }, () => asksIt([])).some(Boolean));
@@ -303,11 +322,16 @@ Deno.test("gives plain schoolwork only its answer", () => {
   same(solvePlain(estimate("4332 + 1528 - 681", 5179)), null);
   ok(solvePlain(estimate("349^2", 349 ** 2)));
 
-  const codes = new Map([["sum", { parts: [maker("sum", [
-    "@read plus(a, b)\n@answer {a + b}",
-    "@way test == \"choices\"\n@step Hidden.\n@math ${a} + {b} = {a + b}$",
-    "@way test == \"general math\"\n@step Add.\n@math ${a} + {b} = {a + b}$",
-  ].join("\n"))] }]]);
+  const codes = new Map([["sum", {
+    parts: [maker(
+      "sum",
+      [
+        "@read plus(a, b)\n@answer {a + b}",
+        '@way test == "choices"\n@step Hidden.\n@math ${a} + {b} = {a + b}$',
+        '@way test == "general math"\n@step Add.\n@math ${a} + {b} = {a + b}$',
+      ].join("\n"),
+    )],
+  }]]);
   const sum = { ...question("$5$"), name: "sum", question: "$2 + 3$" };
   same(stepsFor(codes, sum), undefined);
   same(stepsFor(codes, { ...sum, written: "$5$" })?.[0].do, "Add.");
@@ -316,7 +340,12 @@ Deno.test("gives plain schoolwork only its answer", () => {
 
 Deno.test("never makes a question multiple choice", () => {
   const made = { ...question("A"), format: "multiplechoice", any_form: true };
-  const thirds = { ...made, question: "Which is larger, $\\frac{1}{4}$ or $\\frac{2}{3}$?", choices: ["$\\frac{1}{4}$", "$\\frac{2}{3}$"], answer: "B" };
+  const thirds = {
+    ...made,
+    question: "Which is larger, $\\frac{1}{4}$ or $\\frac{2}{3}$?",
+    choices: ["$\\frac{1}{4}$", "$\\frac{2}{3}$"],
+    answer: "B",
+  };
   same(withoutChoices(thirds), {
     ...thirds,
     choices: null,
@@ -329,11 +358,18 @@ Deno.test("never makes a question multiple choice", () => {
   same(withoutChoices(question("$4$")), question("$4$"));
   same(withoutChoices(question("$.\\overline{135}$")), null);
 
-  const compare = "@var a = rand(2, 90)\n@textquestion Which is larger, $\\frac{{{a}}}{{97}}$ or $\\frac{{{a + 1}}}{{97}}$?\n" +
-    "@answer \\frac{{{a + 1}}}{{97}}\n@choices [f\"\\\\frac{{{x}}}{{97}}\" for x in [a, a + 1]]\n@numchoices 2";
+  const compare =
+    "@var a = rand(2, 90)\n@textquestion Which is larger, $\\frac{{{a}}}{{97}}$ or $\\frac{{{a + 1}}}{{97}}$?\n" +
+    '@answer \\frac{{{a + 1}}}{{97}}\n@choices [f"\\\\frac{{{x}}}{{97}}" for x in [a, a + 1]]\n@numchoices 2';
   const pick = "@var a = rand(2, 90)\n@textquestion Which is {a}?\n@answer {a}\n@choices [a + 1, a + 2]\n@numchoices 2";
   const versions = [
-    { ...VERSIONS[0], trick: "compare", kind: "compare", to: 80, makers: [compare, pick].map((code) => ({ ...maker("compare", code), format: "multiplechoice" })) },
+    {
+      ...VERSIONS[0],
+      trick: "compare",
+      kind: "compare",
+      to: 80,
+      makers: [compare, pick].map((code) => ({ ...maker("compare", code), format: "multiplechoice" })),
+    },
     ...VERSIONS,
   ];
   let compared = 0;
@@ -491,12 +527,23 @@ Deno.test("makes wrong choices that look like the answer", () => {
   every(ask("What is the positive root of $x^2 - 4x - 96 = 0$?", "$12$"), /^\$\d+\$$/);
   every(ask("How many edges does a regular icosahedron have?", "$30$"), /^\$[1-6]\d\$$/);
   every(ask("How many are left?", "$5$"), /^\$\d+\$$/);
-  const places = new Set(ask("How many are there?", "$52$").map(({ choices }) =>
-    choices!.map((x) => Number(x.slice(1, -1))).filter((x) => x < 52).length
-  ));
+  const places = new Set(
+    ask("How many are there?", "$52$").map(({ choices }) =>
+      choices!.map((x) => Number(x.slice(1, -1))).filter((x) => x < 52).length
+    ),
+  );
   ok(places.size >= 4);
   const work = [{ do: "Add.", math: ["$20 + 17 = 37$"] }, { do: "Double it.", math: ["$37 \\times 2 = 74$"] }];
-  const problem = { name: "x", question: "$(20 + 17) \\times 2$", choices: null, answer: "$74$", format: "number", units: "", rtl: false, any_form: false };
+  const problem = {
+    name: "x",
+    question: "$(20 + 17) \\times 2$",
+    choices: null,
+    answer: "$74$",
+    format: "number",
+    units: "",
+    rtl: false,
+    any_form: false,
+  };
   const made = Array.from({ length: 50 }, () => withChoices(problem, work, secureRandomInt)!.choices!);
   ok(made.filter((choices) => choices.includes("$37$")).length > 12);
   const own = { ...problem, answer: "B", choices: ["a", "b", "c", "d", "e"], format: "multiplechoice" };
@@ -516,7 +563,16 @@ Deno.test("doesn't give the answer away by how close the choices are to each oth
   let right = 0;
   for (let i = 0; i < 1000; i++) {
     const answer = 40 + secureRandomInt(300);
-    const problem = { name: "x", question: "How many are left?", choices: null, answer: `$${answer}$`, format: "number", units: "", rtl: false, any_form: false };
+    const problem = {
+      name: "x",
+      question: "How many are left?",
+      choices: null,
+      answer: `$${answer}$`,
+      format: "number",
+      units: "",
+      rtl: false,
+      any_form: false,
+    };
     if (guess(withChoices(problem, null, secureRandomInt)!.choices!.map((x) => +x.slice(1, -1))) === answer) right++;
   }
   ok(right < 330, `${right} of 1000 guesses are right`);
@@ -525,7 +581,16 @@ Deno.test("doesn't give the answer away by how close the choices are to each oth
 Deno.test("leaves out choices that a glance at the question rules out", () => {
   const ask = (question: string, answer: string, math: string[] = [], likely: number[] = [], units = "") => {
     const format = answer.includes("frac") ? "mixed" : answer.includes(".") ? "decimal" : "number";
-    const problem = { name: "x", question, choices: null, answer: `$${answer}$`, format, units, rtl: false, any_form: false };
+    const problem = {
+      name: "x",
+      question,
+      choices: null,
+      answer: `$${answer}$`,
+      format,
+      units,
+      rtl: false,
+      any_form: false,
+    };
     return Array.from({ length: 60 }, () => {
       const steps = math.length ? [{ do: "Work.", math }] : null;
       const { choices } = withChoices(problem, steps, secureRandomInt, [likely.map((n) => new Num(n))])!;
@@ -540,7 +605,13 @@ Deno.test("leaves out choices that a glance at the question rules out", () => {
   every(ask("$28 \\times 43$", "1204"), isEven);
   every(ask("$27 \\times 43$", "1161"), (n) => !isEven(n) && n % 5 > 0);
   every(ask("$35 \\times 17$", "595"), (n) => n % 10 === 5);
-  every(ask("A car goes $24$ miles with a gallon. How far does it go with $13$?", "312", ["$24 \\times 13 = 312$"], [311, 37]), isEven);
+  every(
+    ask("A car goes $24$ miles with a gallon. How far does it go with $13$?", "312", ["$24 \\times 13 = 312$"], [
+      311,
+      37,
+    ]),
+    isEven,
+  );
   const term = ["$9 - 1 = 8$", "$8 \\times 4 = 32$", "$62 - 32 = 30$"];
   ask("What is the 9th term of $62, 58, 54, \\dots$?", "30", term, [31, 29, 27, 33]).forEach((choices) =>
     same(choices.filter((x) => !isEven(+x)).length, 1)
@@ -548,20 +619,38 @@ Deno.test("leaves out choices that a glance at the question rules out", () => {
   ok(ask("How many rows of $8$ are $72$ chairs?", "9", ["$72 \\div 8 = 9$"]).flat().some((x) => isEven(+x)));
   every(ask("How many rows of $9$ are $63$ chairs?", "7", ["$63 \\div 9 = 7$"]), (n) => !isEven(n));
 
-  every(ask("What is the largest odd number less than $3,159$?", "3157", [], [3158, 3156]), (n) => !isEven(n) && n < 3159);
+  every(
+    ask("What is the largest odd number less than $3,159$?", "3157", [], [3158, 3156]),
+    (n) => !isEven(n) && n < 3159,
+  );
   every(ask("What is the remainder of $20,115 \\div 12$?", "3"), (n) => !isEven(n) && n < 12);
   every(ask("What is the square root of $5041$?", "71", [], [70, 72, 79]), (n) => !isEven(n));
   every(ask("What is the largest prime factor of $110$?", "11", [], [10, 22, 110]), (n) => !isEven(n));
   every(ask("The 4-digit number $3\\,8\\,4\\,n$ is divisible by $6$. Which digit is $n$?", "6"), isEven);
 
-  every(ask("A square has an area of $169$ sq ft. How much is a quarter of it?", "42.25"), (n) => Number.isInteger(n * 4));
-  ask("$350\\%$", "3\\frac{1}{2}").forEach((choices) => ok(choices.every((x) => x.startsWith("3\\frac")), `${choices}`));
-  ask("$47_8 + 55_8 + 46_8$", "172", [], [], "(base 8)").forEach((choices) => ok(choices.every((x) => x.endsWith("2")), `${choices}`));
+  every(
+    ask("A square has an area of $169$ sq ft. How much is a quarter of it?", "42.25"),
+    (n) => Number.isInteger(n * 4),
+  );
+  ask("$350\\%$", "3\\frac{1}{2}").forEach((choices) =>
+    ok(choices.every((x) => x.startsWith("3\\frac")), `${choices}`)
+  );
+  ask("$47_8 + 55_8 + 46_8$", "172", [], [], "(base 8)").forEach((choices) =>
+    ok(choices.every((x) => x.endsWith("2")), `${choices}`)
+  );
 });
 
 Deno.test("learns from other problems of the same kind which choices look possible", () => {
-  const written = (question: string, answer: number) =>
-    ({ name: "x", question, choices: null, answer: `$${answer}$`, format: "number", units: "", rtl: false, any_form: false });
+  const written = (question: string, answer: number) => ({
+    name: "x",
+    question,
+    choices: null,
+    answer: `$${answer}$`,
+    format: "number",
+    units: "",
+    rtl: false,
+    any_form: false,
+  });
   const ask = (makeOne: (i: number) => [question: string, answer: number], likely: number[] = []) => {
     const [first, ...others] = Array.from({ length: 41 }, (_, i) => written(...makeOne(i)));
     return Array.from({ length: 60 }, () => {
@@ -572,16 +661,20 @@ Deno.test("learns from other problems of the same kind which choices look possib
   };
   const isSquare = (n: number) => Number.isInteger(Math.sqrt(n));
 
-  const area = (i: number): [string, number] =>
-    [`A round pond is $${2 * (i + 13)}$π m around. Its area is $k$π sq m. What is $k$?`, (i + 13) ** 2];
+  const area = (
+    i: number,
+  ): [string, number] => [
+    `A round pond is $${2 * (i + 13)}$π m around. Its area is $k$π sq m. What is $k$?`,
+    (i + 13) ** 2,
+  ];
   ask(area).forEach((choices) => ok(choices.every(isSquare), `${choices}`));
   ask(area, [13]).forEach((choices) => ok(choices.includes(13) && choices.filter(isSquare).length === 4, `${choices}`));
 
   ask((i) => [`Of $${40 + i}$ ducks, $${3 + i % 7}$ fly away. How many stay?`, 37 + i - i % 7]).forEach((choices) =>
     ok(choices.every((n) => n < 40), `${choices}`)
   );
-  ask((i) => [`Some geese weigh $${20 + i}$ and some $${44 + 3 * i}$ pounds. What is their mean?`, 32 + 2 * i]).forEach((choices) =>
-    ok(choices.every((n) => n > 20 && n < 44), `${choices}`)
+  ask((i) => [`Some geese weigh $${20 + i}$ and some $${44 + 3 * i}$ pounds. What is their mean?`, 32 + 2 * i]).forEach(
+    (choices) => ok(choices.every((n) => n > 20 && n < 44), `${choices}`),
   );
 
   const [first, ...few] = Array.from({ length: 9 }, (_, i) => written(...area(i)));
@@ -668,14 +761,16 @@ Deno.test("never asks what is secret, even when that uses up a version", () => {
 });
 
 Deno.test("accepts whole numbers within 5% as estimates", () => {
-  for (const [given, exact, expected] of [
-    [950, 1000, true],
-    [1050, 1000, true],
-    [949, 1000, false],
-    [1051, 1000, false],
-    [1000.5, 1000, false],
-    [-1000, 1000, false],
-  ] as const) same(isGoodEstimate(given, exact), expected, `${given}`);
+  for (
+    const [given, exact, expected] of [
+      [950, 1000, true],
+      [1050, 1000, true],
+      [949, 1000, false],
+      [1051, 1000, false],
+      [1000.5, 1000, false],
+      [-1000, 1000, false],
+    ] as const
+  ) same(isGoodEstimate(given, exact), expected, `${given}`);
 });
 
 const question = (answer: string, exact?: number): Question => ({
@@ -691,18 +786,20 @@ const question = (answer: string, exact?: number): Question => ({
 });
 
 Deno.test("takes an answer only as the question asks for it", () => {
-  for (const [given, answer, right] of [
-    ["$.5$", "$.5$", true],
-    ["$0.5$", "$.5$", false],
-    ["$.50$", "$.5$", false],
-    ["$8.00$", "$8.00$", true],
-    ["$8$", "$8.00$", false],
-    ["$8.0$", "$8.00$", false],
-    ["$\\frac{1}{2}$", "$.5$", false],
-    ["$\\frac{5}{2}$", "$2\\frac{1}{2}$", false],
-    ["B", "B", true],
-    ["$-7$", "$7$", false],
-  ] as const) same(isCorrectAnswer(given, { answer, any_form: false }), right, given);
+  for (
+    const [given, answer, right] of [
+      ["$.5$", "$.5$", true],
+      ["$0.5$", "$.5$", false],
+      ["$.50$", "$.5$", false],
+      ["$8.00$", "$8.00$", true],
+      ["$8$", "$8.00$", false],
+      ["$8.0$", "$8.00$", false],
+      ["$\\frac{1}{2}$", "$.5$", false],
+      ["$\\frac{5}{2}$", "$2\\frac{1}{2}$", false],
+      ["B", "B", true],
+      ["$-7$", "$7$", false],
+    ] as const
+  ) same(isCorrectAnswer(given, { answer, any_form: false }), right, given);
 });
 
 Deno.test("takes any form of an answer when the question doesn't ask for one", () => {
@@ -725,17 +822,19 @@ Deno.test("takes any form of an answer when the question doesn't ask for one", (
       ]
     ) ok(!isCorrectAnswer(given, { answer, any_form: true }), given);
   }
-  for (const [given, answer, right] of [
-    ["$-.25$", "$-\\frac{1}{4}$", true],
-    ["$-0.25$", "$-\\frac{1}{4}$", false],
-    ["$-6\\frac{1}{4}$", "$-\\frac{25}{4}$", true],
-    ["$.03125$", "$\\frac{1}{32}$", true],
-    ["$.66666666666667$", "$\\frac{2}{3}$", false],
-    ["$-3$", "$-3$", true],
-    ["$-3.0$", "$-3$", false],
-    ["$\\frac{3}{1}$", "$3$", false],
-    ["$\\frac{6}{2}$", "$3$", false],
-  ] as const) same(isCorrectAnswer(given, { answer, any_form: true }), right, given);
+  for (
+    const [given, answer, right] of [
+      ["$-.25$", "$-\\frac{1}{4}$", true],
+      ["$-0.25$", "$-\\frac{1}{4}$", false],
+      ["$-6\\frac{1}{4}$", "$-\\frac{25}{4}$", true],
+      ["$.03125$", "$\\frac{1}{32}$", true],
+      ["$.66666666666667$", "$\\frac{2}{3}$", false],
+      ["$-3$", "$-3$", true],
+      ["$-3.0$", "$-3$", false],
+      ["$\\frac{3}{1}$", "$3$", false],
+      ["$\\frac{6}{2}$", "$3$", false],
+    ] as const
+  ) same(isCorrectAnswer(given, { answer, any_form: true }), right, given);
 });
 
 Deno.test("takes points off for misses, but not after the last answer", () => {
@@ -829,8 +928,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     contest: (id) => find([contest, ...others], id),
     contests: () => Promise.resolve([contest, ...others]),
-    studentOf: (user) =>
-      Promise.resolve(structuredClone(students.find((x) => x.account_id === user) ?? null)),
+    studentOf: (user) => Promise.resolve(structuredClone(students.find((x) => x.account_id === user) ?? null)),
     saveStudent: (user, { name, grade }) => {
       names.set(user, { name, grade });
       Object.assign(students.find((x) => x.account_id === user) ?? {}, { name, grade });
@@ -928,8 +1026,9 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       const kept = entries.filter((x) => !ids.includes(x.id));
       // As the database function does.
       for (const { id, student_id: student, subject, started_at, score, answers } of entries) {
-        if (ids.includes(id) && answers.some((answer) => answer !== ""))
+        if (ids.includes(id) && answers.some((answer) => answer !== "")) {
           practiceScores.push({ student, subject, taken_at: started_at, score: score! });
+        }
       }
       return Promise.resolve(void entries.splice(0, entries.length, ...kept));
     },
@@ -937,8 +1036,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       Promise.resolve(
         practiceScores.filter((x) => x.student === id).map(({ student: _, ...score }) => score),
       ),
-    secretQuestions: (now) =>
-      Promise.resolve(made && now < contest.results_at ? structuredClone(made) : []),
+    secretQuestions: (now) => Promise.resolve(made && now < contest.results_at ? structuredClone(made) : []),
     saveAnswers: async (id, before, work) => {
       const entry = entries.find((x) => x.id === id)!;
       meanwhile.shift()?.(entry);
@@ -968,8 +1066,8 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       stepsFail
         ? Promise.reject(new Error("the database is down"))
         : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, { parts: [maker(trick, STEPS)] }]))),
-    trickNames: () =>
-      Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
+    solvingTopics: () => stepsFail ? Promise.reject(new Error("the database is down")) : Promise.resolve([]),
+    trickNames: () => Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
     printsOf: (user) =>
       Promise.resolve(
         prints.filter((x) => x.account_id === user)
@@ -977,14 +1075,16 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       ),
     tricks: () => Promise.resolve(tricks),
     levelRows: (names) =>
-      Promise.resolve(names.filter((name) => name === "times_5").map((name) => ({
-        trick: name,
-        parts: [name],
-        rules: "@condition a < 100",
-        elementary: [10, 20],
-        elementary_math: null,
-        elementary_quiz: null,
-      }))),
+      Promise.resolve(
+        names.filter((name) => name === "times_5").map((name) => ({
+          trick: name,
+          parts: [name],
+          rules: "@condition a < 100",
+          elementary: [10, 20],
+          elementary_math: null,
+          elementary_quiz: null,
+        })),
+      ),
     forgetPrint: (id) => {
       prints.splice(prints.findIndex((x) => x.id === id), 1);
       return Promise.resolve();
@@ -1103,8 +1203,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   };
 };
 
-const rightAnswers = (entry: Entry, count: number) =>
-  entry.questions.slice(0, count).map((x) => x.answer);
+const rightAnswers = (entry: Entry, count: number) => entry.questions.slice(0, count).map((x) => x.answer);
 
 Deno.test("makes the questions of a contest only when asked for that", async () => {
   const { call, kinds } = setUp();
@@ -1122,8 +1221,9 @@ Deno.test("runs a contest from start to ranking", async () => {
   same(started.status, 200);
   same(started.body.milliseconds_left, 600_000);
   same(started.body.questions.length, 80);
-  for (const sent of started.body.questions)
+  for (const sent of started.body.questions) {
     same(Object.keys(sent).sort(), ["any_form", "choices", "estimate", "format", "question", "rtl", "units"]);
+  }
 
   const entry = started.body.entry;
   same((await call("ann", `/review?entry=${entry}`)).status, 409);
@@ -1178,7 +1278,10 @@ Deno.test("works out every question, but only once results are out", async () =>
         same(steps[i], solvePlain(questions[i]));
         continue;
       }
-      same(steps[i]?.[0].math, !stepsFail ? [question.replace(/\$$/, ` = ${questions[i].answer.slice(1)}`)] : undefined);
+      same(
+        steps[i]?.[0].math,
+        !stepsFail ? [question.replace(/\$$/, ` = ${questions[i].answer.slice(1)}`)] : undefined,
+      );
     }
   }
 });
@@ -1200,8 +1303,9 @@ Deno.test("keeps the numbers of a problem on the server, for its steps", async (
   entries[0].questions = entries[0].questions.map((x) => ({ ...x, made: asked.made }));
   const again = (await start("ann")).body;
   same(again.questions, questions);
-  for (const question of again.questions)
+  for (const question of again.questions) {
     same(Object.keys(question), ["question", "choices", "format", "units", "rtl", "any_form", "estimate"]);
+  }
   await call("ann", "/finish", { entry, changes: {} });
   wait(38 * HOUR);
   const review = (await call("ann", `/review?entry=${entry}`)).body;
@@ -1215,7 +1319,6 @@ Deno.test("gives everyone the same questions", async () => {
   const [ann, bob] = [await start("ann"), await start("bob")];
   same(ann.body.questions, bob.body.questions);
   same(entries[0].questions, entries[1].questions);
-
 });
 
 Deno.test("doesn't count answers sent after time is up", async () => {
@@ -1254,8 +1357,9 @@ Deno.test("takes number sense answers in any order, but never changes one", asyn
   same((await start("ann")).body.answers, expected);
   await call("ann", "/finish", { entry, changes: { 0: right[0], 2: right[2] } });
   same([entries[0].score, entries[0].correct, entries[0].missed], [12, 4, 2]);
-  for (const changes of [{ 80: "$1$" }, { "-1": "$1$" }, { x: "$1$" }, { 1: 5 }, "$1$", null])
+  for (const changes of [{ 80: "$1$" }, { "-1": "$1$" }, { x: "$1$" }, { 1: 5 }, "$1$", null]) {
     same((await call("ann", "/save", { entry, changes })).status, 422);
+  }
 });
 
 Deno.test("keeps the answers of two devices", async () => {
@@ -1276,8 +1380,9 @@ Deno.test("keeps people out of what isn't theirs", async () => {
   same((await call(null, `/ranking?contest=${id(1)}`)).status, 401);
   same((await start("cat")).status, 403);
   const { entry } = (await start("ann")).body;
-  for (const path of ["/save", "/finish"])
+  for (const path of ["/save", "/finish"]) {
     same((await call("bob", path, { entry, changes: {} })).status, 404);
+  }
   same((await call("bob", `/review?entry=${entry}`)).status, 404);
 });
 
@@ -1295,8 +1400,9 @@ Deno.test("lists tournaments with the account's own test", async () => {
   same(await listed("ann"), []);
 
   const hidden = setUp({ hidden: true, testers: ["ann"] });
-  for (const [user, count] of [[null, 0], ["bob", 0], ["ann", 1]] as const)
+  for (const [user, count] of [[null, 0], ["bob", 0], ["ann", 1]] as const) {
     same((await hidden.call(user, "")).body.contests.length, count);
+  }
 });
 
 Deno.test("keeps older students out of an easier test", async () => {
@@ -1374,8 +1480,9 @@ Deno.test("changes the name and grade, but not in tests already taken", async ()
     same((await call("cat", "/student", { name: "Zoe", grade })).status, 200);
     same(names.get("cat"), { name: "Zoe", grade });
   }
-  for (const grade of [2, 9])
+  for (const grade of [2, 9]) {
     same((await call("cat", "/student", { name: "Zoe", grade })).status, 422);
+  }
   same((await call("cat", "/student", { name: "7", grade: 3 })).status, 422);
   same((await call(null, "/student", { name: "Zoe", grade: 3 })).status, 401);
 });
@@ -1538,30 +1645,32 @@ Deno.test("limits codes and guesses, and forgets them", async () => {
 
 Deno.test("sends codes only to an email address", async () => {
   const { call } = setUp();
-  for (const email of ["a@b", "a@b.co, c@d.co", null])
+  for (const email of ["a@b", "a@b.co, c@d.co", null]) {
     same((await call(null, "/code", { email })).status, 422);
+  }
 });
 
 Deno.test("takes a student only with a name and a grade", async () => {
   const { call } = setUp();
   const good = { name: "Zoë O’Neil-Díaz Jr.", grade: 8 };
-  for (const bad of [
-    { name: "Free money at http://x.co" },
-    { name: "Visit evil.com now" },
-    { name: "x".repeat(41) },
-    { name: "<b>Al</b>" },
-    { name: null },
-    { grade: 2 },
-    { grade: 9 },
-    { grade: "5" },
-  ]) same((await call("ann", "/student", { ...good, ...bad })).status, 422, JSON.stringify(bad));
+  for (
+    const bad of [
+      { name: "Free money at http://x.co" },
+      { name: "Visit evil.com now" },
+      { name: "x".repeat(41) },
+      { name: "<b>Al</b>" },
+      { name: null },
+      { grade: 2 },
+      { grade: 9 },
+      { grade: "5" },
+    ]
+  ) same((await call("ann", "/student", { ...good, ...bad })).status, 422, JSON.stringify(bad));
   same((await call("ann", "/student", good)).body, { name: "Zoë O'Neil-Díaz Jr.", grade: 8 });
 });
 
 Deno.test("gives the membership for free with an access code, without a student too", async () => {
   const { access, call, start } = setUp({ members_only: true });
-  const use = async (user: string | null, code: unknown) =>
-    (await call(user, "/access", { code })).status;
+  const use = async (user: string | null, code: unknown) => (await call(user, "/access", { code })).status;
   same([await use(null, "7KQ4XWPD"), (await start("ann")).status], [401, 402]);
   for (const [answer, status] of [["wrong", 422], ["ended", 410], ["full", 409], ["wait", 429]] as const) {
     access.use = answer;
@@ -1850,8 +1959,7 @@ Deno.test("grades a practice test that was left open, and starts another", async
   await call("ann", "/save", { entry: first, changes: { ...rightAnswers(entries[0], 3) } });
   wait(600_000 + 11_000);
   same((await call("ann", "/save", { entry: first, changes: {} })).status, 409);
-  const scores = async () =>
-    (await call("ann", "/progress")).body.practice.tests.map(({ score }: Entry) => score);
+  const scores = async () => (await call("ann", "/progress")).body.practice.tests.map(({ score }: Entry) => score);
   same(await scores(), [15]);
   ok(await start() !== first);
   same([entries[0].score, !!entries[0].finished_at], [15, true]);
@@ -1948,8 +2056,9 @@ Deno.test("gives members custom quizzes on screen, with new questions each time"
   const list = async (user = "ann") => (await call(user, "/quizzes")).body.quizzes;
   same((await add("ann")).status, 402);
   free.set("ann", new Date(OPENS + 999 * HOUR).toISOString());
-  for (const [name, count] of [["secret_part", 5], ["times_5", 21]])
+  for (const [name, count] of [["secret_part", 5], ["times_5", 21]]) {
     same((await add("ann", { topics: [{ name, count }] })).status, 422);
+  }
   const { id: quiz } = (await add("ann")).body;
   same([prints, await list("bob")], [[], []]);
   same(await list(), [{ id: quiz, topics, level: "middle", shuffled: false, taken: [] }]);
@@ -2019,8 +2128,9 @@ Deno.test("limits custom quizzes against abuse", async () => {
   const start = () => call("ann", "/quizzes/start", { id });
   await start();
   same((await call("ann", "/quizzes")).body.quizzes[0].id, id);
-  for (let i = 0; i < MOST_QUIZZES_A_DAY; i++)
+  for (let i = 0; i < MOST_QUIZZES_A_DAY; i++) {
     await call("ann", "/quizzes/finish", { entry: (await start()).body.entry, changes: {} });
+  }
   same((await start()).status, 429);
   wait(25 * HOUR);
   same((await start()).status, 200);
@@ -2149,16 +2259,22 @@ Deno.test("stores the PDFs of a printed test for its owner only", async () => {
     const { status, body } = await call(user, `/prints?id=${id}&file=${file}`);
     return status === 200 ? body.pdf : status;
   };
-  const put = async (user: string | null, files: unknown) =>
-    (await call(user, "/prints/files", { id, files })).status;
+  const put = async (user: string | null, files: unknown) => (await call(user, "/prints/files", { id, files })).status;
   same([await get("ann", "test"), await get("ann", "other")], [null, 422]);
   same([await put(null, { test: "H4sIAA==" }), await put("bob", { test: "H4sIAA==" })], [401, 404]);
-  for (const files of [{ other: "H4sIAA==" }, { test: "<html>" }, { test: 5 }, { test: "H4sI" + "A".repeat(500_000) }])
+  for (
+    const files of [{ other: "H4sIAA==" }, { test: "<html>" }, { test: 5 }, { test: "H4sI" + "A".repeat(500_000) }]
+  ) {
     same(await put("ann", files), 422);
+  }
   same(await get("ann", "test"), null);
   same(await put("ann", { test: "H4sIAA==", key: "H4sIBB==" }), 200);
   same(await put("ann", { test: "H4sICC==", all: "H4sIDD==" }), 200);
-  same([await get("ann", "test"), await get("ann", "key"), await get("ann", "all")], ["H4sIAA==", "H4sIBB==", "H4sIDD=="]);
+  same([await get("ann", "test"), await get("ann", "key"), await get("ann", "all")], [
+    "H4sIAA==",
+    "H4sIBB==",
+    "H4sIDD==",
+  ]);
   same(await get("bob", "test"), 404);
 });
 
@@ -2185,18 +2301,21 @@ Deno.test("repeats what is better avoided rather than fail, but never what is se
 });
 
 Deno.test("shows others a first name and an initial", () => {
-  for (const [name, shown] of [
-    ["Maya Patel", "Maya P."],
-    ["Mary Ann smith", "Mary S."],
-    ["Leo", "Leo"],
-  ]) same(publicName(name), shown);
+  for (
+    const [name, shown] of [
+      ["Maya Patel", "Maya P."],
+      ["Mary Ann smith", "Mary S."],
+      ["Leo", "Leo"],
+    ]
+  ) same(publicName(name), shown);
 });
 
 Deno.test("refuses requests it can't read", async () => {
   const { call, start } = setUp();
   const { entry } = (await start("ann")).body;
-  for (const answers of [undefined, "7", [7], Array(81).fill("$1$"), ["1".repeat(81)]])
+  for (const answers of [undefined, "7", [7], Array(81).fill("$1$"), ["1".repeat(81)]]) {
     same((await call("ann", "/save", { entry, answers })).status, 422);
+  }
   same((await call("ann", "/review?entry=1&or=(id)")).status, 422);
   same((await call("ann", "/nothing")).status, 404);
 });
@@ -2231,11 +2350,13 @@ Deno.test("members need no registration, only a parent's yes and a student", asy
   const { call, free, contest, parents, contest: { results_at } } = setUp({ members_only: true });
   await call(null, "/make", {});
   free.set("cat", results_at);
-  for (const [path, body] of [
-    ["/start", { contest: contest.id }],
-    ["/practice", {}],
-    ["/quizzes", { topics: [{ name: "times_5", count: 5 }] }],
-  ] as const) {
+  for (
+    const [path, body] of [
+      ["/start", { contest: contest.id }],
+      ["/practice", {}],
+      ["/quizzes", { topics: [{ name: "times_5", count: 5 }] }],
+    ] as const
+  ) {
     const { status, body: answer } = await call("cat", path, body);
     same([status, answer.detail], [403, "First we need a parent's permission, and the student's name and grade"]);
   }

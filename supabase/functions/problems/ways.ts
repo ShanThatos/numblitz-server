@@ -1,17 +1,10 @@
-import {
-  compileExpression,
-  compileTemplate,
-  iterate,
-  type Scope,
-  show,
-  truthy,
-} from "./language.ts";
+import { compileExpression, compileTemplate, iterate, type Scope, show, truthy } from "./language.ts";
 
 export interface Step {
   do: string;
   math: string[];
   soFar?: string;
-  how?: Solution;
+  how?: BorrowedSolution;
 }
 
 export interface Borrowed {
@@ -26,7 +19,12 @@ export interface Solution {
   steps: Step[];
 }
 
-export type Draft = Omit<Solution, "steps"> & { steps: DraftStep[] };
+export interface BorrowedSolution extends Solution {
+  problem: string;
+  topic: { name: string; category_name: string; section?: string };
+}
+
+export type Draft = Omit<Solution, "steps"> & { steps: DraftStep[]; section?: string };
 
 export type Line = (scope: Scope, solutions: Draft[]) => boolean | void;
 
@@ -111,8 +109,9 @@ export const readLines = (code: string): Source[] =>
     .filter((line) => line && !line.startsWith("#"))
     .map((line) => {
       const [, name, text = ""] = /^@(\w+)(?:\s+(.*))?$/.exec(line) ?? [];
-      if (!name || !text && !WITHOUT_TEXT.includes(name))
+      if (!name || !text && !WITHOUT_TEXT.includes(name)) {
         throw new Error(`cannot read the line "${line}"`);
+      }
       return { name, text };
     });
 

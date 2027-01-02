@@ -9,8 +9,9 @@ import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
 import { readPages } from "./pages.ts";
 import { retry } from "./retry.ts";
-import { search, type SearchableTrick, type SearchRule } from "./search.ts";
-import { methodsOf, type Solved, trySolve } from "./steps.ts";
+import { search, SEARCH_RULES, type SearchableTrick, type SearchRule } from "./search.ts";
+import { readSecretKey } from "./secret_key.ts";
+import { methodsOf, namesOf, type Solved, trySolve } from "./steps.ts";
 
 const MAX_AMOUNT = 50;
 const MAX_TEXT = 1000;
@@ -22,18 +23,17 @@ const HEADERS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Cache-Control": "no-store",
 };
-const reply = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: HEADERS });
+const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
 
 const cachedRows = <Row, Result>(query: string, convert: (rows: Row[]) => Result) => {
   let cached: { result: Result; at: number } | null = null;
   return async (): Promise<Result> => {
     if (cached && Date.now() - cached.at < CACHE_MS) return cached.result;
     try {
-      const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+      const key = readSecretKey();
       const readPage = async (page: string) => {
         const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${page}`, {
-          headers: { apikey: key, Authorization: `Bearer ${key}` },
+          headers: { apikey: key },
           signal: AbortSignal.timeout(5000),
         });
         if (!response.ok) throw new Error(`could not read tricks: ${response.status}`);
@@ -58,14 +58,14 @@ const loadTricks = cachedRows(
 const isEstimate = ({ format }: Trick) => format === "estimate";
 
 const loadSearchRules = cachedRows(
-  "trick_search?select=rules,trick:mathgen_models!inner(name)&trick.hidden=is.false&order=model_id",
+  SEARCH_RULES,
   (rows: { rules: SearchRule[]; trick: { name: string } }[]): SearchableTrick[] =>
     rows.map(({ rules, trick }) => ({ name: trick.name, rules })),
 );
 
-const loadTitles = cachedRows(
-  "tricks_view?select=name,title&order=name",
-  (rows: { name: string; title: string }[]) => new Map(rows.map((x) => [x.name, x.title])),
+const loadNames = cachedRows(
+  "tricks_view?select=name,title,category_name,sections&order=name",
+  namesOf,
 );
 
 const levelRowsOf = new Map<string, () => Promise<LevelRow[]>>();
@@ -92,10 +92,7 @@ const lockedTopics = () =>
   });
 
 const isMember = async (request: Request) => {
-  const { userId, send } = createRest(
-    Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-  );
+  const { userId, send } = createRest(Deno.env.get("SUPABASE_URL") ?? "", readSecretKey());
   const account = await userId(request);
   if (!account) return false;
   const response = await retry(() => send("rpc/membership_of", { method: "POST", body: { account } }));
@@ -133,14 +130,14 @@ const steps = async (request: Request) => {
     problems.length <= MAX_AMOUNT && problems.every(isSolved);
   if (!isFine) return reply({ detail: "The problems can't be read" }, 422);
   try {
-    const [tricks, titles] = await Promise.all([loadTricks(), loadTitles()]);
+    const [tricks, names] = await Promise.all([loadTricks(), loadNames()]);
     const shown = tricks.get(trick);
     const isShown = shown?.hidden === false;
     if (isShown && isEstimate(shown)) {
-      const title = titles.get(trick);
+      const title = names.get(trick)?.title;
       return reply({ solutions: problems.map((problem) => solveQuizEstimate(problem, title)) });
     }
-    const methods = isShown ? methodsOf(tricks, trick, titles) : undefined;
+    const methods = isShown ? methodsOf(tricks, trick, names) : undefined;
     return reply({ solutions: problems.map((problem) => trySolve(methods, onlyShown(problem, tricks))) });
   } catch (error) {
     console.error("steps", error);
@@ -160,8 +157,9 @@ Deno.serve(async (request) => {
   if (path === "/search") {
     try {
       const text = url.searchParams.get("text") ?? "";
-      return reply(search(text, await loadSearchRules(), (name, error) =>
-        console.error(`${name}: a search rule failed`, error)));
+      return reply(
+        search(text, await loadSearchRules(), (name, error) => console.error(`${name}: a search rule failed`, error)),
+      );
     } catch (error) {
       console.error("search", error);
       return reply({ detail: "Internal Server Error" }, 500);
@@ -172,22 +170,29 @@ Deno.serve(async (request) => {
   if (!name) return reply({ detail: "Not Found" }, 404);
 
   const amount = Number(url.searchParams.get("amount") ?? 10);
-  if (!Number.isInteger(amount) || amount < 1 || amount > MAX_AMOUNT)
+  if (!Number.isInteger(amount) || amount < 1 || amount > MAX_AMOUNT) {
     return reply({ detail: `amount must be from 1 to ${MAX_AMOUNT}` }, 422);
+  }
 
   try {
     const tricks = await loadTricks();
     const trick = tricks.get(name);
     if (trick?.hidden !== false) return reply({ detail: "Model not found" }, 404);
-    if (await isLockedFor(request, name, lockedTopics, isMember))
+    if (await isLockedFor(request, name, lockedTopics, isMember)) {
       return reply({ detail: "Practice and quizzes on this topic are for members" }, 402);
+    }
     const isElementary = url.searchParams.get("level") === "elementary";
-    if (isEstimate(trick))
+    if (isEstimate(trick)) {
       return reply({ problems: makeEstimateQuiz(name, amount, secureRandomInt, isElementary) });
+    }
     const canDraw = Number(url.searchParams.get("figures")) >= FIGURES;
     const makers = makersOf(tricks, name, canDraw, isElementary ? await loadLevelRows(name) : []);
-    const problems = generateQuiz(makers, amount, undefined, (error) =>
-      console.warn(`${name}: skipped one attempt`, error));
+    const problems = generateQuiz(
+      makers,
+      amount,
+      undefined,
+      (error) => console.warn(`${name}: skipped one attempt`, error),
+    );
     return reply({ problems });
   } catch (error) {
     console.error(name, error);

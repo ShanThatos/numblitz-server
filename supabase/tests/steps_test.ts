@@ -1,6 +1,6 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import { Generator, type Trick } from "../functions/problems/generator.ts";
-import { methodsOf, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
+import { methodsOf, namesOf, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
 
 const trick = (code: string, name = "test"): Trick => ({ name, code, format: "auto", units: "", rtl: false });
 const byTrick = (...codes: string[]) => ({ parts: codes.map((code) => trick(code)) });
@@ -50,7 +50,7 @@ Deno.test("names the trick, and shows another way beside it", () => {
   same(names("@step Go."), [[undefined, 1]]);
   same(names("@step Go.", "Times 12"), [["Times 12", 1]]);
   same(names("@name\n@step Go.", "Times 12"), [[undefined, 1]]);
-  const both = "@step Split it.\n@step Add.\n@name {f\"Easier here: {a} × {b}\"}\n@step {\"\" if b > 12 else \"Know it.\"}";
+  const both = '@step Split it.\n@step Add.\n@name {f"Easier here: {a} × {b}"}\n@step {"" if b > 12 else "Know it."}';
   same(names(both, "Times 12"), [["Times 12", 2], ["Easier here: 7 × 12", 1]]);
   same(names(both.replace("b > 12", "b > 11"), "Times 12"), [["Times 12", 2]]);
 });
@@ -91,8 +91,12 @@ Deno.test("shows no steps without the right answer, or when no way fits", () => 
 Deno.test("a mistake in the steps gives none", () => {
   const error = console.error;
   console.error = () => {};
-  for (const line of ["@math Before a step.", "@stepp Typo.", "@step {c}", "@step {rand(1, 9)}"])
-    same(trySolve(byTrick(`@read times(a, b)\n@answer {a * b}\n@way\n${line}`), problem("$7 \\times 12$", "$84$")), null);
+  for (const line of ["@math Before a step.", "@stepp Typo.", "@step {c}", "@step {rand(1, 9)}"]) {
+    same(
+      trySolve(byTrick(`@read times(a, b)\n@answer {a * b}\n@way\n${line}`), problem("$7 \\times 12$", "$84$")),
+      null,
+    );
+  }
   console.error = error;
 });
 
@@ -154,8 +158,9 @@ Deno.test("a trick solves its own problems, from their numbers or their text", (
   same(from(24, { made, question: "?" }), from(24));
   const { warn } = console;
   console.warn = () => {};
-  for (const old of [{ by: "test", numbers: { x: 24 } }, { by: "gone", numbers: { n: 24 } }])
+  for (const old of [{ by: "test", numbers: { x: 24 } }, { by: "gone", numbers: { n: 24 } }]) {
     same(from(24, { made: old }), from(24));
+  }
   console.warn = warn;
 
   const generator = new Generator(HALVES);
@@ -253,8 +258,9 @@ Deno.test("finds its numbers in the words that it is written with", () => {
     same(solve({ parts: [part] }, asked), steps);
   }
   const words = (text: string, question: string) =>
-    solve({ parts: [trick(`@var a = 1\n@textquestion ?\n@given a\n${text}\n@answer {a * 2}\n@way\n@step Double {a}.`)] },
-      problem(question, "$12$"))?.[0].do;
+    solve({
+      parts: [trick(`@var a = 1\n@textquestion ?\n@given a\n${text}\n@answer {a * 2}\n@way\n@step Double {a}.`)],
+    }, problem(question, "$12$"))?.[0].do;
   same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 6)."), "Double 6.");
   same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 7)."), undefined);
   same(words("@text Double ${a}$ (it is {a}).", "Double $6$ (it is 6)!"), undefined);
@@ -262,8 +268,7 @@ Deno.test("finds its numbers in the words that it is written with", () => {
 });
 
 Deno.test("what stands below @read knows only its numbers", () => {
-  const make = (lines: string) => () =>
-    new Generator(trick(`@var n = rand(2, 9)\n@var why = 3\n${lines}`)).generate();
+  const make = (lines: string) => () => new Generator(trick(`@var n = rand(2, 9)\n@var why = 3\n${lines}`)).generate();
   const start = "@question {n} \\times 5\n@read times(n, 5)\n";
   make(`${start}@answer {n * 5}`)();
   throws(make(`${start}@answer {n * 5 + why}`), /rejected/);
@@ -284,19 +289,41 @@ Deno.test("a group has the ways of its parts", () => {
   same(solve(methods, problem("$7 \\times 12$", "$84$")), null);
 });
 
+Deno.test("a way is named after the section of its topic's page", () => {
+  const times = trick(
+    "@read times(a, b)\n@answer {a * b}\n@way b == 111\n@section by_111\n@step Go.\n@way\n@step Go.",
+    "times",
+  );
+  const names = namesOf([{ name: "times", title: "Times 11", sections: { by_111: "Times 111" } }]);
+  const methods = methodsOf(new Map([["times", times]]), "times", names);
+  const nameFor = (b: number) => solveAll(methods, problem(`$23 \\times ${b}$`, `$${23 * b}$`))?.[0].name;
+  same([nameFor(111), nameFor(11)], ["Times 111", "Times 11"]);
+});
+
 Deno.test("a step borrows the solution of another topic, one level deep", () => {
   const known = [
-    trick("@read times(a, 111)\n@answer {a * 111}\n@way\n@step Add.\n@by ones {a} \\times 11 = {a * 11}", "elevens"),
+    trick(
+      "@read times(a, 111)\n@answer {a * 111}\n@way\n@section by_111\n@step Add.\n@by ones {a} \\times 11 = {a * 11}",
+      "elevens",
+    ),
     trick("@read times(a, 11)\n@answer {a * 11}\n@way\n@step Deep.", "ones"),
   ];
   const borrow = (by: string) => {
     const user = trick(`@read times(a, 37)\n@answer {a * 37}\n@way\n@step Go.\n@by ${by}`, "user");
     const tricks = new Map([user, ...known].map((x) => [x.name, x]));
-    const titles = new Map([["user", "Times 37"], ["elevens", "Times 111"]]);
-    return solveAll(methodsOf(tricks, "user", titles), problem("$54 \\times 37$", "$1998$"));
+    const names = namesOf([
+      { name: "user", title: "Times 37" },
+      { name: "elevens", title: "Times 11", category_name: "times", sections: { by_111: "Times 111" } },
+    ]);
+    return solveAll(methodsOf(tricks, "user", names), problem("$54 \\times 37$", "$1998$"));
   };
   const step = { do: "Go.", math: ["$18 \\times 111 = 1998$"] };
-  const how = { name: "$18 \\times 111$", steps: [{ do: "Add.", math: ["$18 \\times 11 = 198$"] }] };
+  const how = {
+    name: "Times 111",
+    problem: "$18 \\times 111$",
+    steps: [{ do: "Add.", math: ["$18 \\times 11 = 198$"] }],
+    topic: { name: "elevens", category_name: "times", section: "by_111" },
+  };
   same(borrow("elevens {a // 3} \\times 111 = {a * 37}"), [{ name: "Times 37", steps: [{ ...step, how }] }]);
   same(borrow("missing {a // 3} \\times 111 = {a * 37}"), [{ name: "Times 37", steps: [step] }]);
   same(borrow("elevens {a // 3} \\times 111 = 7")?.[0].steps[0].how, undefined);
@@ -317,11 +344,12 @@ Deno.test("words that weren't picked are read from the text, and never saved", (
     const { problem: asked, made } = new Generator(part).generate();
     same(Object.keys(made!.numbers), ["n", "more"]);
     const name = asked.question.includes("GCF") ? "GCF" : "GCD";
-    for (const numbers of [made, undefined])
+    for (const numbers of [made, undefined]) {
       same(
         solve({ parts: [part] }, { ...asked, made: numbers })![0].do,
         `The ${name} is ${made!.numbers.n}.`,
       );
+    }
   }
 });
 
