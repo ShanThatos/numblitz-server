@@ -23,7 +23,7 @@ import { publicName, readName } from "./names.ts";
 import { createParents, type ParentStore } from "./parent.ts";
 import type { Methods } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
-import { FORGET_MS, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
+import { FORGET_MS, missedIn, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
 import { solveTest, type SolvingTopic } from "./solutions.ts";
 import { makeWorksheet, MOST_PROBLEMS, MOST_TOPICS, readTopics, type Topic } from "./worksheet.ts";
 
@@ -408,6 +408,8 @@ const canTake = ({ grade }: Pick<Student, "grade">, { level }: Pick<Contest, "le
 const levelOf = (student: Pick<Student, "grade">): Level =>
   canTake(student, { level: "elementary" }) ? "elementary" : "middle";
 
+const levelTaken = ({ grade }: Pick<Entry, "grade">): Level => grade === null ? "middle" : levelOf({ grade });
+
 const kindOf = (subject: Subject, level: Level): TestKind =>
   subject === "number_sense" ? level : level === "middle" ? "math" : "elementary_math";
 
@@ -757,18 +759,17 @@ export const createHandler = (
   const review = async (url: URL, user: string) => {
     const { entry, contest } = await entryFor(readId(url.searchParams.get("entry")), user);
     if (!entry.finished_at) throw new Refusal(409, "This test isn't graded yet");
-    const { questions, answers, seconds, subject, grade: tookIn } = entry;
+    const { questions, answers, seconds, subject } = entry;
     const { score, ...grade } = gradeEntry(entry, answers);
     const { id, title, results_at } = contest;
     const early = { contest: id, title, results_at, score, points: POINTS[entry.subject] };
     if (!isOut(contest)) return { ...early, out: false };
     const [known, topics] = await Promise.all([methods(), solvingTopics()]);
-    const level = tookIn === null ? "middle" : levelOf({ grade: tookIn });
     return {
       ...early,
       out: true,
       ...grade,
-      ...solveTest(known, topics, { questions, subject, level }),
+      ...solveTest(known, topics, { questions, subject, level: levelTaken(entry) }),
       questions: questions.map(withoutNumbers),
       answers,
       time: Math.round((Date.parse(entry.finished_at) - Date.parse(entry.started_at)) / 1000),
@@ -801,6 +802,18 @@ export const createHandler = (
           you: student.account_id === user,
         })),
     };
+  };
+
+  const readTests = async (tests: Entry[]) => {
+    const missed = tests.flatMap((test) => {
+      const at = test.finished_at ?? test.started_at;
+      const questions = missedIn(test.questions, test.answers);
+      const isRecent = now() - Date.parse(at) < FORGET_MS;
+      return isRecent && questions.length ? [{ at, questions, subject: test.subject, level: levelTaken(test) }] : [];
+    });
+    if (!missed.length) return [];
+    const [known, topics] = await Promise.all([methods(), solvingTopics()]);
+    return missed.map(({ at, ...test }) => readContest(at, solveTest(known, topics, test).tricks));
   };
 
   const progressOf = async (student: Student) => {
@@ -839,9 +852,7 @@ export const createHandler = (
       name: student.name,
       to_fix: tricksToFix(
         [
-          ...[...past, ...practiced].map((test) =>
-            readContest(test.finished_at ?? test.started_at, test.questions, test.answers)
-          ),
+          ...await readTests([...past, ...practiced]),
           ...quizzes.map(readQuiz),
           ...custom.flatMap(({ finished_at, questions, answers }) => readCustomQuiz(finished_at!, questions, answers)),
         ],
