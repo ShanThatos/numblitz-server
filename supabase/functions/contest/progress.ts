@@ -18,12 +18,14 @@ export interface Quiz {
   answers: string[] | null;
 }
 
-export const readContest = (at: string, questions: Question[], answers: string[]): Round => {
+export const missedIn = (questions: Question[], answers: string[]) => {
+  const { marks } = gradeTest(questions, answers);
+  return questions.filter((_, i) => marks[i] === "wrong" || marks[i] === "skipped");
+};
+
+export const readContest = (at: string, tricks: string[]): Round => {
   const missed: Misses = new Map();
-  gradeTest(questions, answers).marks.forEach((mark, i) => {
-    const { name } = questions[i];
-    if (mark === "wrong" || mark === "skipped") missed.set(name, (missed.get(name) ?? 0) + 1);
-  });
+  for (const trick of tricks) missed.set(trick, (missed.get(trick) ?? 0) + 1);
   return { at, missed };
 };
 

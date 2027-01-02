@@ -49,10 +49,13 @@ import { learnFrom } from "../functions/contest/alike.ts";
 import { createMailer, type Mail, OutOfMail, RefusedMail } from "../functions/contest/mail.ts";
 import { publicName } from "../functions/contest/names.ts";
 import { solutionsFor, solvePlain } from "../functions/contest/plain.ts";
+import type { SolvingTopic } from "../functions/contest/solutions.ts";
 import { Generator, hasFigure } from "../functions/problems/generator.ts";
 import { Num } from "../functions/problems/number.ts";
-import type { Solution } from "../functions/problems/steps.ts";
+import type { Methods, Solution } from "../functions/problems/steps.ts";
 import {
+  FORGET_MS,
+  missedIn,
   MOST_TRICKS,
   type Quiz,
   readContest,
@@ -862,6 +865,7 @@ const WORKSHEET_CODE = "@var a = rand(11, 999)\n@question {a} - 3\n@read minus(a
 
 const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   let time = OPENS;
+  const easierTopics: SolvingTopic[] = [];
   const paying = new Set<string>();
   const free = new Map<string, string>();
   const access = { locksPrints: false, hasDrawings: false, use: "used" as CodeUse, given: "" };
@@ -1063,11 +1067,15 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
       ),
     quizzesOf: (user) => Promise.resolve(user === "ann" ? quizzes : []),
     methods: () =>
-      stepsFail
-        ? Promise.reject(new Error("the database is down"))
-        : Promise.resolve(new Map(VERSIONS.map(({ trick }) => [trick, { parts: [maker(trick, STEPS)] }]))),
-    solvingTopics: () => stepsFail ? Promise.reject(new Error("the database is down")) : Promise.resolve([]),
-    trickNames: () => Promise.resolve(["times_5", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
+      stepsFail ? Promise.reject(new Error("the database is down")) : Promise.resolve(
+        new Map([
+          ...VERSIONS.map(({ trick }): [string, Methods] => [trick, { parts: [maker(trick, STEPS)] }]),
+          ["adding", { title: "Adding", parts: [maker("adding", STEPS)] }],
+        ]),
+      ),
+    solvingTopics: () => stepsFail ? Promise.reject(new Error("the database is down")) : Promise.resolve(easierTopics),
+    trickNames: () =>
+      Promise.resolve(["times_5", "adding", ...entries.flatMap((x) => x.questions.map(({ name }) => name))]),
     printsOf: (user) =>
       Promise.resolve(
         prints.filter((x) => x.account_id === user)
@@ -1180,6 +1188,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     call,
     codes,
     contest,
+    easierTopics,
     quizEntries,
     entries,
     free,
@@ -1768,8 +1777,9 @@ Deno.test("counts the misses of a quiz below 80%", () => {
 
 Deno.test("counts what was missed in a contest, up to the last answer", () => {
   const questions = ["a", "b", "a", "c"].map((name) => ({ name, answer: "$1$" }) as Question);
-  const round = readContest(noon(0), questions, ["$2$", "$1$", "$$", "$$"]);
-  same("missed" in round && [...round.missed], [["a", 1]]);
+  same(missedIn(questions, ["$2$", "$1$", "$$", "$$"]), [questions[0]]);
+  const round = readContest(noon(0), ["a", "b", "a"]);
+  same("missed" in round && [...round.missed], [["a", 2], ["b", 1]]);
 });
 
 Deno.test("shows members what to practice, but nothing of a contest before its results", async () => {
@@ -1803,6 +1813,30 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
   same(later.to_fix, [{ trick: entries[0].questions[0].name }]);
   same(later.tests, [{ entry, opens_at: new Date(OPENS).toISOString(), score: -4 }]);
   same((await call("bob", "/progress")).body.to_fix, []);
+});
+
+Deno.test("suggests the topic that the solution of a missed question showed", async () => {
+  const { call, easierTopics, entries, join, start, wait } = setUp();
+  join();
+  const { entry } = (await start("ann")).body;
+  const { questions } = entries[0];
+  questions[0] = questions.find(({ name }) => name.startsWith("trick_"))!;
+  await call("ann", "/finish", { entry, changes: { 0: "$1.5$" } });
+  wait(38 * HOUR);
+  const toFix = async () => (await call("ann", "/progress")).body.to_fix;
+  same(await toFix(), [{ trick: questions[0].name }]);
+
+  easierTopics.push({
+    name: "adding",
+    rules: [{ match: "plus(a, b)", if: "True", why: "", rank: 1 }],
+    isMental: true,
+    isElementary: true,
+  });
+  same((await call("ann", `/review?entry=${entry}`)).body.tricks[0], "adding");
+  same(await toFix(), [{ trick: "adding" }]);
+
+  wait(FORGET_MS);
+  same(await toFix(), []);
 });
 
 Deno.test("runs a general math contest beside number sense", async () => {
