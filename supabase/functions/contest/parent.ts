@@ -1,4 +1,5 @@
 import { secureRandomInt } from "../problems/random.ts";
+import { BUSY_CONNECTION } from "./connection.ts";
 import { hashOf, readBody, readEmail, Refusal } from "./http.ts";
 import { type Mail, type Mailer, OutOfMail } from "./mail.ts";
 import { askParentMail, confirmParentMail, HOURS_OF_LINK, parentLinkMail } from "./parent_mail.ts";
@@ -43,6 +44,7 @@ export interface ParentsStudent {
 }
 
 export interface ParentStore {
+  mayEmail(request: Request): Promise<boolean>;
   parentsYes(account: string, marks: boolean): Promise<ParentsYes>;
   addRequest(request: {
     id: string;
@@ -151,6 +153,7 @@ export const createParents = (
       const email = yes.parent_email?.toLowerCase() ?? typed;
       if (!email) throw new Refusal(422, "Check the email address");
       refuseTooMany(await store.requestsSent(account, email, ago(24 * HOUR_MS)));
+      if (!(await store.mayEmail(request))) throw new Refusal(429, BUSY_CONNECTION);
       const [id, token] = [crypto.randomUUID(), crypto.randomUUID()];
       const code = secureRandomInt(1_000_000).toString().padStart(6, "0");
       await store.addRequest({
@@ -208,6 +211,7 @@ export const createParents = (
       const body = await readBody(request);
       const email = body.link === undefined ? readEmail(body.email) : (await linkOf(body.link)).email;
       if (!email) throw new Refusal(422, "Check the email address");
+      if (!(await store.mayEmail(request))) throw new Refusal(429, BUSY_CONNECTION);
       if (!(await store.parentsPage(email)).length) return { sent: true };
       const sent = await store.linksSent(email, ago(24 * HOUR_MS));
       const isTooSoon = sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS;

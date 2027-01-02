@@ -49,6 +49,7 @@ const start = (
     mayTest = true,
     engine = NO_ENGINE,
     hasKey = true,
+    isBusy = false,
     see = () => Promise.resolve(PNG),
     now = Date.now,
     until = Promise.resolve(),
@@ -88,6 +89,7 @@ const start = (
       return Promise.resolve(void changed.push([account, parent_email]));
     },
     allowDeletion: (account) => Promise.resolve(void deletable.push(account)),
+    mayEmail: () => Promise.resolve(!isBusy),
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     access: (user) => {
       const known = { access: "member" as const, parent_email: null, name: null, setup: null, ...access[user ?? ""] };
@@ -926,4 +928,15 @@ Deno.test("draws the picture that the app shows", () => {
   const svg = toSvg(draw({ about: "", lines: ["red line (0, 0), (4, 0)", 'side (0, 0), (4, 0), "$x^2$"'] }));
   ok(svg.includes('stroke="#C62828"') && svg.includes("<g transform"));
   ok(!/NaN|undefined/.test(svg));
+});
+
+Deno.test("sends no code to a connection that asked for too many", async () => {
+  const { send, mails } = start([], {
+    isBusy: true,
+    access: { [CHILD]: { access: "member", parent_email: "parent@x.test" } },
+  });
+  for (const [path, body] of [["/delete/code", {}], ["/parent/code", { email: "new@x.test" }]] as const) {
+    same((await send(path, body, CHILD)).status, 429);
+  }
+  same(mails, []);
 });

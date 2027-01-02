@@ -8,12 +8,14 @@ export const createParentStore = (now: () => number) => {
   const requests: (Parameters<ParentStore["addRequest"]>[0] & { tries: number })[] = [];
   const yeses = new Map<string, { email: string; at: number; mail: string | null; is_adult: boolean }>();
   const older: Unconfirmed[] = [];
+  const connection = { isBusy: false };
   const links: Parameters<ParentStore["addLink"]>[0][] = [];
   const students = new Map<string, ParentsStudent>();
   const isYoung = ({ sent_at }: { sent_at: string }) => now() < Date.parse(sent_at) + 7 * DAY;
   const remove = <T>(list: T[], is: (item: T) => boolean) => void list.splice(list.findIndex(is), 1);
 
   const store: ParentStore = {
+    mayEmail: async () => !connection.isBusy,
     parentsYes: async (account, marks) => {
       const { email, made } = accounts.get(account) ?? { email: null, made: 0 };
       const yes = yeses.get(account);
@@ -85,5 +87,5 @@ export const createParentStore = (now: () => number) => {
     clearTutor: async (account) => void (students.get(account)!.tutor.has_data = false),
     forget: async ({ account_id }) => void (students.delete(account_id), yeses.delete(account_id)),
   };
-  return { store, accounts, waiting, requests, yeses, older, links };
+  return { store, connection, accounts, waiting, requests, yeses, older, links };
 };
