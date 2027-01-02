@@ -1815,7 +1815,7 @@ Deno.test("runs a general math contest beside number sense", async () => {
   same(ranking.entries.map((x: Ranked) => [x.name, x.score, x.missed]), [["Leo", 10, 0], ["Maya P.", 10, 5]]);
   const review = (await call("ann", `/review?entry=${body.entry}`)).body;
   same([review.score, review.points], [10, MATH_POINTS]);
-  ok(review.solutions[4]);
+  ok(review.solutions[20]);
   join();
   const progress = (await call("ann", "/progress")).body;
   same([progress.tests, progress.math_tests.map(({ score }: Ranked) => score)], [[], [10]]);
