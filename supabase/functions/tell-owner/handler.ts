@@ -1,6 +1,5 @@
-// Emails the owner, and only the owner: the address is a secret in the database, and no request can
-// name another. A request gives the id of an email that is already in the private table `owner_mail`.
-// Nobody without access to the database can write one or guess its random id, so this needs no login.
+// Needs no login: a request can only name the random id of an email that is
+// already in the private table `owner_mail`, and the address is a secret.
 
 import { logQuota } from "../contest/quota.ts";
 

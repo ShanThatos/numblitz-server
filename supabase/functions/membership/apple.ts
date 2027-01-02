@@ -1,38 +1,26 @@
-// Memberships that were bought in the iPhone app. Apple takes the payment, and people change and cancel
-// it in their iPhone's settings. We only ask Apple how a purchase stands.
-
 import { retry } from "../problems/retry.ts";
 
-/** The one thing the app sells, as it is named in App Store Connect. */
 export const PRODUCT = "com.shanthatos.numblitz.membership.month";
 
 export interface AppleKey {
-  /** The app's bundle identifier. */
   app: string;
   issuer: string;
   id: string;
-  /** The contents of the .p8 file from App Store Connect. */
   secret: string;
 }
 
 /** How a purchase stands: https://developer.apple.com/documentation/appstoreserverapi/status */
 export interface Purchase {
-  /** Stays the same each month, and when the same person comes back later. */
   id: string;
-  /** The account that bought it, as our app told Apple. */
   account: string | null;
-  /** Bought by a tester or by Apple's reviewers, without real money. */
   is_test: boolean;
   status: "active" | "past_due" | "ended";
-  /** When the month that was paid ends. */
   end: number;
-  /** While a payment fails, how long Apple gives access for free. */
   grace_end: number | null;
   renews: boolean;
 }
 
 export interface Apple {
-  /** Null for a purchase that Apple doesn't know, or of something else. */
   purchase(transaction: string): Promise<Purchase | null>;
 }
 
@@ -123,7 +111,6 @@ export const createApple = (
     return `${content}.${base64Url(new Uint8Array(signature))}`;
   };
 
-  /** Null when this host doesn't know the purchase. */
   const ask = async (host: string, transaction: string) => {
     const answer = await retry(async () => {
       const response = await send(`${host}/inApps/v1/subscriptions/${transaction}`, {
@@ -132,7 +119,6 @@ export const createApple = (
       });
       const body = await response.json().catch(() => null) as (Statuses & { errorCode?: number }) | null;
       if (response.ok && body) return body;
-      // No such purchase, or an id that can't be one.
       if ([4000006, 4040005, 4040010].includes(body?.errorCode ?? 0)) return null;
       const error = new Error(`asking Apple: ${response.status} ${body?.errorCode ?? ""}`);
       if (response.status >= 500 || response.status === 429 || body?.errorCode === 4040006) throw error;

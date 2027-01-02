@@ -16,7 +16,6 @@ def index():
 
 @router.get("/version")
 def version():
-    """Which commit is running, and which is saved to roll back to. launch.py sets these when it starts the server."""
     try:
         saved = Path(os.environ["NUMBLITZ_SAVED_COMMIT_FILE"]).read_text().strip()
     except (KeyError, OSError):

@@ -26,7 +26,6 @@ FORMATS = (*ANSWER_FORMATS, "money")
 FREE_FORMATS = ("auto", "decimal", "fraction", "mixed")
 
 def takes_any_form(trick_format: MathProblemFormat, problem: MathProblem) -> bool:
-    # Units in brackets, such as "(fraction)", say how to write the answer.
     return trick_format in FREE_FORMATS and problem.format != "money" and not problem.units.startswith("(")
 
 def recognize_answer_format(answer: str) -> MathProblemFormat:
@@ -231,7 +230,6 @@ class MathProblemGenerator:
         
         return problems
 
-# poetry run python -m src.mathgen.gen.generate
 if __name__ == "__main__":
     model = MathProblemModel(
         id="test",
@@ -252,5 +250,3 @@ if __name__ == "__main__":
     print(problem.answer)
 
     print(problem.model_dump_json())
-
-    # print(generator.generate_multiple(5))

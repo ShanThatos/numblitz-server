@@ -1,17 +1,9 @@
-// Only on the test copy: lets a month pass at Stripe, to see a membership renew or fail to. Whoever is
-// signed in changes only their own payments.
-//
-//   POST { "do": "start" }                before paying: their payments follow a clock of their own
-//   POST { "do": "card", "works": false } the next payments are refused, or work again
-//   POST { "do": "pass", "days": 32 }     time passes, and Stripe does what is due
-
 import { createRest } from "../functions/contest/rest.ts";
 import { createStore } from "../functions/membership/store.ts";
 import { toForm } from "../functions/membership/stripe.ts";
 import { copyUrl } from "./guard.ts";
 
 const DAY = 86_400;
-/** Stripe's made-up cards. */
 const CARDS = { works: "pm_card_visa", fails: "pm_card_chargeCustomerFail" };
 
 const url = copyUrl();

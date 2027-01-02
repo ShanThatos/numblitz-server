@@ -2,7 +2,6 @@ from fractions import Fraction
 from functools import wraps
 from typing import Literal, Optional
 
-# A longer decimal than this would not fit in a problem.
 MAX_REPEATING_DIGITS = 100
 
 WRAPPED_FUNCS = {
@@ -53,11 +52,9 @@ def add_fraction_methods(cls):
     return cls
 
 
-# Precise Number
 @add_fraction_methods
 class PN:
     def __init__(self, num: int | float | Fraction = 0, den: int = 1):
-        # The code of a trick has decimals such as 2.5, which are exact.
         self._frac = Fraction(repr(num)) if isinstance(num, float) else Fraction(num, den)
 
     @property
@@ -159,13 +156,11 @@ class PN:
         return ",".join(distinct_outputs)
 
     def as_decimal(self, repeating: bool = False):
-        """Every digit. One that never ends needs `repeating`, which marks the digits that repeat."""
         is_repeating = self.is_repeating
         if is_repeating and not repeating:
             raise ValueError(f"{self!r} never ends as a decimal, so use decimal:r or decimal:3")
 
         whole, rest = divmod(abs(self.num), self.den)
-        # Long division. The digits repeat once a remainder comes back.
         seen = {}
         digits = ""
         while rest and rest not in seen:
@@ -184,7 +179,6 @@ class PN:
         return f"{sign}{whole or ''}.{digits}"
 
     def as_money(self):
-        """Always two places. A part of a cent is a mistake in the trick."""
         cents = self._frac * 100
         if cents.denominator != 1:
             raise ValueError(f"{self!r} is not a whole number of cents")
@@ -193,7 +187,6 @@ class PN:
         return f"{sign}{digits[:-2]}.{digits[-2:]}"
 
     def as_rounded_decimal(self, places: int):
-        """Halves round away from zero."""
         scale = 10**places
         size = (abs(self.num) * scale * 2 + self.den) // (self.den * 2)
         return PN(-size if self.num < 0 else size, scale).as_decimal()
@@ -207,16 +200,5 @@ class PN:
         return f"PN({self.num}, {self.den})"
 
 
-# poetry run python -m src.mathgen.math.precise_num
 if __name__ == "__main__":
-    # print(PN(2))
-    # print(PN(2) + PN(5))
-
-    # print(PN(13) / PN(3))
-    # print(PN(13) // PN(3))
-
-    # print(eval(repr(PN(5, 3))))
-
-    # print((PN(-15) / PN(10)).as_decimal(5))
     print(PN(1, 7).as_decimal(repeating=True))
-    pass

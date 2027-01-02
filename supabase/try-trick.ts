@@ -1,10 +1,3 @@
-// Tries a trick while you write it: shows some of its problems with their steps, and checks many.
-//
-//   deno run -A supabase/try-trick.ts trick.txt [format, such as number] [general math]
-//
-// Every problem is worked out twice, from its numbers and from its text. Both must show the same, so
-// that a problem somebody typed gets the solution that its trick has.
-
 import { Generator, type Test, type Trick } from "./functions/problems/generator.ts";
 import { type Solution, solve } from "./functions/problems/steps.ts";
 
@@ -23,7 +16,6 @@ const show = (solutions: Solution[] | null) =>
       [`${i + 1}. ${words}`, ...math, ...(soFar ? [soFar] : [])].join("\n     ")
     ),
   ]).join("\n  ") ?? "Only the answer.";
-/** Problems that differ only in their numbers look alike. */
 const shapeOf = (solutions: Solution[] | null) =>
   JSON.stringify(
     solutions?.map(({ name, steps }) => [name, steps.map((step) => [step.do, step.math.length])]) ?? null,
