@@ -81,7 +81,7 @@ Deno.test("when the work is the same, only a much more specific topic takes over
   const ways = TRICKS.find(({ name }) => name === "middle_square")!;
   const methods = new Map(["general", "special"].map((name) => {
     const copy = { ...ways, name };
-    return [name, methodsOf(new Map([[name, copy]]), name, name)];
+    return [name, methodsOf(new Map([[name, copy]]), name, namesOf([{ name, title: name }]))];
   }));
   const shown = (name: string, ranks: [general: 1 | 2 | 3, special: 1 | 2 | 3]) => {
     const topics = ["general", "special"].map((topicName, i): SolvingTopic => {
