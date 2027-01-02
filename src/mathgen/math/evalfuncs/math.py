@@ -80,7 +80,6 @@ def _convert_base(num: PN | str, *args: PN):
     if len(args) > 2:
         raise ValueError("convert_base: too many arguments")
     
-    # A number in another base is text.
     if any(not x.is_integer for x in (num, *args) if not isinstance(x, str)):
         raise ValueError("convert_base: expected integer arguments")
     

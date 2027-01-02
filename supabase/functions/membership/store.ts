@@ -1,5 +1,3 @@
-// Reads and writes memberships in Supabase, with the service key. handler.ts checks who may do what.
-
 import type { Membership } from "../contest/handler.ts";
 import { createRest } from "../contest/rest.ts";
 import { retry } from "../problems/retry.ts";

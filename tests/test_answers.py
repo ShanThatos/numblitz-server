@@ -1,4 +1,4 @@
-"""Works each answer out again from the question text, without the server's own math code."""
+# Never use the server's own math code here: a mistake in it would hide itself.
 
 import math
 import re
@@ -13,7 +13,6 @@ ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 
 
 def number(latex):
-    """Read a whole number, fraction or mixed number."""
     match = re.fullmatch(r"(\d+)?(?:\\frac\{(\d+)\}\{(\d+)\})?", latex.strip().strip("$"))
     assert match and match[0], f"unreadable number {latex!r}"
     whole, num, den = match.groups()

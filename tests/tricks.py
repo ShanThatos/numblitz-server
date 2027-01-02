@@ -1,6 +1,3 @@
-"""Made-up tricks that use every directive."""
-
-
 def trick(name, code, format="auto", units=""):
     return {"name": name, "code": code.strip(), "format": format, "units": units, "rtl": False}
 
