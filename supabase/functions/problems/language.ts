@@ -238,7 +238,7 @@ const BUILTINS: Record<string, Func> = {
     return items[random(items.length)];
   },
   sample: ([list, size], random) => {
-    const items = [...iterate(list)].sort(compare);
+    const items = [...iterate(list)];
     const count = asNum(size).toInt();
     if (count < 0 || count > items.length) throw new Error("sample has too few items to choose from");
     for (let i = 0; i < count; i++) {

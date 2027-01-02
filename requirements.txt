@@ -1,3 +1,0 @@
-# Intentionally empty. The Raspberry Pi installs this file before it starts
-# launch.py, and a failed install there would skip the rollback.
-# The real dependencies are in requirements-server.txt.
