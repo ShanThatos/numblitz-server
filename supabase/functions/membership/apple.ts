@@ -80,8 +80,7 @@ export const readNotice = (body: unknown): string | null => {
   }
 };
 
-export const isTransaction = (id: unknown): id is string =>
-  typeof id === "string" && /^\d{1,30}$/.test(id);
+export const isTransaction = (id: unknown): id is string => typeof id === "string" && /^\d{1,30}$/.test(id);
 
 export const createApple = (
   key: AppleKey,

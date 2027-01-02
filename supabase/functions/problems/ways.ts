@@ -1,11 +1,4 @@
-import {
-  compileExpression,
-  compileTemplate,
-  iterate,
-  type Scope,
-  show,
-  truthy,
-} from "./language.ts";
+import { compileExpression, compileTemplate, iterate, type Scope, show, truthy } from "./language.ts";
 
 export interface Step {
   do: string;
@@ -91,8 +84,9 @@ export const readLines = (code: string): Source[] =>
     .filter((line) => line && !line.startsWith("#"))
     .map((line) => {
       const [, name, text = ""] = /^@(\w+)(?:\s+(.*))?$/.exec(line) ?? [];
-      if (!name || !text && !WITHOUT_TEXT.includes(name))
+      if (!name || !text && !WITHOUT_TEXT.includes(name)) {
         throw new Error(`cannot read the line "${line}"`);
+      }
       return { name, text };
     });
 

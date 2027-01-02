@@ -104,8 +104,9 @@ export const patternOf = (question: string) =>
 const nearest = (answer: number, agrees: (x: number) => boolean) => {
   const near: number[] = [];
   const most = Math.max(100, Math.min(2000, 3 * Math.abs(answer)));
-  for (let gap = 1; gap <= most && near.length < 8; gap++)
+  for (let gap = 1; gap <= most && near.length < 8; gap++) {
     for (const x of [answer - gap, answer + gap]) if (agrees(x)) near.push(x);
+  }
   return near;
 };
 

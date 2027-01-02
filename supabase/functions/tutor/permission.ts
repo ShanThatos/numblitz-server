@@ -119,10 +119,12 @@ export const createPermission = (
   ) => {
     if (!mailer) throw refuse(403, "We can’t send emails yet");
     const sent = await store.codesSent(account, email);
-    if (waits && sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS)
+    if (waits && sent[0] && now() < Date.parse(sent[0]) + SEND_AGAIN_MS) {
       throw refuse(429, "Wait a minute before asking for another code");
-    if (sent.length >= MOST_CODES_A_DAY)
+    }
+    if (sent.length >= MOST_CODES_A_DAY) {
       throw refuse(429, `We already sent ${MOST_CODES_A_DAY} codes today. Try again tomorrow`);
+    }
     const id = crypto.randomUUID();
     const code = secureRandomInt(1_000_000).toString().padStart(6, "0");
     await store.addCode({
@@ -153,8 +155,9 @@ export const createPermission = (
   const checkCode = async (what: string, account: string, id: string, code: unknown) => {
     const found = await store.tryCode(account, id);
     if (!found) throw refuse(410, "This code no longer works. Ask for a new one");
-    if (typeof code !== "string" || (await hashOf(id, secretOf(what, code))) !== found.hash)
+    if (typeof code !== "string" || (await hashOf(id, secretOf(what, code))) !== found.hash) {
       throw refuse(422, "That’s not the right code. Check our latest email");
+    }
     return found.email;
   };
 
@@ -193,7 +196,10 @@ export const createPermission = (
       const next = readEmail(given);
       if (!next) throw refuse(422, "Check the email address");
       if (next === email.toLowerCase()) throw refuse(422, "This is already the parent’s email");
-      return { ...await emailCode(changeTo(next), account, email, (sent) => changeMail({ name, email, next }, sent)), email };
+      return {
+        ...await emailCode(changeTo(next), account, email, (sent) => changeMail({ name, email, next }, sent)),
+        email,
+      };
     },
 
     /** The first code stays good for a few minutes, so that the second can be sent again with it. */

@@ -11,7 +11,9 @@ const UNKNOWN: Evident = { two: false, five: false, isClear: false };
 const PRIMES = { two: 2, five: 5 };
 
 const FACTOR = String.raw`\(?-?\d+\)?(?:\^\{?\d+\}?)?`;
-const CALCULATION = new RegExp(String.raw`^${FACTOR}(?: (?:[+-]|\\times|\\div) ${FACTOR})+$|^${FACTOR.replace(/\?$/, "")}$`);
+const CALCULATION = new RegExp(
+  String.raw`^${FACTOR}(?: (?:[+-]|\\times|\\div) ${FACTOR})+$|^${FACTOR.replace(/\?$/, "")}$`,
+);
 
 const numbersIn = (text: string) => (text.replace(/(\d),(?=\d{3})/g, "$1").match(/\d+/g) ?? []).map(Number);
 
@@ -71,18 +73,31 @@ const fromCalculation = (question: string): Evident | null => {
 const fromWords = (question: string): Evident | null => {
   if (
     /\b(?:odd|even) (?:whole )?numbers?\b/.test(question) &&
-    /What is the (?:smallest|largest|least|greatest|middle|first|last)(?: of them| (?:odd |even )?number)\b/.test(question)
+    /What is the (?:smallest|largest|least|greatest|middle|first|last)(?: of them| (?:odd |even )?number)\b/.test(
+      question,
+    )
   ) return { two: true, five: false, isClear: true };
-  if (/^What is the (?:square|cube) root of \$[\d,]+\$\?$|^\$\\sqrt\{\d+\}(?: (?:[+-]|\\times) \\sqrt\{\d+\})*\$$/.test(question))
+  if (
+    /^What is the (?:square|cube) root of \$[\d,]+\$\?$|^\$\\sqrt\{\d+\}(?: (?:[+-]|\\times) \\sqrt\{\d+\})*\$$/.test(
+      question,
+    )
+  ) {
     return { two: true, five: !/ [+-] /.test(question), isClear: true };
+  }
   if (/What is the (?:largest|smallest) prime factor/.test(question)) return { two: true, five: false, isClear: true };
   const [, divisor] = /-digit number \$[\d\\, ]*n\$.* divisible by \$?(\d+)/.exec(question) ?? [];
   if (divisor) return { two: +divisor % 2 === 0, five: false, isClear: true };
-  const [, by] = /remainder of \$[\d,]+ \\div (\d+)\$|^What is \$[\d,]+ \\pmod (\d+)\$/.exec(question)?.filter(Boolean) ?? [];
+  const [, by] =
+    /remainder of \$[\d,]+ \\div (\d+)\$|^What is \$[\d,]+ \\pmod (\d+)\$/.exec(question)?.filter(Boolean) ?? [];
   if (by) return { two: +by % 2 === 0, five: +by % 5 === 0, isClear: true };
-  if (/(?:What is (?:the|their) |\\text\{)(?:LCM|least common multiple)\b(?!.*(?:times|minus|plus))/.test(question))
+  if (/(?:What is (?:the|their) |\\text\{)(?:LCM|least common multiple)\b(?!.*(?:times|minus|plus))/.test(question)) {
     return { two: true, five: true, isClear: true };
-  if (/(?:What is (?:the|their) |\\text\{)(?:GC[DF]|greatest common (?:divisor|factor))\b(?!.*(?:times|minus|plus))/.test(question)) {
+  }
+  if (
+    /(?:What is (?:the|their) |\\text\{)(?:GC[DF]|greatest common (?:divisor|factor))\b(?!.*(?:times|minus|plus))/.test(
+      question,
+    )
+  ) {
     const numbers = numbersIn(question);
     return { two: numbers.some((n) => n % 2 > 0), five: numbers.some((n) => n % 5 > 0), isClear: true };
   }
@@ -97,7 +112,8 @@ export const evidentFrom = (
 ): Evident => {
   // Nobody sees that a sum is even when its numbers are spread over a drawing.
   if (figure && steps?.some(({ math }) => math.some((line) => / [+-] /.test(line)))) return UNKNOWN;
-  return fromCalculation(question) ?? (isWhole ? fromWords(question) ?? fromSteps(question, steps ?? [], answer) : UNKNOWN);
+  return fromCalculation(question) ??
+    (isWhole ? fromWords(question) ?? fromSteps(question, steps ?? [], answer) : UNKNOWN);
 };
 
 export const agrees = ({ two, five }: Evident, choice: number, answer: number) =>

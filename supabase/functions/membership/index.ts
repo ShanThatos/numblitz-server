@@ -13,9 +13,7 @@ Deno.serve(
   createHandler(
     createStore(url, readSecretKey()),
     stripeKey ? createStripe(stripeKey) : null,
-    issuer && id && secret
-      ? createApple({ app: "com.shanthatos.numblitz", issuer, id, secret })
-      : null,
+    issuer && id && secret ? createApple({ app: "com.shanthatos.numblitz", issuer, id, secret }) : null,
     `${url}/functions/v1/membership/stripe`,
   ),
 );

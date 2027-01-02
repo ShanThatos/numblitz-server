@@ -38,8 +38,7 @@ export interface Scope {
 }
 type Compiled = (scope: Scope) => Value;
 
-export const newVars = (parent: Record<string, Value> | null = null) =>
-  Object.create(parent) as Record<string, Value>;
+export const newVars = (parent: Record<string, Value> | null = null) => Object.create(parent) as Record<string, Value>;
 
 const hashKey = (v: Value): string => {
   if (typeof v === "string") return `s${v}`;
@@ -49,11 +48,9 @@ const hashKey = (v: Value): string => {
   throw new Error("this value cannot be a dictionary key");
 };
 
-const isIterator = (v: Value): v is IterableIterator<Value> =>
-  typeof v === "object" && v !== null && "next" in v;
+const isIterator = (v: Value): v is IterableIterator<Value> => typeof v === "object" && v !== null && "next" in v;
 
-export const isList = (v: Value) =>
-  Array.isArray(v) || v instanceof Tuple || isIterator(v);
+export const isList = (v: Value) => Array.isArray(v) || v instanceof Tuple || isIterator(v);
 
 export const iterate = (v: Value): Iterable<Value> => {
   if (Array.isArray(v) || typeof v === "string") return v;
@@ -92,8 +89,9 @@ const compare = (a: Value, b: Value): number => {
   if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
   if (a instanceof Tuple && b instanceof Tuple) return compare(a.items, b.items);
   if (Array.isArray(a) && Array.isArray(b)) {
-    for (let i = 0; i < Math.min(a.length, b.length); i++)
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
       if (!equal(a[i], b[i])) return compare(a[i], b[i]);
+    }
     return a.length - b.length;
   }
   return asNum(a).cmp(asNum(b));
@@ -143,9 +141,7 @@ const binary = (op: string, a: Value, b: Value): Value => {
   if (op === "*" && (typeof a === "string" || Array.isArray(a))) {
     const times = Math.max(0, asNum(b).toInt());
     if (times * a.length > 10000) throw new Error("result is too long");
-    return typeof a === "string"
-      ? a.repeat(times)
-      : Array.from({ length: times }, () => a as Value[]).flat();
+    return typeof a === "string" ? a.repeat(times) : Array.from({ length: times }, () => a as Value[]).flat();
   }
   const x = asNum(a);
   const y = asNum(b);
@@ -175,22 +171,20 @@ const slice = (list: Value, start?: Value, end?: Value): Value => {
   throw new Error("only a list or text can be cut");
 };
 
-const everyNum = (test: (x: Num) => boolean): Func => (args) =>
-  args.every((x) => test(asNum(x)));
+const everyNum = (test: (x: Num) => boolean): Func => (args) => args.every((x) => test(asNum(x)));
 
 const startStopStep = (args: Value[]): [Num, Num, Num] => {
   const [a, b, c] = args.map(asNum);
   if (args.length < 1 || args.length > 3) throw new Error("expected 1 to 3 numbers");
-  return args.length === 1
-    ? [new Num(0), a, new Num(1)]
-    : [a, b, c ?? new Num(1)];
+  return args.length === 1 ? [new Num(0), a, new Num(1)] : [a, b, c ?? new Num(1)];
 };
 
 function* range(args: Value[]): IterableIterator<Value> {
   const [start, stop, step] = startStopStep(args);
   const up = start.cmp(stop) < 0;
-  if (step.num === 0n || (up !== step.num > 0n && start.cmp(stop) !== 0))
+  if (step.num === 0n || (up !== step.num > 0n && start.cmp(stop) !== 0)) {
     throw new Error("range never ends");
+  }
   for (let x = start; up ? x.cmp(stop) < 0 : x.cmp(stop) > 0; x = x.add(step)) yield x;
 }
 
@@ -203,8 +197,19 @@ const isPrime = (v: Num) => {
 };
 
 const ROMAN: [number, string][] = [
-  [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"],
-  [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"],
+  [1000, "M"],
+  [900, "CM"],
+  [500, "D"],
+  [400, "CD"],
+  [100, "C"],
+  [90, "XC"],
+  [50, "L"],
+  [40, "XL"],
+  [10, "X"],
+  [9, "IX"],
+  [5, "V"],
+  [4, "IV"],
+  [1, "I"],
 ];
 
 const best = (args: Value[], sign: number) => {
@@ -223,9 +228,7 @@ const BUILTINS: Record<string, Func> = {
     const [start, stop, step] = startStopStep(args).map((x) => x.floor());
     if (step === 0n) throw new Error("rand step cannot be 0");
     const gap = stop - start;
-    const count = gap > 0n === step > 0n && gap !== 0n
-      ? (gap + step - (step > 0n ? 1n : -1n)) / step
-      : 0n;
+    const count = gap > 0n === step > 0n && gap !== 0n ? (gap + step - (step > 0n ? 1n : -1n)) / step : 0n;
     if (count <= 0n) throw new Error("rand has nothing to choose from");
     return new Num(start + step * BigInt(random(Number(count))));
   },
@@ -256,30 +259,31 @@ const BUILTINS: Record<string, Func> = {
   is_improper: everyNum((x) => x.isImproper),
   is_repeating: everyNum((x) => x.isRepeating),
   is_prime: everyNum(isPrime),
-  gcd: (args) =>
-    reduceNums(args, (a, b) => new Num(gcdBig(a.num, b.num), lcmBig(a.den, b.den))),
-  lcm: (args) =>
-    reduceNums(args, (a, b) => new Num(lcmBig(a.num, b.num), gcdBig(a.den, b.den))),
+  gcd: (args) => reduceNums(args, (a, b) => new Num(gcdBig(a.num, b.num), lcmBig(a.den, b.den))),
+  lcm: (args) => reduceNums(args, (a, b) => new Num(lcmBig(a.num, b.num), gcdBig(a.den, b.den))),
   a2r: ([v]) => {
     let n = asNum(v).toInt();
     if (n < 1 || n > 3999) throw new Error("roman numerals go from 1 to 3999");
     let out = "";
-    for (const [value, letters] of ROMAN)
+    for (const [value, letters] of ROMAN) {
       while (n >= value) {
         out += letters;
         n -= value;
       }
+    }
     return out;
   },
   convert_base: (args) => {
-    if (args.length < 2 || args.length > 3)
+    if (args.length < 2 || args.length > 3) {
       throw new Error("convert_base needs a number and one or two bases");
+    }
     const bases = args.slice(1).map((x) => asNum(x).toInt());
     const to = bases[bases.length - 1];
     const from = bases.length === 2 ? bases[0] : 10;
     if ([from, to].some((b) => b < 2 || b > 10)) throw new Error("bases go from 2 to 10");
-    if (from !== 10 && typeof args[0] !== "string")
+    if (from !== 10 && typeof args[0] !== "string") {
       throw new Error("numbers in another base must be text");
+    }
     const text = show(args[0]);
     if (!/^-?\d+$/.test(text)) throw new Error("convert_base needs a whole number");
     let n = 0n;
@@ -361,8 +365,7 @@ const TOKEN =
   /\s*(?:(\d[\d_]*(?:\.\d+)?|\.\d+)|(f?)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|([A-Za-z_]\w*)|(\*\*|\/\/|==|!=|<=|>=|[-+*\/%<>()[\]{},:.]))/y;
 
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", "'": "'", '"': '"' };
-const unescape = (s: string) =>
-  s.replace(/\\(.)/gs, (all, c: string) => ESCAPES[c] ?? all);
+const unescape = (s: string) => s.replace(/\\(.)/gs, (all, c: string) => ESCAPES[c] ?? all);
 
 const tokenize = (source: string): Token[] => {
   const tokens: Token[] = [];
@@ -373,9 +376,9 @@ const tokenize = (source: string): Token[] => {
     const m = TOKEN.exec(text);
     if (!m) throw new Error(`cannot read "${text.slice(at, at + 20)}"`);
     if (m[1]) tokens.push({ type: "num", text: m[1].replace(/_/g, "") });
-    else if (m[3])
+    else if (m[3]) {
       tokens.push({ type: m[2] ? "fstr" : "str", text: unescape(m[3].slice(1, -1)) });
-    else if (m[4]) tokens.push({ type: "name", text: m[4] });
+    } else if (m[4]) tokens.push({ type: "name", text: m[4] });
     else tokens.push({ type: "op", text: m[5] });
   }
   tokens.push({ type: "end", text: "" });
@@ -482,8 +485,9 @@ class Parser {
   private comparison(): Compiled {
     const first = this.arithmetic(0);
     const rest: { op: (a: Value, b: Value) => boolean; value: Compiled }[] = [];
-    for (let op = this.comparisonOp(); op; op = this.comparisonOp())
+    for (let op = this.comparisonOp(); op; op = this.comparisonOp()) {
       rest.push({ op, value: this.arithmetic(0) });
+    }
     if (!rest.length) return first;
     return (s) => {
       let left = first(s);
@@ -580,9 +584,10 @@ class Parser {
     }
     return (s) => {
       const out: Value[] = [];
-      for (const { spread, value } of parts)
+      for (const { spread, value } of parts) {
         if (spread) out.push(...iterate(value(s)));
         else out.push(value(s));
+      }
       return out;
     };
   }
@@ -695,10 +700,9 @@ class Parser {
   }
 }
 
-export const compileExpression = (source: string): Compiled =>
-  new Parser(source).parse();
+export const compileExpression = (source: string): Compiled => new Parser(source).parse();
 
-export const compileTemplate = (source: string): ((s: Scope) => string) => {
+export const compileTemplate = (source: string): (s: Scope) => string => {
   const parts: (string | ((s: Scope) => string))[] = [];
   let i = 0;
   while (i < source.length) {

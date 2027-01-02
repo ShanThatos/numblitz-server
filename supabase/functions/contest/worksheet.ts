@@ -15,9 +15,7 @@ export interface Topic {
 export const readTopics = (value: unknown, most = MOST_PROBLEMS): Topic[] | null => {
   if (!Array.isArray(value) || !value.length || value.length > MOST_TOPICS) return null;
   const topics = value.map((x): Topic => ({ name: x?.name, count: x?.count }));
-  const isFine = topics.every(({ name, count }) =>
-    typeof name === "string" && Number.isInteger(count) && count > 0
-  );
+  const isFine = topics.every(({ name, count }) => typeof name === "string" && Number.isInteger(count) && count > 0);
   const total = topics.reduce((sum, { count }) => sum + count, 0);
   const isOnce = new Set(topics.map(({ name }) => name)).size === topics.length;
   return isFine && isOnce && total <= most ? topics : null;

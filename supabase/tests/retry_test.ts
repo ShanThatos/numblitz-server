@@ -4,9 +4,7 @@ import { retry } from "../functions/problems/retry.ts";
 const failing = (failures: number) => {
   const state = { tries: 0 };
   const attempt = () =>
-    ++state.tries <= failures
-      ? Promise.reject(new Error(`failure ${state.tries}`))
-      : Promise.resolve("tricks");
+    ++state.tries <= failures ? Promise.reject(new Error(`failure ${state.tries}`)) : Promise.resolve("tricks");
   return { state, attempt };
 };
 

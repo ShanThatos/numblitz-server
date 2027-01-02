@@ -5,7 +5,8 @@ import { type LevelRow, makersOf } from "../functions/problems/level.ts";
 import { secureRandomInt } from "../functions/problems/random.ts";
 
 const trick = (name: string, code: string): Trick => ({ name, code, format: "auto", units: "", rtl: false });
-const times = (n: number) => `@var a = rand(10, 999)
+const times = (n: number) =>
+  `@var a = rand(10, 999)
 @question ${n} \\times {a}
 @answer {a * ${n}}`;
 const TRICKS = new Map(
@@ -33,7 +34,8 @@ const ROWS = [
   row("middle_only", "", {}),
 ];
 const makers = (rows: LevelRow[]) => makersOf(TRICKS, "topic", true, rows);
-const short = (rows: LevelRow[]) => makers(rows).map(({ name, rules, chance }) => [name, rules?.replace("@condition ", ""), chance]);
+const short = (rows: LevelRow[]) =>
+  makers(rows).map(({ name, rules, chance }) => [name, rules?.replace("@condition ", ""), chance]);
 
 Deno.test("asks elementary school what its tests ask, easy problems more often", () => {
   same(short(ROWS), [["easy", "a < 100", 800], ["easy", "a > 99", 200], ["hard", "a < 100", 500]]);

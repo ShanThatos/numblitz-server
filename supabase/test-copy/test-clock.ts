@@ -85,8 +85,9 @@ const pass = async (user: string, days: number) => {
 Deno.serve(async (request) => {
   try {
     const user = await userId(request);
-    if (!user || request.method !== "POST")
+    if (!user || request.method !== "POST") {
       return Response.json({ error: "Sign in first" }, { status: 401 });
+    }
     const body = await request.json();
     if (body.do === "start") return Response.json(await start(user));
     if (body.do === "card") return Response.json(await setCard(user, body.works === true));
