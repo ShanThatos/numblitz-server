@@ -508,8 +508,6 @@ export function* savedNumbers(trick: Trick, made: Made, text: Names): IterableIt
 
 export const hasFigure = ({ code }: Trick) => /^\s*@draw\s/m.test(code);
 
-export const hasWays = ({ code }: Trick) => compile(code).reads.length > 0;
-
 export const solveFrom = (
   trick: Trick,
   readings: Iterable<Names>,

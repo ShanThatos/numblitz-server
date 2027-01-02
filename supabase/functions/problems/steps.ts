@@ -1,5 +1,4 @@
 import {
-  hasWays,
   type Made,
   type Names,
   partsOf,
@@ -92,18 +91,7 @@ export const methodsOf = (
   tricks: Map<string, Trick>,
   name: string,
   title?: string,
-): Methods => ({
-  title,
-  parts: [...new Set(partsOf(tricks, name))].filter((part) => {
-    try {
-      return hasWays(part);
-    } catch (error) {
-      // One broken trick must not cost the others their steps.
-      console.error(`${part.name}: can't read its code`, error);
-      return false;
-    }
-  }),
-});
+): Methods => ({ title, parts: [...new Set(partsOf(tricks, name))] });
 
 export const trySolve = (
   methods: Methods | undefined,
