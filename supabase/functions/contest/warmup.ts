@@ -90,6 +90,16 @@ const longSum =
     ], between);
     return [terms.map(([text]) => text).join(" + "), terms.reduce((sum, [, n]) => sum + n, 0)];
   };
+const productsApart: Kind = (between) => {
+  const [a, b, c, d] = [between(18, 39), between(12, 29), between(6, 17), between(4, 11)];
+  return [`${a} \\times ${b} - ${c} \\times ${d}`, a * b - c * d];
+};
+const bracketsTimes: Kind = (between) => {
+  const [a, b, c, d] = [between(13, 48), between(7, 29), between(6, 19), between(11, 89)];
+  return between(0, 1)
+    ? [`(${a} + ${b}) \\times ${c} - ${d}`, (a + b) * c - d]
+    : [`${d} + ${c} \\times (${a + b} - ${b})`, d + c * a];
+};
 const byOneDigit = (low: number, high: number): Kind => (between) => {
   const [a, b] = [between(low, high), between(3, 9)];
   return [`${a} \\times ${b}`, a * b];
@@ -134,12 +144,20 @@ const fractionsAlike: Kind = (between) => {
   return /\{[2-4]\}\$?$/.test(answer) ? fractionsAlike(between) : [question, answer];
 };
 
+/** A place, or the first and last one that it can be. */
+type Place = number | [from: number, to: number];
+
 /** Each group of places gets some of its kinds, in a new order every time. */
-const PLACES: Record<TestKind, [number[], Kind[]][]> = {
+const PLACES: Record<TestKind, [Place[], Kind[]][]> = {
   elementary: [
     [[1, 2, 3], [sum(21, 89), difference(17, 48), threeNumbers, timesTable, byTen]],
     [[4, 5, 6], [byOneDigit(12, 98), divided(21, 89), byTens, chain(11, 29)]],
-    [[8], [divided(102, 309), byOneDigit(102, 309), difference(187, 489), toThousands]],
+    [[[7, 8]], [
+      divided(102, 309),
+      byOneDigit(102, 309),
+      difference(187, 489),
+      toThousands,
+    ]],
   ],
   middle: [
     [[1, 2], [sum(385, 2987), difference(187, 989), belowZero, twoTaken, chain(112, 589)]],
@@ -147,9 +165,20 @@ const PLACES: Record<TestKind, [number[], Kind[]][]> = {
   ],
   elementary_math: [
     [[1, 2], [timesTable, sum(285, 2987), difference(187, 989), fiveNumbers]],
-    [[3, 4], [byOneDigit(102, 489), divided(102, 309), threeFactors, sum(1285, 8987), twoTaken]],
-    [[6], [decimalSum, fractionsAlike]],
-    [[13], [longSum(4, 2, 2, 24), longSum(3, 3, 2, 24), byTwoDigits, difference(1187, 4989)]],
+    [[3, 4], [
+      byOneDigit(102, 489),
+      divided(102, 309),
+      threeFactors,
+      sum(1285, 8987),
+      twoTaken,
+    ]],
+    [[[5, 11]], [decimalSum, fractionsAlike]],
+    [[[12, 18]], [
+      longSum(2, 2, 3, 24),
+      longSum(2, 1, 4, 24),
+      byTwoDigits,
+      difference(1187, 4989),
+    ]],
   ],
   math: [
     [[1, 2, 3, 4], [
@@ -157,9 +186,13 @@ const PLACES: Record<TestKind, [number[], Kind[]][]> = {
       difference(1187, 4989),
       longProduct,
       longQuotient,
-      longSum(3, 3, 2, 24),
+      longSum(2, 2, 6, 29),
+      productsApart,
+      bracketsTimes,
+      twoTaken,
+      chain(312, 1489),
     ]],
-    [[6, 9], [decimalSum, decimalProduct]],
+    [[[5, 8], [9, 14]], [decimalSum, decimalProduct]],
   ],
 };
 
@@ -178,7 +211,10 @@ export const makeWarmups = (test: TestKind, random: RandomInt): [number, Questio
   const between: Between = (low, high) => low + random(high - low + 1);
   return PLACES[test].flatMap(([places, kinds]) => {
     const order = shuffle(kinds, between);
-    return places.map((place, i): [number, Kind] => [place, order[i]]);
+    return places.map((place, i): [number, Kind] => [
+      typeof place === "number" ? place : between(...place),
+      order[i],
+    ]);
   }).map(([place, kind]) => {
     const [question, answer] = kind(between);
     return [place, {

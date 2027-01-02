@@ -55,7 +55,6 @@ import {
   type Level,
   MATH_LENGTH,
   type Question,
-  RECENT_TESTS,
   TEST_LENGTH,
   type TestKind,
   type Version,
@@ -399,8 +398,6 @@ export interface Store extends ParentStore {
   /** What the account made to print, newest first. */
   printsOf(user: string): Promise<PrintSummary[]>;
   print(id: string): Promise<Print | null>;
-  /** The questions of an account's latest tests of this kind, newest first. */
-  recentPrints(user: string, test: Pick<PrintedTest, "subject" | "level">, count: number): Promise<Question[][]>;
   /** What the latest tests made after this time ask, whoever made them. Worksheets don't count. */
   printedQuestions(since: string): Promise<Question[]>;
   printFile(id: string, file: PrintFile): Promise<string | null>;
@@ -570,12 +567,11 @@ const isVisible = ({ hidden, testers }: Contest, user: string | null) =>
 export const buildClear = (
   versions: Version[],
   kind: TestKind,
-  recent: Question[][],
   secret: Question[],
   avoided: Question[],
   steps?: Map<string, Methods>,
 ) => {
-  const build = (old: Question[]) => buildTest(versions, kind, recent, old, secureRandomInt, steps);
+  const build = (old: Question[]) => buildTest(versions, kind, old, secureRandomInt, steps);
   try {
     return build([...secret, ...avoided]);
   } catch (error) {
@@ -583,6 +579,9 @@ export const buildClear = (
     return build(secret);
   }
 };
+
+/** A new competition asks no question of this many before it. */
+const RECENT_TESTS = 4;
 
 /** Without a way to send mail, nobody can register or sign in with a code. */
 export const createHandler = (
@@ -684,7 +683,10 @@ export const createHandler = (
       // A whole class may have seen these, with their answers.
       store.printedQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
     ]);
-    await store.saveQuestions(id, buildClear(versions, kind, recent, [], printed, steps));
+    await store.saveQuestions(
+      id,
+      buildClear(versions, kind, [], [...recent.flat(), ...printed], steps),
+    );
     return { made: true };
   };
 
@@ -1075,9 +1077,8 @@ export const createHandler = (
       store.secretQuestions(new Date(now()).toISOString()),
       isMath ? methods() : undefined,
     ]);
-    const recent = tests.slice(0, RECENT_TESTS).map(({ questions }) => questions);
     const drawn = canDraw(figures) ? versions : withoutFigures(versions);
-    const questions = buildTest(drawn, kind, recent, secret, secureRandomInt, steps);
+    const questions = buildTest(drawn, kind, secret, secureRandomInt, steps);
     const { id: student_id, grade } = student;
     const entry = (await store.addEntry({ contest_id: null, subject, student_id, questions, grade })) ??
       // Two taps at once: the first one made the test.
@@ -1197,15 +1198,14 @@ export const createHandler = (
     const { level } = body;
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
     const kind = kindOf(subject, level);
-    const [versions, steps, recent, secret, old] = await Promise.all([
+    const [versions, steps, secret, old] = await Promise.all([
       store.versions(kind),
       isMath ? methods() : undefined,
-      store.recentPrints(user, { subject, level }, RECENT_TESTS),
       store.secretQuestions(new Date(now()).toISOString()),
       store.secretQuestions(new Date(now() - PRINT_REST_MS).toISOString()),
     ]);
     const drawn = canDraw(body.figures) ? versions : withoutFigures(versions);
-    const questions = buildClear(drawn, kind, recent, secret, old, steps);
+    const questions = buildClear(drawn, kind, secret, old, steps);
     return { account_id: user, subject, level, questions };
   };
 
