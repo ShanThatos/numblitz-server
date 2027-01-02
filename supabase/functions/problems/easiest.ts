@@ -15,7 +15,19 @@ export interface ScoredWay extends Way {
 const LEAST_SPECIFIC = 3;
 const OWN_TOPIC_BONUS = 1;
 
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+
+/** Some topics read 8/12 as 2/3 and 17/6 as 2 5/6, and then explain another problem than the one asked. */
+const changesFractions = (question: string, { steps }: Solution) => {
+  const text = steps.flatMap(({ math }) => math).join(" ");
+  return [...question.matchAll(/(?<!\d)\\d?frac\{(\d+)\}\{(\d+)\}/g)].some(([fraction, top, bottom]) => {
+    const mixed = `${Math.floor(+top / +bottom)}\\frac{${+top % +bottom}}{${bottom}}`;
+    return gcd(+top, +bottom) > 1 && !text.includes(fraction) || +top > +bottom && text.includes(mixed);
+  });
+};
+
 const logError = (name: string, error: unknown) => console.error(`${name}: a search rule failed`, error);
+
 export const createComparison = (
   methods: Map<string, Methods>,
   topics: SearchableTrick[],
@@ -30,7 +42,7 @@ export const createComparison = (
     const ways = [...ranks].filter(([topic]) => topic !== ownTopic).flatMap(([topic, rank]): ScoredWay[] => {
       const its = methods.get(topic);
       const [solution] = trySolve(its, { ...problem, made: undefined }, test) ?? [];
-      if (!solution || solution.name !== its?.title) return [];
+      if (!solution || solution.name !== its?.title || changesFractions(problem.question, solution)) return [];
       const effort = priceOf(solution);
       return effort === null ? [] : [{ topic, rank, effort, cost: effort + rank, solutions: [solution] }];
     });
@@ -57,7 +69,7 @@ export const createComparison = (
     const effort = Math.min(...efforts);
     return [
       { ...own, rank: ownRank, effort, cost: effort + ownRank - OWN_TOPIC_BONUS },
-      ...ways.sort((a, b) => a.cost - b.cost),
+      ...ways.filter((way) => way.effort <= effort).sort((a, b) => a.cost - b.cost),
     ];
   };
 
