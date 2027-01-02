@@ -21,7 +21,7 @@ import { isLockedFor } from "./lock.ts";
 import { secureRandomInt } from "./random.ts";
 import { retry } from "./retry.ts";
 import { search, type SearchableTrick, type SearchRule } from "./search.ts";
-import { methodsOf, sendSolutions, type Solved, trySolve } from "./steps.ts";
+import { methodsOf, type Solved, trySolve } from "./steps.ts";
 
 const MAX_AMOUNT = 50;
 const MAX_TEXT = 1000;
@@ -154,10 +154,10 @@ const steps = async (request: Request) => {
     const isShown = shown?.hidden === false;
     if (isShown && isEstimate(shown)) {
       const title = titles.get(trick);
-      return reply(sendSolutions(problems.map((problem) => solveQuizEstimate(problem, title))));
+      return reply({ solutions: problems.map((problem) => solveQuizEstimate(problem, title)) });
     }
     const methods = isShown ? methodsOf(tricks, trick, titles.get(trick)) : undefined;
-    return reply(sendSolutions(problems.map((problem) => trySolve(methods, onlyShown(problem, tricks)))));
+    return reply({ solutions: problems.map((problem) => trySolve(methods, onlyShown(problem, tricks))) });
   } catch (error) {
     console.error("steps", error);
     return reply({ detail: "Internal Server Error" }, 500);

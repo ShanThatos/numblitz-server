@@ -2,7 +2,7 @@
 
 The problem engines behind [NumBlitz](https://numblitz.app), a mental math practice app. They run a small language, designed for this project, which describes a math trick in a few lines and produces endless problems that fit it.
 
-![Trick editor with a six-line trick, a live preview of generated problems and an explanation editor](docs/trick-editor.png)
+![Trick editor with a six-line trick and a live preview of generated problems](docs/trick-editor.png)
 
 *The trick editor, showing a made-up trick from this repo's tests. Problems below the code update as you type.*
 
@@ -92,9 +92,9 @@ python -m pytest
 deno test --allow-run --allow-env supabase/tests   # the TypeScript engine; needs Deno
 ```
 
-To run the server and trick editor, set `ENVIRONMENT=dev`, `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` for a Supabase project of your own with the `mathgen_models` and `mathgen_categories` tables. Then run `python launch.py`.
+To run the server and trick editor, set `ENVIRONMENT=dev`, `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` for a Supabase project of your own with the `mathgen_models` table. Then run `python launch.py`.
 
-**Built with** Python, FastAPI, Pydantic and Supabase. The editor uses HTMX, Tailwind CSS, Monaco, KaTeX and Quill.
+**Built with** Python, FastAPI, Pydantic and Supabase. The editor uses HTMX, Tailwind CSS, Monaco and KaTeX.
 
 ## Credits
 

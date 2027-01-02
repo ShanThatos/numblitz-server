@@ -7,8 +7,7 @@
 // - Parts of a trick that elementary tests never ask stay out.
 // - Where tests don't ask what the quiz asks, the column `elementary_quiz` has its place instead. It
 //   also wins over the tests' places. Tests ignore it.
-// Middle school gets everything that a trick has, and so does whoever doesn't say a level, such as
-// older iPhone apps.
+// Middle school gets everything that a trick has, and so does whoever doesn't say a level.
 
 import { hasFigure, partsOf, type Trick } from "./generator.ts";
 

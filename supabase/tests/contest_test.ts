@@ -910,12 +910,6 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     contests: () => Promise.resolve([contest, ...others]),
     studentOf: (user) =>
       Promise.resolve(structuredClone(students.find((x) => x.account_id === user) ?? null)),
-    addStudent: (values) => {
-      if (students.some((x) => x.account_id === values.account_id)) return Promise.resolve(null);
-      const added = { ...values, id: id(20 + students.length) };
-      students.push(added);
-      return Promise.resolve(added);
-    },
     saveStudent: (user, { name, grade }) => {
       names.set(user, { name, grade });
       Object.assign(students.find((x) => x.account_id === user) ?? {}, { name, grade });
@@ -935,7 +929,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     signIn: (email) => {
       const account = accounts.get(email) ?? email.split("@")[0];
       accounts.set(email, account);
-      return Promise.resolve({ account, token: `sign in ${account}` });
+      return Promise.resolve(`sign in ${account}`);
     },
     addCode: (code) => Promise.resolve(void codes.unshift({ ...code, tries: 0 })),
     code: (id) => find(codes, id),
@@ -1153,11 +1147,11 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
     },
     () => time,
   );
-  const call = async (user: string | null, path: string, body?: unknown, app?: string) => {
+  const call = async (user: string | null, path: string, body?: unknown) => {
     const response = await handle(
       new Request(`https://x.test/functions/v1/contest${path}`, {
         method: body ? "POST" : "GET",
-        headers: { ...(user && { Authorization: user }), ...(app && { "X-NumBlitz-App": app }) },
+        headers: { ...(user && { Authorization: user }) },
         body: body ? JSON.stringify(body) : undefined,
       }),
     );
@@ -1220,14 +1214,14 @@ Deno.test("runs a contest from start to ranking", async () => {
   const entry = started.body.entry;
   same((await call("ann", `/review?entry=${entry}`)).status, 409);
   wait(60_000);
-  same((await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 5) })).status, 200);
+  same((await call("ann", "/save", { entry, changes: { ...rightAnswers(entries[0], 5) } })).status, 200);
   const again = await start("ann");
   same([again.body.entry, again.body.milliseconds_left], [entry, 540_000]);
   same(again.body.answers.length, 5);
 
-  same((await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 9) })).status, 200);
+  same((await call("ann", "/finish", { entry, changes: { ...rightAnswers(entries[0], 9) } })).status, 200);
   // A second try can't improve the score.
-  await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 80) });
+  await call("ann", "/finish", { entry, changes: { ...rightAnswers(entries[0], 80) } });
   // Others may still take the same test, so all but the score waits for the results.
   same((await call("ann", `/review?entry=${entry}`)).body, {
     contest: id(1),
@@ -1241,7 +1235,7 @@ Deno.test("runs a contest from start to ranking", async () => {
 
   // Bob leaves his test open. The answers saved in time still count.
   const other = (await start("bob")).body.entry;
-  await call("bob", "/save", { entry: other, answers: rightAnswers(entries[1], 12) });
+  await call("bob", "/save", { entry: other, changes: { ...rightAnswers(entries[1], 12) } });
   same((await call("ann", `/ranking?contest=${id(1)}`)).status, 403);
   wait(38 * HOUR);
   const review = (await call("ann", `/review?entry=${entry}`)).body;
@@ -1249,7 +1243,7 @@ Deno.test("runs a contest from start to ranking", async () => {
   same([review.questions.length, review.tricks.length, review.answers.length], [80, 80, 9]);
   ok(review.questions[0].answer);
   // Right answers have a solution too.
-  ok(review.steps.slice(0, 9).some((steps: unknown) => steps));
+  ok(review.solutions.slice(0, 9).some((ways: unknown) => ways));
   same((await call("ann", `/ranking?contest=${id(1)}`)).body.entries, [
     { name: "Leo", grade: 5, score: 60, missed: 0, you: false },
     { name: "Maya P.", grade: 5, score: 45, missed: 0, you: true },
@@ -1263,15 +1257,13 @@ Deno.test("works out every question, but only once results are out", async () =>
     const { questions } = entries[0];
     // The last answer is right, and all others are skipped.
     const last = questions.findLastIndex(({ name }) => name.startsWith("trick_"));
-    const answers = questions.slice(0, last + 1).map(({ answer }, i) => (i === last ? answer : ""));
-    await call("ann", "/finish", { entry, answers });
+    await call("ann", "/finish", { entry, changes: { [last]: questions[last].answer } });
     const early = (await call("ann", `/review?entry=${entry}`)).body;
-    same([early.steps, early.solutions, early.seconds, early.time], [undefined, undefined, undefined, undefined]);
+    same([early.solutions, early.seconds, early.time], [undefined, undefined, undefined]);
     wait(38 * HOUR);
-    const { steps, solutions, out } = (await call("ann", `/review?entry=${entry}`)).body;
-    same([out, steps.length], [true, 80]);
-    // Older apps read only the steps.
-    same(solutions.map((x: Solution[] | null) => x?.[0].steps ?? null), steps);
+    const { solutions, out } = (await call("ann", `/review?entry=${entry}`)).body;
+    same([out, solutions.length], [true, 80]);
+    const steps = solutions.map((x: Solution[] | null) => x?.[0].steps ?? null);
     for (const [i, { name, question, exact }] of questions.entries()) {
       // These need nothing from the database, and plain ones have no steps.
       if (name === "warmup" || exact !== undefined) {
@@ -1302,7 +1294,7 @@ Deno.test("keeps the numbers of a problem on the server, for its steps", async (
   same(again.questions, questions);
   for (const question of again.questions)
     same(Object.keys(question), ["question", "choices", "format", "units", "rtl", "any_form", "estimate"]);
-  await call("ann", "/finish", { entry, answers: [] });
+  await call("ann", "/finish", { entry, changes: {} });
   wait(38 * HOUR);
   const review = (await call("ann", `/review?entry=${entry}`)).body;
   same(review.questions.length, 80);
@@ -1321,17 +1313,17 @@ Deno.test("gives everyone the same questions", async () => {
 Deno.test("doesn't count answers sent after time is up", async () => {
   const { call, entries, start, wait } = setUp();
   const { entry } = (await start("ann")).body;
-  await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 2) });
+  await call("ann", "/save", { entry, changes: { ...rightAnswers(entries[0], 2) } });
   wait(600_000 + 11_000);
-  same((await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 80) })).status, 409);
-  await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 80) });
+  same((await call("ann", "/save", { entry, changes: { ...rightAnswers(entries[0], 80) } })).status, 409);
+  await call("ann", "/finish", { entry, changes: { ...rightAnswers(entries[0], 80) } });
   same(entries[0].score, 10);
 });
 
 Deno.test("grades a test that was left open once its time is over", async () => {
   const { call, entries, start, wait } = setUp();
   const { entry } = (await start("ann")).body;
-  await call("ann", "/save", { entry, answers: rightAnswers(entries[0], 4) });
+  await call("ann", "/save", { entry, changes: { ...rightAnswers(entries[0], 4) } });
   const listed = async () => (await call("ann", "")).body.contests[0].entry;
   wait(600_000);
   same(await listed(), { id: entry, finished: false, score: null });
@@ -1375,24 +1367,13 @@ Deno.test("keeps the answers of two devices", async () => {
   same((await call("ann", "/save", { entry, changes: { 5: right[5] } })).status, 409);
 });
 
-Deno.test("still takes all answers in order, from a page that was open before", async () => {
-  const { call, entries, start } = setUp();
-  const { entry } = (await start("ann")).body;
-  const right = rightAnswers(entries[0], 5);
-  await call("ann", "/save", { entry, answers: [right[0], "$$", right[2]] });
-  await call("ann", "/save", { entry, answers: [right[0]] });
-  same(entries[0].answers, [right[0], "", right[2]]);
-  await call("ann", "/finish", { entry, answers: right });
-  same([entries[0].answers.length, entries[0].score], [5, 25]);
-});
-
 Deno.test("keeps people out of what isn't theirs", async () => {
   const { call, start } = setUp();
   same((await call(null, `/ranking?contest=${id(1)}`)).status, 401);
   same((await start("cat")).status, 403);
   const { entry } = (await start("ann")).body;
   for (const path of ["/save", "/finish"])
-    same((await call("bob", path, { entry, answers: [] })).status, 404);
+    same((await call("bob", path, { entry, changes: {} })).status, 404);
   same((await call("bob", `/review?entry=${entry}`)).status, 404);
 });
 
@@ -1404,7 +1385,7 @@ Deno.test("lists tournaments with the account's own test", async () => {
   const { entry } = (await start("ann")).body;
   same((await listed("ann"))[0].entry, { id: entry, finished: false, score: null });
   same((await listed("bob"))[0].entry, null);
-  await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 3) });
+  await call("ann", "/finish", { entry, changes: { ...rightAnswers(entries[0], 3) } });
   same((await listed("ann"))[0].entry, { id: entry, finished: true, score: 15 });
   wait(38 * HOUR + 14 * 24 * HOUR);
   same(await listed("ann"), []);
@@ -1422,63 +1403,18 @@ Deno.test("keeps older students out of an easier test", async () => {
 
 const codeIn = (mail: Mail) => /code is (\d{6})/.exec(mail.text)![1];
 
-Deno.test("signs a student up with a code from the parent's email", async () => {
-  const { accounts, call, codes, mails, names, start, students, wait } = setUp();
-  const signUp = { name: " Mary Ann  Smith ", grade: 4, email: "Dana@Example.com" };
-  const { status, body: { id } } = await call(null, "/code", signUp);
+Deno.test("signs in only who asked for the code", async () => {
+  const { accounts, call, codes, mails } = setUp();
+  const { status, body: { id } } = await call("cat", "/code", { email: "Dana@Example.com" });
   same([status, mails[0].to], [200, "dana@example.com"]);
-  // Nothing but the code's own row before the yes, and the code isn't in it.
-  same([students.length, accounts.has("dana@example.com")], [2, false]);
-  ok(!JSON.stringify(codes).includes(codeIn(mails[0])));
-
-  const wrong = codeIn(mails[0]) === "000000" ? "000001" : "000000";
-  same((await call(null, "/enter", { id, code: wrong })).status, 422);
-  // The second time is for an answer that got lost.
-  for (let i = 0; i < 2; i++)
-    same(
-      (await call(null, "/enter", { id, code: codeIn(mails[0]) })).body,
-      { token: "sign in dana", student: "Mary Ann Smith" },
-    );
-  same((await call("dana", "")).body.student, { name: "Mary Ann Smith", grade: 4 });
-  same(names.get("dana"), { name: "Mary Ann Smith", grade: 4 });
-  same((await start("dana")).status, 200);
-  same((await call("dana", "/code", signUp)).status, 409);
-});
-
-Deno.test("keeps the account of someone who signed in before signing up", async () => {
-  const { call, mails, students } = setUp();
-  const { id } = (await call("cat", "/code", { name: "Zoe", grade: 4, email: "dana@b.co" })).body;
+  // Nothing but the code's own row, and the code isn't in it.
+  same(accounts.has("dana@example.com"), false);
   const code = codeIn(mails[0]);
+  ok(!JSON.stringify(codes).includes(code));
+  same((await call("cat", "/enter", { id, code: code === "000000" ? "000001" : "000000" })).status, 422);
   same((await call(null, "/enter", { id, code })).status, 403);
-  same((await call("cat", "/enter", { id, code })).body, { token: null, student: "Zoe" });
-  same([students[2].account_id, students[2].parent_email], ["cat", "dana@b.co"]);
-});
-
-Deno.test("takes a new family from the account's code to the parent's without a wait", async () => {
-  const { call, mails, students, wait } = setUp();
-  const email = "dana@example.com";
-  const enter = async (user: string | null, id: string) =>
-    (await call(user, "/enter", { id, code: codeIn(mails.at(-1)!) })).body;
-  const account = (await call(null, "/code", { email })).body;
-  same(await enter(null, account.id), { token: "sign in dana", student: null });
-
-  const register = () => call("dana", "/code", { name: "Zoe", grade: 4, email });
-  const { status, body } = await register();
-  same(status, 200);
-  // Each kind of code still has a minute between two.
-  same([(await register()).status, (await call(null, "/code", { email })).status], [429, 429]);
-  same([mails.length, mails[1].subject.startsWith("Parent's OK to compete")], [2, true]);
-  ok(mails[1].text.includes("The student's account itself stays"));
-  same(await enter("dana", body.id), { token: null, student: "Zoe" });
-  same([students[2].account_id, students[2].parent_email], ["dana", email]);
-
-  // Both kinds count for the day.
-  const other = { email: "x@example.com" };
-  for (let i = 0; i < 5; i++) {
-    same((await call("cat", "/code", i % 2 ? other : { ...other, name: "Al", grade: 4 })).status, 200);
-    wait(60_000);
-  }
-  same((await call(null, "/code", other)).status, 429);
+  // Whoever is signed in stays in that account. The second time is for an answer that got lost.
+  for (let i = 0; i < 2; i++) same((await call("cat", "/enter", { id, code })).body, { token: null });
 });
 
 Deno.test("signs in with a code, also for the first time", async () => {
@@ -1486,21 +1422,15 @@ Deno.test("signs in with a code, also for the first time", async () => {
   const { id } = (await call(null, "/code", { email: "ann@example.com" })).body;
   same(
     (await call(null, "/enter", { id, code: codeIn(mails[0]) })).body,
-    { token: "sign in ann", student: "Maya Patel" },
+    { token: "sign in ann" },
   );
   const first = (await call(null, "/code", { email: "new@example.com" })).body;
   same(accounts.size, 2);
   same(
     (await call(null, "/enter", { id: first.id, code: codeIn(mails[1]) })).body,
-    { token: "sign in new", student: null },
+    { token: "sign in new" },
   );
   same([accounts.size, students.length], [3, 2]);
-
-  // One student for each account: the second child isn't added.
-  const other = setUp();
-  const again = (await other.call(null, "/code", { name: "Zoe", grade: 3, email: "ann@example.com" })).body;
-  const entered = await other.call(null, "/enter", { id: again.id, code: codeIn(other.mails[0]) });
-  same([entered.body.student, other.students.length, other.mails.length], ["Maya Patel", 2, 1]);
 });
 
 Deno.test("signs a parent in to the account of their child, unless there are two", async () => {
@@ -1517,14 +1447,14 @@ Deno.test("signs a parent in to the account of their child, unless there are two
   const { id } = (await two.call(null, "/code", { email: "dana@b.co" })).body;
   same(
     (await two.call(null, "/enter", { id, code: codeIn(two.mails[0]) })).body,
-    { token: "sign in dana", student: null },
+    { token: "sign in dana" },
   );
 });
 
 Deno.test("changes the name and grade, but not in tests already taken", async () => {
   const { call, contest, entries, names, others, start, students, wait } = setUp();
   const { entry } = (await start("ann")).body;
-  await call("ann", "/finish", { entry, answers: rightAnswers(entries[0], 2) });
+  await call("ann", "/finish", { entry, changes: { ...rightAnswers(entries[0], 2) } });
   same(
     (await call("ann", "/student", { name: " Maya  Lee", grade: 6 })).body,
     { name: "Maya Lee", grade: 6 },
@@ -1552,7 +1482,7 @@ Deno.test("changes the name and grade, but not in tests already taken", async ()
 
 Deno.test("says when no more emails can go out today, and doesn't count that code", async () => {
   const { call, codes, mailbox, mails } = setUp();
-  const send = () => call(null, "/code", { name: "Zoe", grade: 4, email: "a@b.co" });
+  const send = () => call(null, "/code", { email: "a@b.co" });
   mailbox.isFull = true;
   for (let i = 0; i < 2; i++) {
     const { status, body } = await send();
@@ -1685,7 +1615,7 @@ Deno.test("limits codes and guesses, and forgets them", async () => {
     closes_at: new Date(OPENS + 400 * HOUR).toISOString(),
     results_at: new Date(OPENS + 401 * HOUR).toISOString(),
   });
-  const send = () => call(null, "/code", { name: "Zoe", grade: 4, email: "a@b.co" });
+  const send = () => call(null, "/code", { email: "a@b.co" });
   const { id } = (await send()).body;
   same((await send()).status, 429);
   const code = codeIn(mails[0]);
@@ -1706,9 +1636,15 @@ Deno.test("limits codes and guesses, and forgets them", async () => {
   same((await send()).status, 200);
 });
 
-Deno.test("takes sign-ups only with a name, a grade and an email, for a tournament", async () => {
-  const { call, wait } = setUp();
-  const good = { name: "Zoë O’Neil-Díaz Jr.", grade: 8, email: "a@b.co" };
+Deno.test("sends codes only to an email address", async () => {
+  const { call } = setUp();
+  for (const email of ["a@b", "a@b.co, c@d.co", null])
+    same((await call(null, "/code", { email })).status, 422);
+});
+
+Deno.test("takes a student only with a name and a grade", async () => {
+  const { call } = setUp();
+  const good = { name: "Zoë O’Neil-Díaz Jr.", grade: 8 };
   for (const bad of [
     { name: "Free money at http://x.co" },
     { name: "Visit evil.com now" },
@@ -1718,19 +1654,8 @@ Deno.test("takes sign-ups only with a name, a grade and an email, for a tourname
     { grade: 2 },
     { grade: 9 },
     { grade: "5" },
-    { email: "a@b" },
-    { email: "a@b.co, c@d.co" },
-  ]) same((await call(null, "/code", { ...good, ...bad })).status, 422, JSON.stringify(bad));
-  same((await call(null, "/code", good)).status, 200);
-  same(readName(good.name), "Zoë O'Neil-Díaz Jr.");
-  wait(38 * HOUR);
-  same((await call(null, "/code", good)).status, 403);
-
-  // While it is hidden, a tester can sign up with or without being signed in.
-  const hidden = setUp({ hidden: true, testers: ["cat"] });
-  same((await hidden.call(null, "/code", good)).status, 403);
-  hidden.accounts.set("cat@b.co", "cat");
-  same((await hidden.call(null, "/code", { ...good, email: "cat@b.co" })).status, 200);
+  ]) same((await call("ann", "/student", { ...good, ...bad })).status, 422, JSON.stringify(bad));
+  same((await call("ann", "/student", good)).body, { name: "Zoë O'Neil-Díaz Jr.", grade: 8 });
 });
 
 Deno.test("gives the membership for free with an access code, without a student too", async () => {
@@ -1750,20 +1675,20 @@ Deno.test("gives the membership for free with an access code, without a student 
   same([await use("cat", "7KQ4XWPD"), (await call("cat", "")).body.member], [200, true]);
 });
 
-Deno.test("counts what was paid on the website only there, and free access in the iPhone app too", async () => {
+Deno.test("counts what was paid and free access alike", async () => {
   const { call, free, join } = setUp({ members_only: true });
-  const isMember = async (app?: string) => {
-    const [list, progress] = [await call("ann", "", undefined, app), await call("ann", "/progress", undefined, app)];
+  const isMember = async () => {
+    const [list, progress] = [await call("ann", ""), await call("ann", "/progress")];
     same(list.body.member, progress.body.member);
     return list.body.member;
   };
-  same([await isMember(), await isMember("ios")], [false, false]);
-  join();
-  same([await isMember(), await isMember("ios")], [true, false]);
-  same((await call("ann", "/start", { contest: id(1) }, "ios")).status, 402);
-  same((await call("ann", "/practice", {}, "ios")).status, 402);
+  same(await isMember(), false);
+  same((await call("ann", "/practice", {})).status, 402);
   free.set("ann", new Date(OPENS + HOUR).toISOString());
-  same(await isMember("ios"), true);
+  same(await isMember(), true);
+  free.delete("ann");
+  join();
+  same(await isMember(), true);
 });
 
 Deno.test("can keep new tests to print for members, but never the ones already made", async () => {
@@ -1848,7 +1773,7 @@ Deno.test("shows members what to practice, but nothing of a contest before its r
   same((await call(null, "/progress")).status, 401);
   quizzes.push(quizOf(["$1$", "$5$"]));
   const { entry } = (await start("ann")).body;
-  await call("ann", "/finish", { entry, answers: ["$1.5$"] });
+  await call("ann", "/finish", { entry, changes: { 0: "$1.5$" } });
 
   same((await call("ann", "/progress")).body, { member: false, needs_student: false });
   join();
@@ -1906,7 +1831,7 @@ Deno.test("runs a general math contest beside number sense", async () => {
   await call("ann", "/save", { entry: body.entry, changes: { 0: wrong(0) } });
   await call("ann", "/finish", {
     entry: body.entry,
-    answers: [...[0, 1, 2, 3].map(right), ...[4, 5, 6, 7, 8].map(wrong)],
+    changes: { ...[0, 1, 2, 3].map(right), 4: wrong(4), 5: wrong(5), 6: wrong(6), 7: wrong(7), 8: wrong(8) },
   });
   const { entry } = (await start("bob")).body;
   same(entries[1].questions, questions);
@@ -1919,7 +1844,7 @@ Deno.test("runs a general math contest beside number sense", async () => {
   same(ranking.entries.map((x: Ranked) => [x.name, x.score, x.missed]), [["Leo", 10, 0], ["Maya P.", 10, 5]]);
   const review = (await call("ann", `/review?entry=${body.entry}`)).body;
   same([review.score, review.points], [10, MATH_POINTS]);
-  ok(review.steps[4]);
+  ok(review.solutions[4]);
   join();
   const progress = (await call("ann", "/progress")).body;
   same([progress.tests, progress.math_tests.map(({ score }: Ranked) => score)], [[], [10]]);
@@ -1969,14 +1894,14 @@ Deno.test("gives members practice tests, with the solutions right after", async 
 
   // Leaving and coming back goes on with the same test.
   wait(60_000);
-  await call("ann", "/save", { entry: body.entry, answers: ["$1.5$"] });
+  await call("ann", "/save", { entry: body.entry, changes: { 0: "$1.5$" } });
   const again = (await practice()).body;
   same([again.entry, again.milliseconds_left, again.answers], [body.entry, 540_000, ["$1.5$"]]);
   const running = (await call("ann", "/progress")).body;
   same([running.practice.running, running.practice.tests, running.to_fix], [true, [], []]);
   same((await call("ann", `/review?entry=${body.entry}`)).status, 409);
 
-  await call("ann", "/finish", { entry: body.entry, answers: ["$1.5$"] });
+  await call("ann", "/finish", { entry: body.entry, changes: { 0: "$1.5$" } });
   const review = (await call("ann", `/review?entry=${body.entry}`)).body;
   same([review.contest, review.out, review.score, review.missed], [null, true, -4, 1]);
   same((await call("bob", `/review?entry=${body.entry}`)).status, 404);
@@ -2021,13 +1946,13 @@ Deno.test("gives members general math tests for their grade", async () => {
   await call("ann", "/save", { entry: body.entry, changes: { 0: wrong, 1: "A", 4: "C" } });
   await call("ann", "/save", { entry: body.entry, changes: { 1: "", 4: "" } });
   wait(60_000);
-  await call("ann", "/finish", { entry: body.entry, answers });
+  await call("ann", "/finish", { entry: body.entry, changes: { ...answers } });
   const review = (await call("ann", `/review?entry=${body.entry}`)).body;
   same([review.title, review.score, review.right, review.missed], ["General math practice test", 8, 2, 2]);
   same(review.points, MATH_POINTS);
   same(review.marks.slice(0, 5), ["right", "skipped", "wrong", "right", "not reached"]);
   // These are warm-ups, which show only their answer here.
-  same(review.steps.slice(0, 4), [null, null, null, null]);
+  same(review.solutions.slice(0, 4), [null, null, null, null]);
   const after = (await call("ann", "/progress")).body;
   same(after.math_practice.tests.map(({ score }: Entry) => score), [8]);
   same([after.math_practice.running, after.practice.running, after.practice.tests], [false, true, []]);
@@ -2038,9 +1963,9 @@ Deno.test("grades a practice test that was left open, and starts another", async
   join();
   const start = async () => (await call("ann", "/practice", {})).body.entry;
   const first = await start();
-  await call("ann", "/save", { entry: first, answers: rightAnswers(entries[0], 3) });
+  await call("ann", "/save", { entry: first, changes: { ...rightAnswers(entries[0], 3) } });
   wait(600_000 + 11_000);
-  same((await call("ann", "/save", { entry: first, answers: [] })).status, 409);
+  same((await call("ann", "/save", { entry: first, changes: {} })).status, 409);
   const scores = async () =>
     (await call("ann", "/progress")).body.practice.tests.map(({ score }: Entry) => score);
   same(await scores(), [15]);
@@ -2056,7 +1981,7 @@ Deno.test("keeps only the latest practice tests, and the scores of the others", 
   join();
   const take = async (answers = ["$1.5$"]) => {
     const { status, body } = await call("ann", "/practice", {});
-    if (status === 200) await call("ann", "/finish", { entry: body.entry, answers });
+    if (status === 200) await call("ann", "/finish", { entry: body.entry, changes: { ...answers } });
     wait(60_000);
     return status;
   };
@@ -2089,11 +2014,11 @@ Deno.test("makes tests to print for anyone who is signed in, and keeps them", as
     locked: false,
   });
   // It stays the same test, and nobody else's.
-  const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${id}`)).body;
+  const { solutions, ...again } = (await call("ann", `/prints?id=${id}`)).body;
   same(again, test);
-  same(steps.length, TEST_LENGTH);
+  same(solutions.length, TEST_LENGTH);
   test.questions.forEach(({ name, exact }: Question, i: number) => {
-    if (name === "warmup" || exact !== undefined) same(steps[i], solvePlain(test.questions[i]));
+    if (name === "warmup" || exact !== undefined) same(solutions[i]?.[0].steps ?? null, solvePlain(test.questions[i]));
   });
   same((await call("bob", `/prints?id=${id}`)).status, 404);
   same((await call("ann", "/prints?id=1")).status, 422);
@@ -2111,7 +2036,7 @@ Deno.test("makes general math tests to print", async () => {
   const make = (body: object) => call("ann", "/prints", body);
   same((await make({ subject: "science" })).status, 422);
   await make({ level: "middle" });
-  const { status, body: test } = await make({ subject: "math" });
+  const { status, body: test } = await make({ subject: "math", level: "middle" });
   same([status, test.subject, test.level, test.questions.length], [200, "math", "middle", MATH_LENGTH]);
   const { body: young } = await make({ subject: "math", level: "elementary" });
   same([young.subject, young.level, young.questions.length], ["math", "elementary", MATH_LENGTH]);
@@ -2120,10 +2045,10 @@ Deno.test("makes general math tests to print", async () => {
   ok(test.questions.every(({ choices, answer }: Question) => choices?.length === 5 && /^[A-E]$/.test(answer)));
   const { tests } = (await call("ann", "/prints")).body;
   same(tests.map((x: Print) => x.subject), ["math", "math", "number_sense"]);
-  const { steps, solutions: _, ...again } = (await call("ann", `/prints?id=${test.id}`)).body;
+  const { solutions, ...again } = (await call("ann", `/prints?id=${test.id}`)).body;
   same(again, test);
-  same(steps.length, MATH_LENGTH);
-  ok(steps.some(Boolean));
+  same(solutions.length, MATH_LENGTH);
+  ok(solutions.some(Boolean));
 });
 
 Deno.test("deletes a test to print, but nobody else's", async () => {
@@ -2285,7 +2210,7 @@ Deno.test("gives drawings only to apps that can show them", async () => {
   const practice = (body: object = {}) => call("ann", "/practice", { subject: "math", ...body });
   const old = (await practice()).body;
   same([old.questions.length, drawnIn(old)], [MATH_LENGTH, 0]);
-  await call("ann", "/finish", { entry: old.entry, answers: [] });
+  await call("ann", "/finish", { entry: old.entry, changes: {} });
 
   const { status, body: test } = await practice({ figures: 1 });
   same(status, 200);
@@ -2293,12 +2218,12 @@ Deno.test("gives drawings only to apps that can show them", async () => {
   // The same words can be asked with other drawings, but nothing outside the drawing tells its numbers.
   const { figure, question } = test.questions.find((x: Question) => x.figure);
   same([question, figure.items.length], ["How long is the whole line?", 3]);
-  // On another device with an older app.
+  // In a page that was opened before the release.
   same((await practice()).status, 409);
   same((await practice({ figures: 1 })).body.entry, test.entry);
   ok(entries.at(-1)!.questions.filter((x) => x.figure).every(({ choices }) => choices!.length === 5));
   wait(60_000);
-  await call("ann", "/finish", { entry: test.entry, answers: [] });
+  await call("ann", "/finish", { entry: test.entry, changes: {} });
   const review = (await call("ann", `/review?entry=${test.entry}`)).body;
   same(drawnIn(review), drawnIn(test));
 
@@ -2328,9 +2253,6 @@ Deno.test("starts no competition with drawings on an app that can't show them", 
   const refused = await start();
   same(refused.status, 409);
   ok(/drawings.*Reload/.test(JSON.stringify(refused.body)));
-  const inApp = await call("ann", "/start", { contest: contest.id }, "ios");
-  same(inApp.status, 409);
-  ok(/open it.*numblitz\.app/.test(JSON.stringify(inApp.body)));
   // The clock isn't running.
   same(entries.length, 0);
   same((await start({ figures: 1 })).status, 200);
@@ -2422,7 +2344,7 @@ Deno.test("opens contests only at the right time, to the right people", async ()
   const { entry } = (await last.start("ann")).body;
   last.wait(600_000);
   same((await last.start("ann")).body.entry, entry);
-  await last.call("ann", "/finish", { entry, answers: rightAnswers(last.entries[0], 80) });
+  await last.call("ann", "/finish", { entry, changes: { ...rightAnswers(last.entries[0], 80) } });
   same((await last.call("ann", `/review?entry=${entry}`)).body.score, 400);
 
   const hidden = setUp({ hidden: true, testers: ["ann"] });

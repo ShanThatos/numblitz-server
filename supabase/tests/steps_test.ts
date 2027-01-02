@@ -2,7 +2,7 @@
 
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import { Generator, type Trick } from "../functions/problems/generator.ts";
-import { methodsOf, sendSolutions, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
+import { methodsOf, solve as solveAll, trySolve } from "../functions/problems/steps.ts";
 
 const trick = (code: string, name = "test"): Trick => ({ name, code, format: "auto", units: "", rtl: false });
 const byTrick = (...codes: string[]) => ({ parts: codes.map((code) => trick(code)) });
@@ -59,7 +59,6 @@ Deno.test("names the trick, and shows another way beside it", () => {
   same(names(both, "Times 12"), [["Times 12", 2], ["Easier here: 7 × 12", 1]]);
   // Left out when it has no steps.
   same(names(both.replace("b > 12", "b > 11"), "Times 12"), [["Times 12", 2]]);
-  same(sendSolutions([[{ name: "A", steps: [] }, { steps: [] }], null]).steps, [[], null]);
 });
 
 Deno.test("reads a base that stands in the units", () => {

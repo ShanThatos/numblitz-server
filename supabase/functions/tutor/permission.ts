@@ -1,10 +1,6 @@
 // What a parent decides with a code by email, typed on the website or in the iPhone app: deleting the tutor's
-// data or the account, and changing the parent's address. Also the older yes to only the tutor, for iPhone apps
-// that don't know the one yes to everything (parent.ts of `contest`, which sends the second email for both).
+// data or the account, and changing the parent's address. The yes itself is in parent.ts of `contest`.
 //
-//   POST /tutor/permission/code { email }     emails the code. A parent who signed up a student needs no
-//                                             address: the code goes to the one they gave us
-//   POST /tutor/permission/enter { id, code }
 //   POST /tutor/clear/code                    emails that parent a code to delete all that the tutor has, so that
 //                                             no student can hide a chat alone (the owner's wish, December 2026)
 //   POST /tutor/clear/enter { id, code }      deletes it: all conversations, photos and the tutor's note
@@ -21,11 +17,6 @@ import { hashOf, readEmail } from "../contest/http.ts";
 import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, RefusedMail, write } from "../contest/mail.ts";
 import { secureRandomInt } from "../problems/random.ts";
 
-/**
- * What a parent agreed to with this older yes. Raising it asks nobody again who gave the one yes to everything:
- * see "Asking parents again" in contest/CLAUDE.md.
- */
-export const TERMS = 2;
 /** The database deletes older ones: see the migration `open_tutor_to_members` in numblitz-app. */
 export const PHOTO_DAYS = 30;
 
@@ -34,13 +25,6 @@ const SUPPORT = "support@numblitz.app";
 const PRIVACY: [string, string] = ["Privacy policy", `${SITE}/privacy`];
 const MOST_CODES_A_DAY = 5;
 const SEND_AGAIN_MS = 60_000;
-
-export interface Permission {
-  account_id: string;
-  parent_email: string;
-  terms: number;
-  agreed_at: string;
-}
 
 interface Parent {
   parent_email: string | null;
@@ -55,8 +39,6 @@ export interface PermissionStore {
   codesSent(account: string, email: string): Promise<string[]>;
   /** Counts one more try. Null if the code is of another account, too old or tried too often. */
   tryCode(account: string, id: string): Promise<{ hash: string; email: string } | null>;
-  /** Takes the place of an earlier one. */
-  addPermission(permission: Permission): Promise<void>;
   /** The address that gave the permission of this account. */
   parentOf(account: string): Promise<string | null>;
   /** For the tutor and competitions, whichever this account has. */
@@ -66,45 +48,6 @@ export interface PermissionStore {
   /** Deletes all conversations with their photos, and the note. What was used today still counts. */
   clear(account: string): Promise<void>;
 }
-
-const kept = (who: string) => [
-  `We save what ${who} writes to the tutor and its answers, to go on with a problem later, and a copy ` +
-  `of each photo for ${PHOTO_DAYS} days. We may read them to make the tutor better. Nobody else can see them.`,
-  `The tutor also keeps a short note about how ${who} does in math: what they know, what is hard for them and ` +
-  "what helps them learn. It writes the note itself from the chats and reads it in later ones. NumBlitz " +
-  `doesn't show the note, but you can ask us for a copy at ${SUPPORT}.`,
-  "The tutor is Claude, an AI made by Anthropic. Anthropic receives the messages, photos and note to write " +
-  "the answers, but no name or email from us. It doesn't train its AI with them, and deletes them within 30 " +
-  "days. What its safety checks flag it may keep for up to 2 years.",
-];
-
-/** Everything the law wants a parent to know before the yes, so check it before making it shorter. */
-export const permissionMail = (
-  { name, email }: { name: string | null; email: string },
-  { id, code }: { id: string; code: string },
-): Mail => {
-  const who = name ?? "your student";
-  return write({
-    key: `code-${id}`,
-    to: email,
-    subject: `Your NumBlitz code is ${code}`,
-    code,
-    paragraphs: [
-      `We need your permission before ${who} can use the math tutor on NumBlitz, which is an AI. To give it, ` +
-      `enter the code in NumBlitz within ${MINUTES_TO_ENTER} minutes. By entering it, you confirm that ` +
-      `you are the parent or guardian and that ${who} may use the tutor.`,
-      ...kept(who),
-      `You can take back your permission and have the chats, photos and note deleted at any time: email ${SUPPORT}, ` +
-      "or use the link in the email that we send you a day later.",
-      `If you don't want ${who} to use the tutor at all, email ${SUPPORT} and we will turn it off, so that ` +
-      "a new code can't open it.",
-      "If this wasn't you, or you don't agree, do nothing. Without the code, the tutor stays closed, we " +
-      "collect nothing more for it, and we delete this request within 2 days. Our email service deletes its " +
-      "copy of this email after 30 days.",
-    ],
-    links: [PRIVACY],
-  });
-};
 
 export const clearMail = (
   { name, email }: { name: string | null; email: string },
@@ -191,7 +134,7 @@ export const createPermission = (
   now: () => number,
 ) => {
   /** A code works only for what its email said. */
-  const secretOf = (what: string, code: string) => what === "agree" ? code : `${what} ${code}`;
+  const secretOf = (what: string, code: string) => `${what} ${code}`;
   const changeTo = (email: string) => `change to ${email}`;
 
   const emailCode = async (
@@ -246,27 +189,6 @@ export const createPermission = (
   };
 
   return {
-    async sendCode(
-      account: string,
-      { parent_email, name }: Parent,
-      given: unknown,
-    ) {
-      const email = parent_email ?? readEmail(given);
-      if (!email) throw refuse(422, "Check the email address");
-      return await emailCode("agree", account, email, (sent) => permissionMail({ name, email }, sent));
-    },
-
-    async enter(account: string, id: string, code: unknown) {
-      const parent_email = await checkCode("agree", account, id, code);
-      await store.addPermission({
-        account_id: account,
-        parent_email,
-        terms: TERMS,
-        agreed_at: new Date(now()).toISOString(),
-      });
-      return { agreed: true };
-    },
-
     async sendClearCode(account: string, name: string | null) {
       const email = await store.parentOf(account);
       if (!email) throw refuse(403, "First a parent has to give permission");

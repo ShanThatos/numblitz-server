@@ -1,10 +1,8 @@
 // The contest API. The server keeps the clock and the answers, so a browser can't cheat with either.
 //
 //   GET  /contest                        the tournaments, and the account's student and tests
-//   POST /contest/code   { name, grade, email }   only for iPhone apps up to 1.4.0: emails the parent a code that
-//                                        registers a student for competitions. Nobody else registers any more
 //   POST /contest/code   { email }                emails a code that signs in, also for the first time
-//   POST /contest/enter  { id, code }             takes the code: the parent's yes, or a sign-in
+//   POST /contest/enter  { id, code }             takes the code, and signs in
 //   POST /contest/student { name, grade }         saves who uses the account, once a parent said yes
 //   /contest/parent …                    a parent's yes to everything, and the parent's page: see parent.ts
 //   POST /contest/access { code }        gives the account the membership for free, until a date
@@ -66,7 +64,6 @@ import {
 import { gradeQuiz, gradeTest, isAnswered, MATH_POINTS, NUMBER_SENSE_POINTS, type Points } from "./grade.ts";
 import { hashOf, HEADERS, readBody, readEmail, Refusal, reply } from "./http.ts";
 import {
-  codeMail,
   type Mail,
   type Mailer,
   MINUTES_TO_ENTER,
@@ -77,7 +74,7 @@ import {
 } from "./mail.ts";
 import { publicName, readName } from "./names.ts";
 import { createParents, type ParentStore } from "./parent.ts";
-import { type Methods, sendSolutions } from "../problems/steps.ts";
+import type { Methods } from "../problems/steps.ts";
 import { solutionsFor } from "./plain.ts";
 import { FORGET_MS, type Quiz, readContest, readCustomQuiz, readQuiz, tricksToFix } from "./progress.ts";
 import { makeWorksheet, MOST_PROBLEMS, MOST_TOPICS, readTopics, type Topic } from "./worksheet.ts";
@@ -154,11 +151,6 @@ export interface Student {
   agreed_at: string;
 }
 
-export type NewStudent = Pick<
-  Student,
-  "account_id" | "name" | "grade" | "parent_email" | "agreed_at"
->;
-
 /** An email about a competition that is due: a reminder before it, or a note once results are out. */
 export interface News extends Pick<Contest, "opens_at"> {
   student_id: string;
@@ -203,9 +195,6 @@ export interface Code {
   sent_at: string;
   /** Who asked for it, if they were signed in. */
   account_id: string | null;
-  /** The student to register. Null when the code only signs in. */
-  name: string | null;
-  grade: number | null;
 }
 
 /** What a test is about. A competition is all the contests that open at the same time. */
@@ -329,8 +318,6 @@ export interface Store extends ParentStore {
   /** The newest ones, newest first. */
   contests(): Promise<Contest[]>;
   studentOf(user: string): Promise<Student | null>;
-  /** Null if the account has a student already. */
-  addStudent(student: NewStudent): Promise<Student | null>;
   /** Saves the name and grade of whoever uses the account, for competitions too. */
   saveStudent(user: string, student: Pick<Student, "name" | "grade">): Promise<void>;
   /** Deletes the student's whole account with all its scores, and the codes sent to the parent. */
@@ -339,12 +326,12 @@ export interface Store extends ParentStore {
   accountWith(email: string): Promise<string | null>;
   /** What the account of this parent's child signs in with. Null unless there is exactly one. */
   childEmail(parentEmail: string): Promise<string | null>;
-  /** Finds or makes the account, and a single-use token that signs a browser in to it. */
-  signIn(email: string): Promise<{ account: string; token: string }>;
+  /** Finds or makes the account. Gives a single-use token that signs a browser in to it. */
+  signIn(email: string): Promise<string>;
   addCode(code: Omit<Code, "tries">): Promise<void>;
   code(id: string): Promise<Code | null>;
-  /** Newest first. */
-  codesFor(email: string): Promise<Pick<Code, "sent_at" | "name">[]>;
+  /** When each was sent, newest first. */
+  codesFor(email: string): Promise<Pick<Code, "sent_at">[]>;
   /** Counts one more try. False if another try came in between. */
   countTry(code: Code): Promise<boolean>;
   /** For a code that couldn't be sent. */
@@ -450,15 +437,9 @@ const readId = (value: unknown) => {
 /** By question, counting from 0. An empty answer takes one back. */
 type Changes = Map<number, string>;
 
-const readChanges = ({ changes, answers }: Record<string, unknown>): Changes => {
-  // Pages opened before January 2027 and the iPhone app 1.2.0 send all answers in order, and "" or "$$" for a skipped one.
-  const entries: [string, unknown][] = Array.isArray(answers)
-    ? answers.map((x, i): [string, unknown] => [i.toString(), x])
-      .filter(([, x]) => typeof x !== "string" || isAnswered(x))
-    : typeof changes === "object" && changes !== null
-    ? Object.entries(changes)
-    : [["", null]];
-  return new Map(entries.map(([key, answer]) => {
+const readChanges = ({ changes }: Record<string, unknown>): Changes => {
+  if (typeof changes !== "object" || changes === null) throw new Refusal(422, "The answers can't be read");
+  return new Map(Object.entries(changes).map(([key, answer]) => {
     const index = Number(key);
     const isQuestion = /^\d+$/.test(key) && index < TEST_LENGTH;
     if (!isQuestion || typeof answer !== "string" || answer.length > 80)
@@ -502,29 +483,14 @@ const withSeconds = (
   });
 };
 
-/**
- * What people paid for doesn't count in iPhone apps that say "ios": Apple allows that only if the app
- * sells it too (App Review Guideline 3.1.3(b)), and those don't. Versions that can sell it, from 1.4.0
- * on, say "ios-store". Free access counts everywhere.
- */
-const isMember = ({ free_until, paid_until }: Membership, app: string | null) =>
-  !!free_until || (!!paid_until && app !== "ios");
+const isMember = ({ free_until, paid_until }: Membership) => !!free_until || !!paid_until;
 
 const canDraw = (figures: unknown) => Number(figures) >= FIGURES;
 
-/**
- * Older apps, and pages that were opened before a release. An iPhone app fetches its new code while it
- * is open and uses it from the next start, so the message says how to get there, and the way around it.
- */
-const refuseUndrawn = (questions: Question[], figures: unknown, app: string | null) => {
+/** A page or an app that was opened before a release may not know a new kind of drawing yet. */
+const refuseUndrawn = (questions: Question[], figures: unknown) => {
   if (canDraw(figures) || !questions.some(({ figure }) => figure)) return;
-  throw new Refusal(
-    409,
-    app
-      ? "This test has drawings, so the app needs its newest update. Close NumBlitz completely, open it, wait a " +
-        "minute, then close and open it once more. You can also take the test in a browser at numblitz.app"
-      : "This test has drawings, so this page needs to be newer. Reload it, then open the test again",
-  );
+  throw new Refusal(409, "This test has new drawings. Reload this page, or close the app and open it again");
 };
 
 /**
@@ -670,9 +636,6 @@ export const createHandler = (
         isVisible(contest, user) && now() < Date.parse(contest.results_at) + LISTED_MS,
     );
 
-  const isAnyOpen = (contests: Contest[]) =>
-    contests.some(({ closes_at }) => now() < Date.parse(closes_at));
-
   /**
    * The law wants the name and email deleted when no parent says yes. This runs whenever someone
    * opens the tournament page, and the daily check of the website opens that page.
@@ -740,7 +703,7 @@ export const createHandler = (
   };
 
   /** Works without signing in too, so that anyone can see what is coming. */
-  const list = async (user: string | null, app: string | null) => {
+  const list = async (user: string | null) => {
     await forgetCodes().catch(console.error);
     // An hourly job asks for the list, so that these go out even when nobody opens the page.
     await parents.sendConfirms().catch(console.error);
@@ -770,10 +733,9 @@ export const createHandler = (
         };
       });
     return {
-      member: !!membership && isMember(membership, app),
+      member: !!membership && isMember(membership),
       /** When free access ends. Null without free access. */
       free_until: membership ? membership.free_until : null,
-      open: !!mailer && isAnyOpen(contests),
       student: student
         ? {
           name: student.name,
@@ -781,7 +743,6 @@ export const createHandler = (
         }
         : null,
       contests: listed("number_sense"),
-      // Apart, because iPhone apps from before 2027 show one test for each competition.
       math_contests: listed("math"),
     };
   };
@@ -790,7 +751,6 @@ export const createHandler = (
     const name = readName(given);
     if (!name) throw new Refusal(422, "Check the name. It needs 2 to 40 letters, without numbers");
     const [lowest, highest] = [GRADES.elementary[0], GRADES.middle[1]];
-    // iPhone apps up to 1.3.0 offer other grades too, and show this message.
     if (typeof grade !== "number" || !Number.isInteger(grade) || grade < lowest || grade > highest)
       throw new Refusal(422, `NumBlitz is for grades ${lowest} to ${highest}`);
     return { name, grade };
@@ -813,22 +773,12 @@ export const createHandler = (
 
   const sendCode = async (request: Request, user: string | null) => {
     const body = await readBody(request);
-    const student = body.name === undefined ? null : readStudent(body);
     const email = readEmail(body.email);
     if (!email) throw new Refusal(422, "Check the email address");
     if (!mailer) throw new Refusal(403, "We can't send emails right now");
     const id = crypto.randomUUID();
-    if (student) {
-      const account = user ?? (await store.accountWith(email));
-      if (!isAnyOpen(await visibleContests(account))) throw new Refusal(403, "Registration isn't open yet");
-      if (user && (await store.studentOf(user)))
-        throw new Refusal(409, "This account already has a student. Each student needs a separate account");
-    }
-
     const sent = await store.codesFor(email);
-    // Someone new gets a code for the account, and seconds later one for the parent's permission.
-    const latest = sent.find(({ name }) => (name === null) === !student);
-    if (latest && now() < Date.parse(latest.sent_at) + SEND_AGAIN_MS)
+    if (sent[0] && now() < Date.parse(sent[0].sent_at) + SEND_AGAIN_MS)
       throw new Refusal(429, "Wait a minute before asking for another code");
     const today = sent.filter(({ sent_at }) => now() < Date.parse(sent_at) + DAY_MS);
     if (today.length >= MOST_CODES_A_DAY)
@@ -841,14 +791,9 @@ export const createHandler = (
       hash: await hashOf(id, code),
       sent_at: new Date(now()).toISOString(),
       account_id: user,
-      name: student?.name ?? null,
-      grade: student?.grade ?? null,
     });
     try {
-      await sendMail(
-        mailer,
-        student ? codeMail({ ...student, email, hasAccount: !!user }, { id, code }) : signInMail(email, { id, code }),
-      );
+      await sendMail(mailer, signInMail(email, { id, code }));
     } catch (error) {
       // Or else asking again would have to wait for a code that never comes.
       await store.forgetCode(id).catch(console.error);
@@ -874,23 +819,7 @@ export const createHandler = (
     if (code.account_id && code.account_id !== user) throw new Refusal(403, "Sign in again first");
 
     // Who was signed in when asking keeps that account.
-    const { account, token } = code.account_id
-      ? { account: code.account_id, token: null }
-      : await store.signIn(code.name === null ? await emailToSignIn(code.email) : code.email);
-    let student = await store.studentOf(account);
-    if (!student && code.name !== null && code.grade !== null) {
-      if (!mailer) throw new Refusal(403, "Registration isn't open yet");
-      const added = await store.addStudent({
-        account_id: account,
-        name: code.name,
-        grade: code.grade,
-        parent_email: code.email,
-        agreed_at: new Date(now()).toISOString(),
-      });
-      student = added ?? (await store.studentOf(account));
-    }
-    if (student && code.name !== null) await store.saveStudent(account, student);
-    return { token, student: student?.name ?? null };
+    return { token: code.account_id ? null : await store.signIn(await emailToSignIn(code.email)) };
   };
 
   const saveStudent = async (request: Request, user: string) => {
@@ -909,11 +838,10 @@ export const createHandler = (
     return { free_until: (await store.membership(user)).free_until };
   };
 
-  const start = async (request: Request, user: string, app: string | null) => {
+  const start = async (request: Request, user: string) => {
     const body = await readBody(request);
     const contest = await contestFor(readId(body.contest), user);
     const student = await store.studentOf(user);
-    // iPhone apps up to 1.4.0 register at this point, and never ask to start without it.
     if (!student) throw new Refusal(403, NO_STUDENT);
     if (!canTake(student, contest)) throw new Refusal(403, "This test is for other grades");
 
@@ -921,7 +849,7 @@ export const createHandler = (
     if (!entry) {
       if (now() < Date.parse(contest.opens_at)) throw new Refusal(403, "This competition isn't open yet");
       if (now() >= Date.parse(contest.closes_at)) throw new Refusal(403, "It's too late to start this test");
-      if (contest.members_only && !isMember(await store.membership(user), app))
+      if (contest.members_only && !isMember(await store.membership(user)))
         throw new Refusal(402, "This competition is for members");
       // Changing the grade must not give a second test.
       const others = (await store.contests())
@@ -936,7 +864,7 @@ export const createHandler = (
       const questions = await store.questions(contest.id);
       if (!questions) throw new Refusal(403, "This test isn't ready yet. Try again later");
       // Before the clock starts.
-      refuseUndrawn(questions, body.figures, app);
+      refuseUndrawn(questions, body.figures);
       entry =
         (await store.addEntry({
           contest_id: contest.id,
@@ -950,7 +878,7 @@ export const createHandler = (
       if (!entry) throw new Error("the new entry is missing");
     }
     if (entry.finished_at) throw new Refusal(409, "You already took this test");
-    refuseUndrawn(entry.questions, body.figures, app);
+    refuseUndrawn(entry.questions, body.figures);
     return running(entry, contest);
   };
 
@@ -1010,7 +938,7 @@ export const createHandler = (
       /** For each question, or empty for tests from before we counted them. */
       seconds,
       /** For every question, how to work it out, or null where only the answer helps. */
-      ...sendSolutions(questions.map((question) => solutionsFor(known, question))),
+      solutions: questions.map((question) => solutionsFor(known, question)),
     };
   };
 
@@ -1104,31 +1032,31 @@ export const createHandler = (
   };
 
   /** Nothing else is asked of a member: no registering (the owner's wish, December 29, 2026). */
-  const memberOf = async (user: string, app: string | null) => {
+  const memberOf = async (user: string) => {
     const student = await store.studentOf(user);
-    return student && isMember(await store.membership(user), app) ? student : null;
+    return student && isMember(await store.membership(user)) ? student : null;
   };
 
   /** `what` is for members. A member without a student hears what is missing. */
-  const refuseStranger = async (user: string, app: string | null, what: string): Promise<Student> => {
-    const student = await memberOf(user, app);
+  const refuseStranger = async (user: string, what: string): Promise<Student> => {
+    const student = await memberOf(user);
     if (student) return student;
-    if (isMember(await store.membership(user), app)) throw new Refusal(403, NO_STUDENT);
+    if (isMember(await store.membership(user))) throw new Refusal(403, NO_STUDENT);
     throw new Refusal(402, `${what} are for members`);
   };
 
-  const practice = async (request: Request, user: string, app: string | null) => {
+  const practice = async (request: Request, user: string) => {
     const { subject = "number_sense", figures } = await readBody(request);
     if (subject !== "number_sense" && subject !== "math")
       throw new Refusal(422, "There is no practice test for this");
-    const student = await refuseStranger(user, app, "Practice tests");
+    const student = await refuseStranger(user, "Practice tests");
     const isMath = subject === "math";
     const rules = PRACTICE[subject];
     const tests = await store.practicesOf(student.id, subject);
     const [latest, oldest] = [tests.at(0), tests.at(KEPT_PRACTICES - 1)];
     if (latest && !latest.finished_at) {
       if (!isOver(latest, rules)) {
-        refuseUndrawn(latest.questions, figures, app);
+        refuseUndrawn(latest.questions, figures);
         return running(latest, rules);
       }
       await finish(latest, latest, deadlineOf(latest, rules));
@@ -1163,7 +1091,7 @@ export const createHandler = (
 
   /** The ones made before can always be printed again. */
   const isPrintLocked = (membership: Membership) =>
-    membership.prints_locked && !isMember(membership, null);
+    membership.prints_locked && !isMember(membership);
 
   const refuseTooMany = async (user: string) => {
     const dayAgo = now() - DAY_MS;
@@ -1223,7 +1151,7 @@ export const createHandler = (
     const print = await printOf(id, user);
     const file = url.searchParams.get("file");
     if (file !== null) return { pdf: await store.printFile(print.id, readPrintFile(file)) };
-    refuseUndrawn(print.questions, url.searchParams.get("figures"), null);
+    refuseUndrawn(print.questions, url.searchParams.get("figures"));
     // A worksheet comes with the explanations of its topics instead (the owner's wish).
     if (print.subject === "worksheet") return showPrint(print);
     // Without the steps this must fail, because the website stores the solutions that it draws.
@@ -1231,7 +1159,7 @@ export const createHandler = (
     return {
       ...showPrint(print),
       /** For each question, how to work it out, or null without steps. */
-      ...sendSolutions(print.questions.map((question) => solutionsFor(known, question))),
+      solutions: print.questions.map((question) => solutionsFor(known, question)),
     };
   };
 
@@ -1266,8 +1194,7 @@ export const createHandler = (
     if (subject !== "number_sense" && subject !== "math")
       throw new Refusal(422, "There are no such tests to print");
     const isMath = subject === "math";
-    // The website from before 2027-01 names no level for general math, which was only for middle school.
-    const { level = isMath ? "middle" : undefined } = body;
+    const { level } = body;
     if (level !== "elementary" && level !== "middle") throw new Refusal(422, "Pick a level");
     const kind = kindOf(subject, level);
     const [versions, steps, recent, secret, old] = await Promise.all([
@@ -1315,9 +1242,9 @@ export const createHandler = (
     })),
   });
 
-  const saveQuiz = async (request: Request, user: string, app: string | null) => {
+  const saveQuiz = async (request: Request, user: string) => {
     const body = await readBody(request);
-    await refuseStranger(user, app, "Custom quizzes");
+    await refuseStranger(user, "Custom quizzes");
     const { topics, level, shuffled } = await readPick(body, MOST_QUIZ_PROBLEMS);
     if ((await store.customQuizzesOf(user)).length >= MOST_SAVED_QUIZZES)
       throw new Refusal(409, `You have ${MOST_SAVED_QUIZZES} custom quizzes. Delete one to save another`);
@@ -1330,13 +1257,13 @@ export const createHandler = (
     return quiz;
   };
 
-  const startQuiz = async (request: Request, user: string, app: string | null) => {
+  const startQuiz = async (request: Request, user: string) => {
     const { id, figures } = await readBody(request);
     const quiz = await quizFor(id, user);
     const student = await store.studentOf(user);
     let entry = student && (await store.openQuizEntry(quiz.id, student.id));
     if (!entry) {
-      const member = await refuseStranger(user, app, "Custom quizzes");
+      const member = await refuseStranger(user, "Custom quizzes");
       const dayAgo = now() - DAY_MS;
       const today = (await store.customQuizzesOf(user)).flatMap(({ entries }) => entries)
         .filter(({ started_at }) => Date.parse(started_at) > dayAgo);
@@ -1348,7 +1275,7 @@ export const createHandler = (
       entry = await store.openQuizEntry(quiz.id, member.id);
       if (!entry) throw new Error("the new quiz is missing");
     }
-    refuseUndrawn(entry.questions, figures, app);
+    refuseUndrawn(entry.questions, figures);
     return { entry: entry.id, answers: entry.answers, questions: withoutAnswers(entry.questions) };
   };
 
@@ -1404,11 +1331,11 @@ export const createHandler = (
     return { done: true };
   };
 
-  const progress = async (user: string, app: string | null) => {
-    const student = await memberOf(user, app);
+  const progress = async (user: string) => {
+    const student = await memberOf(user);
     if (student) return await progressOf(student);
     // The website then leads a member to the parent's permission, not to the membership.
-    return { member: false, needs_student: isMember(await store.membership(user), app) };
+    return { member: false, needs_student: isMember(await store.membership(user)) };
   };
 
   return async (request: Request): Promise<Response> => {
@@ -1431,8 +1358,7 @@ export const createHandler = (
         return reply(await setNews(url, new Date(now()).toISOString()));
       if (route === "POST /mail-allow") return reply(await setNews(url, null));
       const user = await store.userId(request);
-      const app = request.headers.get("x-numblitz-app");
-      if (route === "GET ") return reply(await list(user, app));
+      if (route === "GET ") return reply(await list(user));
       if (route === "POST /code") return reply(await sendCode(request, user));
       if (route === "POST /enter") return reply(await enter(request, user));
       if (!user) throw new Refusal(401, "Sign in first");
@@ -1441,20 +1367,20 @@ export const createHandler = (
       if (route === "POST /parent/enter") return reply(await parents.enter(request, user));
       if (route === "POST /student") return reply(await saveStudent(request, user));
       if (route === "POST /access") return reply(await useAccessCode(request, user));
-      if (route === "POST /start") return reply(await start(request, user, app));
-      if (route === "POST /practice") return reply(await practice(request, user, app));
+      if (route === "POST /start") return reply(await start(request, user));
+      if (route === "POST /practice") return reply(await practice(request, user));
       if (route === "POST /save") return reply(await save(request, user));
       if (route === "POST /finish") return reply(await end(request, user));
       if (route === "GET /review") return reply(await review(url, user));
       if (route === "GET /ranking") return reply(await ranking(url, user));
-      if (route === "GET /progress") return reply(await progress(user, app));
+      if (route === "GET /progress") return reply(await progress(user));
       if (route === "GET /prints") return reply(await prints(url, user));
       if (route === "POST /prints/delete") return reply(await deletePrint(request, user));
       if (route === "POST /prints/files") return reply(await savePrintFiles(request, user));
       if (route === "POST /prints") return reply(await makePrint(request, user));
       if (route === "GET /quizzes") return reply(await quizzes(user));
-      if (route === "POST /quizzes") return reply(await saveQuiz(request, user, app));
-      if (route === "POST /quizzes/start") return reply(await startQuiz(request, user, app));
+      if (route === "POST /quizzes") return reply(await saveQuiz(request, user));
+      if (route === "POST /quizzes/start") return reply(await startQuiz(request, user));
       if (route === "POST /quizzes/save") return reply(await saveQuizAnswers(request, user));
       if (route === "POST /quizzes/delete") return reply(await deleteQuiz(request, user));
       if (route === "POST /quizzes/finish") return reply(await endQuiz(request, user));
