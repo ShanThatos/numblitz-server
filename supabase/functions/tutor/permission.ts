@@ -1,3 +1,4 @@
+import { BUSY_CONNECTION } from "../contest/connection.ts";
 import { hashOf, readEmail } from "../contest/http.ts";
 import { type Mail, type Mailer, MINUTES_TO_ENTER, OutOfMail, RefusedMail, write } from "../contest/mail.ts";
 import { secureRandomInt } from "../problems/random.ts";
@@ -16,6 +17,7 @@ interface Parent {
 }
 
 export interface PermissionStore {
+  mayEmail(request: Request): Promise<boolean>;
   addCode(code: { id: string; account_id: string; email: string; hash: string; sent_at: string }): Promise<void>;
   forgetCode(id: string): Promise<void>;
   codesSent(account: string, email: string): Promise<string[]>;
@@ -111,6 +113,7 @@ export const createPermission = (
   const changeTo = (email: string) => `change to ${email}`;
 
   const emailCode = async (
+    request: Request,
     what: string,
     account: string,
     email: string,
@@ -123,6 +126,7 @@ export const createPermission = (
       throw refuse(429, "Wait a minute before asking for another code");
     if (sent.length >= MOST_CODES_A_DAY)
       throw refuse(429, `We already sent ${MOST_CODES_A_DAY} codes today. Try again tomorrow`);
+    if (!(await store.mayEmail(request))) throw refuse(429, BUSY_CONNECTION);
     const id = crypto.randomUUID();
     const code = secureRandomInt(1_000_000).toString().padStart(6, "0");
     await store.addCode({
@@ -159,10 +163,10 @@ export const createPermission = (
   };
 
   return {
-    async sendClearCode(account: string, name: string | null) {
+    async sendClearCode(request: Request, account: string, name: string | null) {
       const email = await store.parentOf(account);
       if (!email) throw refuse(403, "First a parent has to give permission");
-      return { ...await emailCode("clear", account, email, (sent) => clearMail({ name, email }, sent)), email };
+      return { ...await emailCode(request, "clear", account, email, (sent) => clearMail({ name, email }, sent)), email };
     },
 
     async clear(account: string, id: string, code: unknown) {
@@ -172,9 +176,9 @@ export const createPermission = (
       return { cleared: true };
     },
 
-    async sendDeleteCode(account: string, { parent_email, name }: Parent) {
+    async sendDeleteCode(request: Request, account: string, { parent_email, name }: Parent) {
       const email = await addressOf(account, parent_email);
-      return { ...await emailCode("delete", account, email, (sent) => deleteMail({ name, email }, sent)), email };
+      return { ...await emailCode(request, "delete", account, email, (sent) => deleteMail({ name, email }, sent)), email };
     },
 
     async allowDeletion(account: string, id: string, code: unknown) {
@@ -185,6 +189,7 @@ export const createPermission = (
     },
 
     async sendChangeCode(
+      request: Request,
       account: string,
       { parent_email, name }: Parent,
       given: unknown,
@@ -193,15 +198,15 @@ export const createPermission = (
       const next = readEmail(given);
       if (!next) throw refuse(422, "Check the email address");
       if (next === email.toLowerCase()) throw refuse(422, "This is already the parent’s email");
-      return { ...await emailCode(changeTo(next), account, email, (sent) => changeMail({ name, email, next }, sent)), email };
+      return { ...await emailCode(request, changeTo(next), account, email, (sent) => changeMail({ name, email, next }, sent)), email };
     },
 
     /** The first code stays good for a few minutes, so that the second can be sent again with it. */
-    async enterChange(account: string, id: string, code: unknown, given: unknown) {
+    async enterChange(request: Request, account: string, id: string, code: unknown, given: unknown) {
       const next = readEmail(given);
       if (!next) throw refuse(422, "Check the email address");
       await checkCode(changeTo(next), account, id, code);
-      return await emailCode("new address", account, next, (sent) => newAddressMail(next, sent), { waits: false });
+      return await emailCode(request, "new address", account, next, (sent) => newAddressMail(next, sent), { waits: false });
     },
 
     async finishChange(account: string, id: string, code: unknown) {

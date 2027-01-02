@@ -793,7 +793,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const names = new Map<string, Pick<Student, "name" | "grade">>();
   const codes: Code[] = [];
   const mails: Mail[] = [];
-  const mailbox = { today: 0, isFull: false, refuses: "" };
+  const mailbox = { today: 0, isFull: false, isBusy: false, refuses: "" };
   const news: News[] = [];
   const prints: Print[] = [];
   let madePrints = 0;
@@ -826,6 +826,7 @@ const setUp = (changes: Partial<Contest> = {}, stepsFail = false) => {
   const parents = createParentStore(() => time);
   const store: Store = {
     ...parents.store,
+    mayEmail: () => Promise.resolve(!mailbox.isBusy),
     userId: (request) => Promise.resolve(request.headers.get("Authorization")),
     contest: (id) => find([contest, ...others], id),
     contests: () => Promise.resolve([contest, ...others]),
@@ -1483,6 +1484,13 @@ Deno.test("says at sign-in when an address can't get mail", async () => {
   mailbox.refuses = "a@b.co";
   const { status, body } = await call(null, "/code", { email: "a@b.co" });
   same([status, body.detail], [422, "We can't email this address. Check it"]);
+});
+
+Deno.test("sends no code to a connection that asked for too many", async () => {
+  const { call, codes, mailbox, mails } = setUp();
+  mailbox.isBusy = true;
+  same((await call(null, "/code", { email: "a@b.co" })).status, 429);
+  same([codes, mails], [[], []]);
 });
 
 Deno.test("leaves emails for codes, and tries only what can still arrive again", async () => {

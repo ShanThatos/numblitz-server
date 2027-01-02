@@ -27,6 +27,7 @@ import {
   RefusedMail,
   signInMail,
 } from "./mail.ts";
+import { BUSY_CONNECTION } from "./connection.ts";
 import { publicName, readName } from "./names.ts";
 import { createParents, type ParentStore } from "./parent.ts";
 import type { Methods } from "../problems/steps.ts";
@@ -620,6 +621,7 @@ export const createHandler = (
     const today = sent.filter(({ sent_at }) => now() < Date.parse(sent_at) + DAY_MS);
     if (today.length >= MOST_CODES_A_DAY)
       throw new Refusal(429, "We already sent 5 codes to this address today. Try again tomorrow");
+    if (!(await store.mayEmail(request))) throw new Refusal(429, BUSY_CONNECTION);
 
     const code = secureRandomInt(1_000_000).toString().padStart(6, "0");
     await store.addCode({

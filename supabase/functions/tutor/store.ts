@@ -9,10 +9,11 @@ const CHATS = "tutor_chats?select=id,title,messages";
 const PAGES_MS = 10 * 60_000;
 
 export const createStore = (supabaseUrl: string, serviceKey: string): Store => {
-  const { send, read, readOne, change, remove, userId } = createRest(supabaseUrl, serviceKey);
+  const { send, read, readOne, change, remove, userId, mayEmail } = createRest(supabaseUrl, serviceKey);
   let pages: { rows: Page[]; at: number } | null = null;
   return {
     userId,
+    mayEmail,
     access: async (account) => {
       const response = await retry(() =>
         send("rpc/tutor_access_of", { method: "POST", body: { account } })

@@ -310,11 +310,11 @@ export const createHandler = (
       const { access, setup, ...parent } = await store.access(user);
       if (user && request.method === "POST" && /^\/(parent|delete)\//.test(path)) {
         const { id, code, email } = await readBody(request);
-        if (path === "/delete/code") return reply(await permission.sendDeleteCode(user, parent));
-        if (path === "/parent/code") return reply(await permission.sendChangeCode(user, parent, email));
+        if (path === "/delete/code") return reply(await permission.sendDeleteCode(request, user, parent));
+        if (path === "/parent/code") return reply(await permission.sendChangeCode(request, user, parent, email));
         if (!isId(id)) throw new Refusal(422, "An id is missing");
         if (path === "/delete/enter") return reply(await permission.allowDeletion(user, id, code));
-        if (path === "/parent/enter") return reply(await permission.enterChange(user, id, code, email));
+        if (path === "/parent/enter") return reply(await permission.enterChange(request, user, id, code, email));
         if (path === "/parent/finish") return reply(await permission.finishChange(user, id, code));
         return nothing();
       }
@@ -335,7 +335,7 @@ export const createHandler = (
         return reply({ access, is_ready: !!createModel, chat: chat && show(chat, pages) });
       }
       if (request.method === "GET" && path === "/chats") return reply(await store.chats(user));
-      if (route === "POST /clear/code") return reply(await permission.sendClearCode(user, parent.name));
+      if (route === "POST /clear/code") return reply(await permission.sendClearCode(request, user, parent.name));
       if (route === "POST /clear/enter") {
         const { id, code } = await readBody(request);
         if (!isId(id)) throw new Refusal(422, "An id is missing");

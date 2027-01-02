@@ -1,3 +1,4 @@
+import { connectionOf } from "./connection.ts";
 import { readPages } from "../problems/pages.ts";
 import { retry } from "../problems/retry.ts";
 
@@ -71,5 +72,10 @@ export const createRest = (supabaseUrl: string, serviceKey: string) => {
     return id ?? null;
   };
 
-  return { send, read, readAll, readOne, change, remove, auth, userId };
+  const mayEmail = async (request: Request): Promise<boolean> => {
+    const connection = await connectionOf(request, serviceKey, Date.now());
+    return await (await send("rpc/may_email", { method: "POST", body: { connection } })).json();
+  };
+
+  return { send, read, readAll, readOne, change, remove, auth, userId, mayEmail };
 };
