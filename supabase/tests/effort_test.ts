@@ -95,6 +95,18 @@ const EASIER: [name: string, question: string, easier: Way, harder: Way][] = [
     "2 \\times 21 + 18 = 60",
     "4 \\times 21 + 6 = 90",
   ]],
+  [
+    "13 × 21 digit by digit, not with FOIL",
+    "13 \\times 21",
+    ["3 \\times 21 = 63", "1 \\times 21 + 6 = 27"],
+    ["3 \\times 1 = 3", "1 \\times 1 = 1$ $3 \\times 2 = 6$ $1 + 6 = 7", "1 \\times 2 = 2"],
+  ],
+  [
+    "33 × 24 as 11 × 72, not with FOIL",
+    "33 \\times 24",
+    ["33 \\div 3 = 11$ $24 \\times 3 = 72", "72 \\times 11 = 792"],
+    ["3 \\times 4 = 12", "3 \\times 4 = 12$ $3 \\times 2 = 6$ $12 + 6 + 1 = 19", "3 \\times 2 = 6$ $6 + 1 = 7"],
+  ],
   ["70 × 25 directly", "70 \\times 25", ["7 \\times 25 = 175"], ["70 \\div 4 = 17\\text{ R}2", "2 \\times 25 = 50"]],
 ];
 

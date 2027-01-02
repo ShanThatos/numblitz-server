@@ -6,6 +6,7 @@ const PRICES = {
   timesTwoOrFive: 0.6,
   fact: 1,
   hardFact: 1.4,
+  doubleDigit: 0.6,
   addDigit: 0.3,
   carryIntoSum: 0.2,
   carry: 0.9,
@@ -127,6 +128,14 @@ const isCopied = (x: number, by: number) => {
   return !!gap && `${x}`.length <= gap.length + 1;
 };
 
+const timesElevenPrice = (n: number) => {
+  const digits = digitsOf(n);
+  return digits.slice(1).reduce(
+    (price, digit, i) => price + PRICES.addDigit + (digit + digits[i] > 9 ? PRICES.lastCarry : 0),
+    PRICES.nextAction,
+  );
+};
+
 const productPrice = (a: number, b: number): number => {
   const [x, y] = [a, b].map((n) => withoutZeros(Math.abs(n)));
   const [p, q] = [x.rest, y.rest].sort((m, n) => m - n);
@@ -135,8 +144,9 @@ const productPrice = (a: number, b: number): number => {
   if (isCopied(p, q) || isCopied(q, p)) return zeros + PRICES.copyDigits;
   if (MEMORIZED_PRODUCTS.has(`${p},${q}`) || isCountedUp(p, q)) return zeros + PRICES.fact;
   if (q <= 12) return zeros + factPrice(p, q);
+  if (p === 11) return zeros + timesElevenPrice(q);
   if (p === q && p <= LAST_MEMORIZED_SQUARE) return zeros + PRICES.fact;
-  if (p === 2) return zeros + additionPrice(q, q);
+  if (p === 2) return zeros + Math.min(PRICES.doubleDigit * digitsOf(q).length, additionPrice(q, q));
   return zeros + columnsPrice(p, q);
 };
 
