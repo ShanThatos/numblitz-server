@@ -68,7 +68,9 @@ jobs:
           path: app
           persist-credentials: false
       - name: Use the live site
+        env:
+          # GitHub's machines have Chrome, and installing another browser takes up to 2 minutes.
+          BROWSER_CHANNEL: chrome
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" playwright
-          npx --prefix "$RUNNER_TEMP/browser" playwright install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/browser/node_modules" node app/scripts/healthcheck.js
