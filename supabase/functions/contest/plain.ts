@@ -1573,14 +1573,16 @@ export const solvePlain = (
   return solveEstimate(question, exact);
 };
 
+export const asWritten = (question: Question): Question =>
+  question.written ? { ...question, choices: null, answer: question.written } : question;
+
 export const solutionsFor = (
   methods: Map<string, Methods>,
   question: Question,
   test?: Test,
 ): Solution[] | null => {
-  const { written } = question;
-  const asked = written ? { ...question, choices: null, answer: written } : question;
-  const where = test ?? (written ? "general math" : "number sense");
+  const asked = asWritten(question);
+  const where = test ?? (question.written ? "general math" : "number sense");
   const own = asked.made && methods.get(asked.made.by);
   if (own?.parts.length) {
     return trySolve({ ...own, title: methods.get(asked.name)?.title }, asked, where);
