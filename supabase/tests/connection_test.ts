@@ -20,7 +20,9 @@ Deno.test("a made-up forwarded address changes nothing", async () => {
 
 Deno.test("all IPv6 addresses of one network are one connection", async () => {
   const home = await from("2001:db8:5::1");
-  for (const address of ["2001:db8:5:ffff:1:2:3:4", "2001:DB8:5:1::", "2001:0db8:0005::9"]) same(await from(address), home);
+  for (const address of ["2001:db8:5:ffff:1:2:3:4", "2001:DB8:5:1::", "2001:0db8:0005::9"]) {
+    same(await from(address), home);
+  }
   differs(await from("2001:db8:6::1"), home);
   same(await from("2001:db8::1"), await from("2001:db8:0:7::1"));
 });

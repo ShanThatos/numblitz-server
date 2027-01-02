@@ -15,7 +15,9 @@ export const connectionOf = async (request: Request, secret: string, now: number
   if (!address) console.error("a request came without its internet address");
   const day = new Date(now).toISOString().slice(0, 10);
   const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const hash = await crypto.subtle.sign("HMAC", key, encoder.encode(`${day} ${networkOf(address ?? "unknown")}`));
   return btoa(String.fromCharCode(...new Uint8Array(hash)));
 };
