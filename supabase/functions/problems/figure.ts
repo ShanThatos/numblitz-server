@@ -87,7 +87,8 @@ const KINDS: Record<string, (args: Value[]) => Item[]> = {
   arrows: line(undefined, "both"),
   outline: (args) => [{ type: "outline", points: points(args, 3) }],
   shaded: (args) => {
-    const isEdge = args.length > 0 && !isList(listOf(args[0])[0]) && !["circle", "pie"].includes(listOf(args[0])[0] as string);
+    const isEdge = args.length > 0 && !isList(listOf(args[0])[0]) &&
+      !["circle", "pie"].includes(listOf(args[0])[0] as string);
     return [{ type: "shaded", loops: isEdge ? [points(args, 3)] : args.map(loop) }];
   },
   circle: ([center, radius]) => [{ type: "circle", center: point(center), radius: number(radius) }],
@@ -98,7 +99,12 @@ const KINDS: Record<string, (args: Value[]) => Item[]> = {
   ring: (args) => points(args, 1).map((at) => ({ type: "dot", at, open: true })),
   corner: (args) => [{ type: "corner", points: points(args, 3, 3) }],
   angle: ([p, q, r, label, radius]) => [
-    { type: "angle", points: points([p, q, r], 3), text: text(label), ...(radius !== undefined && { radius: number(radius) }) },
+    {
+      type: "angle",
+      points: points([p, q, r], 3),
+      text: text(label),
+      ...(radius !== undefined && { radius: number(radius) }),
+    },
   ],
   marks: ([p, q, count]) => [{ type: "marks", points: points([p, q], 2), count: number(count) }],
   side: ([p, q, label]) => [{ type: "side", points: points([p, q], 2), text: text(label) }],

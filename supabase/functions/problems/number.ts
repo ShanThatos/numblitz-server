@@ -9,8 +9,7 @@ export const gcdBig = (a: bigint, b: bigint): bigint => {
   return a;
 };
 
-export const lcmBig = (a: bigint, b: bigint): bigint =>
-  a && b ? absBig(a * b) / gcdBig(a, b) : 0n;
+export const lcmBig = (a: bigint, b: bigint): bigint => a && b ? absBig(a * b) / gcdBig(a, b) : 0n;
 
 const floorDiv = (a: bigint, b: bigint) => {
   const q = a / b;
@@ -108,31 +107,35 @@ export class Num {
       return this.toDecimal(options === "r");
     }
 
-    if (kind === "comma" && this.isInteger)
+    if (kind === "comma" && this.isInteger) {
       return String(this.num).replace(/\B(?=(\d{3})+$)/g, ",");
+    }
     if (kind === "money") return this.toMoney();
 
-    const style =
-      kind || (this.isInteger ? "integer" : this.isImproper ? "mixed" : "fraction");
+    const style = kind || (this.isInteger ? "integer" : this.isImproper ? "mixed" : "fraction");
     const sign = this.num < 0n ? "-" : "";
     const n = absBig(this.num);
     const d = this.den;
     const all = style === "all";
     const out: string[] = [];
     if (this.isInteger && (all || style === "integer")) out.push(`${sign}${n}`);
-    if (!this.isInteger && (all || style === "fraction"))
+    if (!this.isInteger && (all || style === "fraction")) {
       out.push(`${sign}\\frac{${n}}{${d}}`);
-    if (this.isImproper && (all || style === "mixed"))
+    }
+    if (this.isImproper && (all || style === "mixed")) {
       out.push(`${sign}${n / d}\\frac{${n % d}}{${d}}`);
-    if (!out.length)
+    }
+    if (!out.length) {
       throw new Error(`cannot show ${this.num}/${this.den} as "${style}"`);
+    }
     return out.join(",");
   }
 
   toDecimal(repeating = false): string {
     const { isRepeating } = this;
-    if (isRepeating && !repeating)
+    if (isRepeating && !repeating) {
       throw new Error(`${this.num}/${this.den} never ends as a decimal, so use decimal:r or decimal:3`);
+    }
     const n = absBig(this.num);
     const d = this.den;
 
@@ -140,8 +143,9 @@ export class Num {
     let digits = "";
     let rest = n % d;
     while (rest && !seen.has(rest)) {
-      if (isRepeating && digits.length === MAX_REPEATING_DIGITS)
+      if (isRepeating && digits.length === MAX_REPEATING_DIGITS) {
         throw new Error(`${this.num}/${this.den} takes too many digits to repeat`);
+      }
       seen.set(rest, digits.length);
       digits += rest * 10n / d;
       rest = (rest * 10n) % d;

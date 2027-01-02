@@ -115,8 +115,9 @@ const areAlike = (a: Value, b: Value, scale: number, base: number) => {
   }
   const times = Math.abs(x / y);
   if ([1, 2, 10, 1 / 2, 1 / 10].some((n) => Math.abs(times - n) < 1e-9)) return true;
-  if (scale === 1 && a[1] * b[1] > 1)
+  if (scale === 1 && a[1] * b[1] > 1) {
     return a[0] === b[1] && a[1] === b[0] || a[1] === b[1] && Math.abs(a[0] - b[0]) <= 2;
+  }
   const gap = Math.round(Math.abs(x - y));
   return /^[125]0*$/.test(`${gap}`) || Number.isInteger(x) && swapped(x) === y;
 };
@@ -138,27 +139,44 @@ const slips = (
   if (/prime number (that|smaller|greater|less)/.test(question)) return near([2, 4, 6, 8, 10, 12]);
   const [shared, multiples] = [gcfOf(problem, [top, bottom]), lcmOf(problem, [top, bottom])];
   if (shared) return shared.flatMap(divisorsOf).map((x) => valueOf(x));
-  if (multiples)
+  if (multiples) {
     return [
       ...multiples.flatMap((x) => [valueOf(top - x), valueOf(top + x)]),
       valueOf(multiples.reduce((a, b) => a * b)),
       ...doubled,
     ];
+  }
   if (form === "number") {
     // Beside 3200, 3199 would stand out.
     if (top % 10 === 0 && Math.abs(top) >= 100) {
       let zeros = 10;
       while (top % (zeros * 10) === 0 && zeros * 100 <= Math.abs(top)) zeros *= 10;
-      return [...near([zeros, zeros * 2, zeros * 10]), ...doubled, valueOf(swapped(top)), valueOf(top / 10), valueOf(top * 10)];
+      return [
+        ...near([zeros, zeros * 2, zeros * 10]),
+        ...doubled,
+        valueOf(swapped(top)),
+        valueOf(top / 10),
+        valueOf(top * 10),
+      ];
     }
     const [prime, other] = primesOf(top);
-    if (/\^|log/.test(question) && !other && prime ** 3 <= top)
+    if (/\^|log/.test(question) && !other && prime ** 3 <= top) {
       return [...near([1, 2, 10]), ...[prime, prime * prime].flatMap((x) => [valueOf(top * x), valueOf(top, x)])];
-    if (isEvident)
+    }
+    if (isEvident) {
       return [...near(top % 5 ? [2, 4, 6, 8, 10, 20] : [10, 20, 30]), ...doubled, valueOf(swapped(top))];
+    }
     const small = Math.abs(top) < 10;
     return [
-      ...near(small ? [1, 2, 3] : Math.abs(top) < 40 ? [1, 2, 4, 5, 10] : isPlain && Math.abs(top) >= 400 ? [1, 2, 10, 20, 100] : [1, 2, 10, 20]),
+      ...near(
+        small
+          ? [1, 2, 3]
+          : Math.abs(top) < 40
+          ? [1, 2, 4, 5, 10]
+          : isPlain && Math.abs(top) >= 400
+          ? [1, 2, 10, 20, 100]
+          : [1, 2, 10, 20],
+      ),
       ...doubled,
       valueOf(swapped(top)),
       ...(top % 10 || !isPlain ? [] : [valueOf(top / 10), valueOf(top * 10)]),
@@ -178,16 +196,25 @@ const slips = (
     ];
   }
   // Half of a whole number ends in .5, a quarter in .25 or .75: beside 42.25, 42.27 would stand out.
-  if (form === "decimal" && bottom % 2 === 0 && (bottom <= 16 || bottom % 8 === 0) && !/\.\d|round/i.test(question))
+  if (form === "decimal" && bottom % 2 === 0 && (bottom <= 16 || bottom % 8 === 0) && !/\.\d|round/i.test(question)) {
     return [...near([2, 4, 6, bottom, bottom * 2]), valueOf(top * 2, bottom)];
+  }
   const inDollars = top % bottom === 0;
-  const unit = form === "money" ? (inDollars ? [100, 200, 500, 1000] : [10, 100, 200, 500]) : isAboutList(question) ? [5, 10, 15, 20] : places > 2 ? [2, 10, 100] : [1, 2, 10];
+  const unit = form === "money"
+    ? (inDollars ? [100, 200, 500, 1000] : [10, 100, 200, 500])
+    : isAboutList(question)
+    ? [5, 10, 15, 20]
+    : places > 2
+    ? [2, 10, 100]
+    : [1, 2, 10];
   const scale = form === "money" ? 100 : 10 ** places;
   const digits = top * scale / bottom;
   const isRounded = /rounded to the nearest (tenth|hundredth)/.test(question);
   return [
     ...unit.flatMap((x) => [valueOf(digits + x, scale), valueOf(digits - x, scale)]),
-    ...(form === "money" || isAboutList(question) || isRounded ? [] : [valueOf(top * 10, bottom), valueOf(top, bottom * 10)]),
+    ...(form === "money" || isAboutList(question) || isRounded
+      ? []
+      : [valueOf(top * 10, bottom), valueOf(top, bottom * 10)]),
     ...(isRounded ? [] : doubled),
   ];
 };
@@ -223,10 +250,12 @@ const misaligned = (question: string): Value[] => {
 };
 
 const canBeNegative = (question: string) =>
-  !/distance|how many|positive (?:root|solution)|sum of all positive|\^2 \+ [a-z]\^2\$|whole number|probability|area|perimeter|circumference|volume|radius|angle/i.test(question) &&
+  !/distance|how many|positive (?:root|solution)|sum of all positive|\^2 \+ [a-z]\^2\$|whole number|probability|area|perimeter|circumference|volume|radius|angle/i
+    .test(question) &&
   (/[(,$ ]-\d/.test(question) || /(^|[^a-z])x([^a-z]|$)/.test(question) && question.includes("-"));
 
-const NEVER_ZERO = /GCF|GCD|LCM|common|divisor|factor|root|\\sqrt|\^\{-?\d+\/|together|\\frac\{1\}\{n\}|different ways|\bneeds?\b|per hour/;
+const NEVER_ZERO =
+  /GCF|GCD|LCM|common|divisor|factor|root|\\sqrt|\^\{-?\d+\/|together|\\frac\{1\}\{n\}|different ways|\bneeds?\b|per hour/;
 
 const mostOf = (problem: Problem, right: Value) => {
   const { question, units } = problem;
@@ -237,15 +266,20 @@ const mostOf = (problem: Problem, right: Value) => {
   const limits: number[] = [];
   const [, divisor] = /(?:\\(?:div|pmod) |divided by \$?)(\d+)\$/.exec(asked) ?? [];
   if (divisor && /the remainder|pmod/.test(asked)) limits.push(+divisor - 1);
-  if (/\b(?:what|which)(?: is)?(?: the)?(?: [\w-]+){0,3} digit\b(?! numbers?\b)/i.test(asked) || /\$n\$ is a digit/.test(question))
+  if (
+    /\b(?:what|which)(?: is)?(?: the)?(?: [\w-]+){0,3} digit\b(?! numbers?\b)/i.test(asked) ||
+    /\$n\$ is a digit/.test(question)
+  ) {
     limits.push(9);
+  }
   if (/smaller angle/.test(asked)) limits.push(180);
   const [, below] = /positive whole numbers less than \$?(\d+)/.exec(asked) ?? [];
   if (below) limits.push(+below - 1);
   const [, hypotenuse] = /hypotenuse of \$(\d+)\$/.exec(question) ?? [];
   if (+hypotenuse > 5 && /other leg/.test(asked)) limits.push(+hypotenuse - 1);
-  if (/\b(?:probability|chance)\b/.test(asked) && !/\b(?:how many|odds|times)\b/i.test(asked))
+  if (/\b(?:probability|chance)\b/.test(asked) && !/\b(?:how many|odds|times)\b/i.test(asked)) {
     limits.push(units === "%" ? 100 : 1);
+  }
   if (/^\$[^+×-]*(overline|%)|lowest terms/.test(question)) limits.push(1);
   return Math.min(...limits.filter((x) => x >= size), (size || 1) * MOST_TIMES_OFF);
 };
@@ -255,8 +289,12 @@ const fits = (problem: Problem, right: Value, isSigned: boolean) => {
   const base = baseOf(units);
   const size = (x: Value) => Math.abs(x[0] / x[1]);
   const most = mostOf(problem, right);
-  const isZeroFine = (right[0] < 5 * right[1] || /-digit number \$/.test(question)) && !units && !NEVER_ZERO.test(question);
-  const [, side, end] = /(?:prime|odd|even) number (?:that comes )?(smaller|less|before|larger|greater|after)(?: than)? \$?(\d[\d,]*)/.exec(question) ?? [];
+  const isZeroFine = (right[0] < 5 * right[1] || /-digit number \$/.test(question)) && !units &&
+    !NEVER_ZERO.test(question);
+  const [, side, end] =
+    /(?:prime|odd|even) number (?:that comes )?(smaller|less|before|larger|greater|after)(?: than)? \$?(\d[\d,]*)/.exec(
+      question,
+    ) ?? [];
   const limit = +(end ?? "").replaceAll(",", "");
   const isBeyond = (x: Value) =>
     !!side && (/smaller|less|before/.test(side) ? x[0] >= limit * x[1] : x[0] <= limit * x[1]);
@@ -297,7 +335,8 @@ export const withChoices = (
   const [work, given] = fromWork(question, steps);
   // A part of 2737 ÷ 17, such as 100, is much too small to be all of it.
   const share = (x: Value) => x[0] * right[1] / (x[1] * right[0]);
-  const results = (isCalculation(question) || /Roman numeral|Arabic numeral/.test(question)) && form === "number" && Math.abs(right[0]) >= 100
+  const results = (isCalculation(question) || /Roman numeral|Arabic numeral/.test(question)) && form === "number" &&
+      Math.abs(right[0]) >= 100
     ? work.filter((x) => share(x) > 0.6 && share(x) < 1.7)
     : work;
   const opposite = ([top, bottom]: Value) => valueOf(-top, bottom);
@@ -342,11 +381,13 @@ export const withChoices = (
       const left = [...values];
       for (let taken = 0; left.length && taken < most && chosen.length < CHOICES;) {
         const [value] = left.splice(random(left.length), 1);
-        if (add(value, (side) => room[side] > 0 && isFit(value) && (!isRound || value[0] % (10 * value[1]) === 0))) taken++;
+        if (add(value, (side) => room[side] > 0 && isFit(value) && (!isRound || value[0] % (10 * value[1]) === 0))) {
+          taken++;
+        }
       }
     };
     let beside = 0;
-    for (const isAllowed of [(side: "true" | "false") => room[side] > 0, () => true])
+    for (const isAllowed of [(side: "true" | "false") => room[side] > 0, () => true]) {
       likely.forEach((group, i) => {
         const left = group.map(({ num, den }) => valueOf(Number(num), Number(den)));
         while (left.length && chosen.length < CHOICES) {
@@ -357,6 +398,7 @@ export const withChoices = (
           if (add(value, isFirst ? () => true : isAllowed, true) && isBeside) beside++;
         }
       });
+    }
     if (isSigned && random(2)) {
       const side = `${right[0] > 0}` as const;
       room[side] = Math.max(1, room[side]);
@@ -371,7 +413,9 @@ export const withChoices = (
     if (isCalculation(question) || !isNarrow && evident.two && evident.five && Math.abs(right[0]) >= 20) {
       const scale = 10 ** places;
       const sameEnd = ([top, bottom]: Value) =>
-        [10, -10, 20, -20, 100, -100].map((x) => valueOf(top * scale + x * bottom, bottom * scale)).filter((x) => isCloseTo(x, right) && isLikely(x));
+        [10, -10, 20, -20, 100, -100].map((x) => valueOf(top * scale + x * bottom, bottom * scale)).filter((x) =>
+          isCloseTo(x, right) && isLikely(x)
+        );
       const before = wrong.length;
       take(sameEnd(right), 1);
       if (wrong.length > before) take(sameEnd(wrong[before]), 1);
@@ -381,9 +425,11 @@ export const withChoices = (
     const other = wrong.find(([top, bottom]) => top && top * right[1] !== -right[0] * bottom);
     if (isSigned && other && random(3)) take([opposite(other)], 1);
     // The next ones are slips from a wrong choice, so that the answer isn't what all others look like.
-    for (let i = 0; i < wrong.length && !isNarrow; i++)
-      if (isCloseTo(wrong[i], right) && (!base || base === 10 || wrong[i][0] % 10 === right[0] % 10))
+    for (let i = 0; i < wrong.length && !isNarrow; i++) {
+      if (isCloseTo(wrong[i], right) && (!base || base === 10 || wrong[i][0] % 10 === right[0] % 10)) {
         take(slipsOf(wrong[i]).filter((x) => isCloseTo(x, wrong[i])), 1);
+      }
+    }
     if (isSigned) near.push(...near.map(opposite));
     take(near, CHOICES);
     room.true = room.false = CHOICES;

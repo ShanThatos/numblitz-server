@@ -1,7 +1,7 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
 import {
-  Generator,
   generateQuiz,
+  Generator,
   groupOf,
   hasFigure,
   type Problem,
@@ -47,7 +47,8 @@ Deno.test("makes the same problems as the Python engine", async (t) => {
   for (const [name, { tricks, problems, quizzes }] of Object.entries(expected)) {
     await t.step(name, () => {
       problems.forEach((problem, i) =>
-        same(undrawn(new Generator(tricks[0], stream(i + 1)).generate().problem), problem));
+        same(undrawn(new Generator(tricks[0], stream(i + 1)).generate().problem), problem)
+      );
       quizzes.forEach((quiz, i) => same(generateQuiz(tricks, 20, stream(i + 1)).map(undrawn), quiz));
     });
   }
@@ -126,7 +127,9 @@ Deno.test("fails instead of rounding a decimal without being asked", () => {
   throws(() => new Num(1, 3).format("decimal"), /never ends/);
   same(new Num(1, 97).format("decimal:r").length, ".\\overline{}".length + 96);
   throws(() => new Num(1, 103 * 107).format("decimal:r"), /too many digits/);
-  for (const spec of ["decimal:x", "decimal:3r", "decimal:r3", "money", "comma"]) throws(() => new Num(1, 8).format(spec));
+  for (const spec of ["decimal:x", "decimal:3r", "decimal:r3", "money", "comma"]) {
+    throws(() => new Num(1, 8).format(spec));
+  }
 });
 
 Deno.test("cannot reach anything outside the trick language", () => {

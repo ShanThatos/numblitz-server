@@ -29,8 +29,9 @@ export const readContest = (at: string, questions: Question[], answers: string[]
 
 export const readQuiz = ({ created_at: at, trick, problems, answers }: Quiz): Round => {
   // Quizzes from before `any_form` followed other rules for zeros, so their misses don't count.
-  if (!problems || !answers || problems.some(({ any_form }) => any_form === undefined))
+  if (!problems || !answers || problems.some(({ any_form }) => any_form === undefined)) {
     return { at, trick, misses: 0 };
+  }
   const { right, missed } = gradeTest(problems as Question[], answers);
   return { at, trick, misses: right >= GOOD_QUIZ * (right + missed) ? 0 : missed };
 };
@@ -46,8 +47,7 @@ export const readCustomQuiz = (at: string, questions: Question[], answers: strin
   });
 };
 
-const dayOf = (time: number) =>
-  new Date(time).toLocaleDateString("en-US", { timeZone: "America/Chicago" });
+const dayOf = (time: number) => new Date(time).toLocaleDateString("en-US", { timeZone: "America/Chicago" });
 
 export const tricksToFix = (rounds: Round[], hasPage: (trick: string) => boolean, now: number) => {
   const misses = new Map<string, { time: number; count: number }[]>();
@@ -65,8 +65,9 @@ export const tricksToFix = (rounds: Round[], hasPage: (trick: string) => boolean
       .map(({ trick }) => trick);
   };
   const add = (trick: string, time: number, count: number) => {
-    if (count && hasPage(trick))
+    if (count && hasPage(trick)) {
       misses.set(trick, [...(misses.get(trick) ?? []), { time, count: Math.min(count, MOST_MISSES) }]);
+    }
   };
 
   let places = MOST_TRICKS;

@@ -35,7 +35,8 @@ const ideas = new Map(
 const sentence = (text: string) => text.replace(/\$[^$]*\$/g, "#").replace(/\d+/g, "#");
 const WAYS: Record<string, (question: Question, place: number) => string | null | undefined> = {
   "the same idea": ({ made }) => made && `${ideas.get(made.by) ?? made.by}`,
-  "the same sentence": ({ question }) => sentence(question).replace(/[^a-z]/gi, "").length > 25 ? sentence(question) : null,
+  "the same sentence": ({ question }) =>
+    sentence(question).replace(/[^a-z]/gi, "").length > 25 ? sentence(question) : null,
   "the same question": ({ question, figure }) => question + (figure?.about ?? ""),
   "the same kind of picture": ({ figure, made }) => figure && made?.by,
   "the same idea at the same place": ({ made }, place) => made && `${place}: ${ideas.get(made.by) ?? made.by}`,

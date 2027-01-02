@@ -97,8 +97,7 @@ type Earlier = Pick<
 const inWords = ({ question, figure }: Pick<Question, "question" | "figure">) =>
   figure ? `${question} ${figure.about}` : question;
 
-const ideasOf = ({ ideas, makers }: Version) =>
-  ideas?.length ? ideas : makers.map(({ name }) => name);
+const ideasOf = ({ ideas, makers }: Version) => ideas?.length ? ideas : makers.map(({ name }) => name);
 
 const shareIdea = (x: Version, y: Version) =>
   !x.ideas?.length || !y.ideas?.length ||
@@ -122,8 +121,7 @@ const planOnce = (
       continue;
     }
     const near = (gap: number) => plan.slice(-gap).filter((x) => x !== null);
-    const alike = (x: Version, gap: number) =>
-      near(gap).some((y) => y.trick === x.trick && shareIdea(x, y));
+    const alike = (x: Version, gap: number) => near(gap).some((y) => y.trick === x.trick && shareIdea(x, y));
     const nearKinds = near(KIND_GAP).map(({ kind }) => kind);
     const nearShared = near(trickGap).map(({ kind }) => kind).filter((kind) => SHARED_KINDS.includes(kind));
     const usesOf = (name: string) => uses.get(name)?.length ?? 0;
@@ -146,8 +144,7 @@ const planOnce = (
       ideasOf(x).every(canComeBack)
     );
     if (!free.length) return null;
-    const isNew = (x: Version) =>
-      !usesOf(x.trick) && !(SHARED_KINDS.includes(x.kind) && kindUses(x.kind));
+    const isNew = (x: Version) => !usesOf(x.trick) && !(SHARED_KINDS.includes(x.kind) && kindUses(x.kind));
     const chanceOf = (x: Version) =>
       (x.chance ?? USUAL_CHANCE) / SAME_KIND ** kindUses(x.kind) *
       (isLate && withDrawing.has(x) ? DRAWN_LATE : 1) *
@@ -215,8 +212,9 @@ export const withoutChoices = (problem: Problem): Problem | null => {
   const { question, choices, answer } = problem;
   if (!choices) return answer.includes("\\overline") ? null : problem;
   const right = choices[LETTERS.indexOf(answer)];
-  if (!/^\$\\frac\{\d+\}\{\d+\}\$$/.test(right) || !choices.every((x) => question.includes(x)))
+  if (!/^\$\\frac\{\d+\}\{\d+\}\$$/.test(right) || !choices.every((x) => question.includes(x))) {
     return null;
+  }
   return {
     ...problem,
     choices: null,
@@ -284,7 +282,13 @@ const buildOnce = (
     const [solution] = solutionsFor(steps, problem, "choices") ?? [];
     // Good choices need all numbers, also those that stand in the drawing.
     const described = { ...problem, question: inWords(problem) };
-    const asked = withChoices(described, solution?.steps ?? null, random, wrong, maker && !problem.choices ? moreOf(maker, problem) : []);
+    const asked = withChoices(
+      described,
+      solution?.steps ?? null,
+      random,
+      wrong,
+      maker && !problem.choices ? moreOf(maker, problem) : [],
+    );
     if (!asked) return null;
     return { ...asked, question: problem.question, ...(!problem.choices && { written: problem.answer }) };
   };
@@ -305,11 +309,15 @@ const buildOnce = (
       }
       const before = questions.at(-1);
       if (before && !problem.choices && writtenAnswer(before) === problem.answer) continue;
-      const question = ask({
-        ...problem,
-        name: version.hasPage === false ? NO_TRICK : version.trick,
-        ...(made && { made }),
-      }, wrong, maker);
+      const question = ask(
+        {
+          ...problem,
+          name: version.hasPage === false ? NO_TRICK : version.trick,
+          ...(made && { made }),
+        },
+        wrong,
+        maker,
+      );
       if (!question) continue;
       parts.add(partsOf(problem));
       if (sentence) sentences.add(sentence);
