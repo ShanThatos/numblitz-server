@@ -1,9 +1,6 @@
 # NumBlitz server
 
-Generates math problems for the NumBlitz app:
-
-- `supabase/functions/problems`: what the app uses, a Supabase Edge Function in TypeScript. There is no backup server.
-- `src/`: the original Python engine. The tests compare the Edge Function with it, and it runs the trick editor on a developer's computer.
+The Supabase Edge Functions of the NumBlitz app, in TypeScript. `supabase/functions/problems` generates and solves its math problems. There is no backup server.
 
 Read `CLAUDE.md` in `numblitz-app` for the whole system, what you may do alone, and the rules. They apply here too.
 
@@ -27,13 +24,13 @@ This file and those in the folders say how to work here. The business rules, suc
 - Where a question of a trick goes on a test is in `trick_versions`, and elementary quizzes use the same places. Where tests don't ask what a quiz asks, the column `elementary_quiz` has a place for quizzes alone. Every topic that elementary school sees needs one or the other. A version whose numbers can be small or large is split by size, because one place can't suit both.
 - A question of a test is saved with its numbers, in `made`. They must not reach the app: the handler names the fields it sends during a test, and `withoutNumbers` takes them out of reviews and prints. A quiz problem with a drawing carries its `made`, which the app sends back for its steps. Work the angle of a turned drawing out from the numbers in `@given`, never from a new one, or saved questions lose their steps.
 - The parts of geometry topics with a drawing are hidden tricks named `test_drawn_…` in their `@group`.
-- Both engines must understand the same tricks. `supabase/tests` checks that they make the same problems. The Python engine skips `@read`, `@given`, `@text`, `@plain`, `@draw`, `@drawing` and everything from the first `@way` on, because it solves nothing. Its variables can't have the name of a Python keyword, such as `from`.
-- To run its tests: `deno test --allow-run --allow-env supabase/tests`, with the packages from `requirements-dev.txt` installed. Set `PYTHON` if `python` is not the one that has them.
+- To run the tests: `deno test --parallel --allow-env --allow-read supabase/tests`. `answers_test.ts` works out the answers of made-up tricks without the engine's own math: add an example there for each new ability of the language.
+- The README shows `supabase/example-trick.txt`, and a test checks that both are the same.
 - `deno lint` and `deno fmt` check everything in `supabase/` on each pull request (`deno.json`). In Claude Code a hook (`.claude/`) formats each file right after an edit.
 
 ## How decimals are shown
 
-Decimals are exact in both engines, never rounded unless a trick says so.
+Decimals are exact, never rounded unless a trick says so.
 
 - `{x:decimal}` shows every digit. A decimal that never ends is an error in the trick.
 - `{x:decimal:r}` draws a line over the digits that repeat. It fails past 100 digits.
@@ -72,26 +69,15 @@ These are the rules of UIL and TMSCA number sense, checked against 13 tests and 
 
 `supabase/functions/tell-owner` emails the owner and nobody else, at most once a day. It takes only the id of a row in the private table `owner_mail`, so it is deployed with `verify_jwt` off. The project's note on database switches says how to send one. The address is the Vault secret `owner_email`: never put it in git.
 
-## The old Raspberry Pi server
-
-Until December 2026 a Raspberry Pi in a remote location ran `src/` as the backup, through [`pictrl`](https://github.com/ShanThatos/pictrl). The app no longer uses it, and the owner will unplug it in January 2027. If it stops answering, that is not an outage.
-
-- Until it is unplugged, it still redeploys within 2 minutes of every merge to `main`, using `launch.py`, `requirements.txt` and `requirements-server.txt`. Nothing depends on the result, so there is nothing to check after a merge.
-- Once it is unplugged, the rollback in `launch.py`, `tests/test_rollback.py` and `/api/version` can be removed.
-- **Keep this repo public.** The owner links to it.
-
 ## Before merging
 
 1. Wait for the checks on the pull request.
-2. If you change a function that tricks use, also generate problems for the tricks that use it. The tests cover only the made-up tricks in `tests/tricks.py`.
-
-To run the Python tests: `pip install -r requirements-dev.txt` with Python 3.12, then `python -m pytest`.
+2. If you change a function that tricks use, also generate problems for the tricks that use it. The tests cover only made-up tricks.
 
 ## Notes
 
 - **No comments in code by default** (the owner's wish, January 2, 2027). Clear names do that work. The one exception is a short "why" that the code can't show, such as a limit of a service or something that must match another file. Never say what the code does, and never explain a business rule there: that goes into the project's notes. Comments that tools read and licences stay.
 - This repo is public. Tests use made-up tricks: never add code from the `mathgen_models` table.
-- `src/mathgen/` evaluates the problem code stored in the `mathgen_models` table.
-- `/admin` edits tricks, has no login, and loads only when `ENVIRONMENT=dev`. Never turn it on in production.
-- The Python server uses the Supabase service key, which bypasses all access rules. Never commit it.
+- Keep this repo public. The owner links to it.
+- The original Python engine, its server for a Raspberry Pi and the trick editor were removed in January 2027. They are in the git history before that.
 - Branch `wip/pdf-tests` is an unfinished PDF test generator. Don't merge it as is.

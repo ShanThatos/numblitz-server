@@ -1,13 +1,5 @@
 import { deepStrictEqual as same, ok, throws } from "node:assert/strict";
-import {
-  generateQuiz,
-  Generator,
-  groupOf,
-  hasFigure,
-  type Problem,
-  type QuizProblem,
-  type Trick,
-} from "../functions/problems/generator.ts";
+import { generateQuiz, Generator, groupOf, hasFigure, type Trick } from "../functions/problems/generator.ts";
 import { compileExpression, GLOBALS, newVars, show } from "../functions/problems/language.ts";
 import { Num } from "../functions/problems/number.ts";
 import { secureRandomInt } from "../functions/problems/random.ts";
@@ -18,40 +10,6 @@ const trick = (code: string, format = "auto"): Trick => ({
   format,
   units: "",
   rtl: false,
-});
-
-/** The same stream as in reference.py. */
-const stream = (seed: number) => {
-  let state = BigInt(seed);
-  return (n: number) => {
-    state = (state * 1103515245n + 12345n) % 2n ** 31n;
-    return Number(state >> 8n) % n;
-  };
-};
-
-/** The Python engine makes no drawings. */
-const undrawn = ({ figure: _, made: __, ...problem }: QuizProblem) => problem;
-
-Deno.test("makes the same problems as the Python engine", async (t) => {
-  const { stdout, stderr, success } = await new Deno.Command(
-    Deno.env.get("PYTHON") ?? "python",
-    { args: [new URL("reference.py", import.meta.url).pathname] },
-  ).output();
-  ok(success, new TextDecoder().decode(stderr));
-  const expected: Record<
-    string,
-    { tricks: Trick[]; problems: Problem[]; quizzes: Problem[][] }
-  > = JSON.parse(new TextDecoder().decode(stdout));
-
-  ok(Object.keys(expected).length > 5);
-  for (const [name, { tricks, problems, quizzes }] of Object.entries(expected)) {
-    await t.step(name, () => {
-      problems.forEach((problem, i) =>
-        same(undrawn(new Generator(tricks[0], stream(i + 1)).generate().problem), problem)
-      );
-      quizzes.forEach((quiz, i) => same(generateQuiz(tricks, 20, stream(i + 1)).map(undrawn), quiz));
-    });
-  }
 });
 
 Deno.test("says when a question leaves the form of its answer open", () => {
@@ -78,8 +36,14 @@ Deno.test("works out expressions", () => {
     ["sum(x * y for x in range(3) for y in range(4) if x != y)", "13"],
     ["[1, *range(5, 8)][-1]", "7"],
     ["{2: (5, 6)}[2][1]", "6"],
+    ["2 ** 10", "1024"],
+    ["2.5 * 2 + .1", "5\\frac{1}{10}"],
+    ["is_prime(97) and not is_prime(91)", "True"],
+    ["gcd(12, 18)", "6"],
     ["lcm(4, 6) if 3 in (1, 3) else gcd(4, 6)", "12"],
     ["convert_base(convert_base(10, 2), 2, 10)", "10"],
+    ["convert_base('-1010', 2, 10)", "-10"],
+    ["convert_base('12', 3, 9)", "5"],
     ["a2r(1994)", "MCMXCIV"],
     ["join([x for x in range(9)][2:-3], ', ')", "2, 3, 4, 5"],
     ["join([1, 2, 3][:1] + [4, 5][1:] + [6][:], '-')", "1-5-6"],

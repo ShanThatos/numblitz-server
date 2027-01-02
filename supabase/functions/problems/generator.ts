@@ -387,7 +387,7 @@ const sample = (items: string[], count: number, random: RandomInt) => {
 };
 
 const placeChoices = (draft: Draft, random: RandomInt) => {
-  const wrong = [...new Set(draft.choices ?? [])].filter((x) => x !== draft.answer).sort();
+  const wrong = [...new Set(draft.choices ?? [])].filter((x) => x !== draft.answer);
   const count = draft.numChoices - 1;
   if (wrong.length < count) throw new Error("not enough different choices");
   let choices = sample(wrong, count, random);
@@ -455,7 +455,7 @@ export class Generator {
     }
     if (!run(this.rules, scope, draft)) return null;
 
-    const questions = [...draft.questions].sort();
+    const questions = [...draft.questions];
     if (questions.length) draft.question = questions[random(questions.length)];
     if (draft.format === "multiplechoice") placeChoices(draft, random);
     const { name, question, choices, answer, format, units, rtl } = draft;

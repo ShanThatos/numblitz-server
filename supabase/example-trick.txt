@@ -1,0 +1,17 @@
+@var a = choice([w + 1 / 2 for w in range(1, 9) if w % 3])
+@var b = choice([w + 1 / 3 for w in range(1, 9) if w % 2])
+@question {a:mixed} \times {b:mixed}
+@units (mixed number)
+@key ["mixed", sorted([a, b])]
+
+@read times(any a, any b)
+@condition is_improper(a, b, a * b)
+@answer {a * b:mixed}
+
+@way
+@step Write both as improper fractions.
+@math ${a:mixed} \times {b:mixed} = {a:fraction} \times {b:fraction}$
+@step Multiply the tops, and multiply the bottoms.
+@math ${a:fraction} \times {b:fraction} = \frac{{{a.num * b.num}}}{{{a.den * b.den}}}$
+@step Write the answer as a mixed number.
+@math $\frac{{{a.num * b.num}}}{{{a.den * b.den}}} = {a * b:mixed}$
