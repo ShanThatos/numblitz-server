@@ -36,8 +36,7 @@ export const withUnits = ({ question, units }: Solved) => {
   return base ? `${question} to ${base}` : question;
 };
 
-const answerOf = ({ answer, choices }: Solved) =>
-  choices ? choices["ABCDE".indexOf(answer)] : answer;
+const answerOf = ({ answer, choices }: Solved) => choices ? choices["ABCDE".indexOf(answer)] : answer;
 
 const textOf = ({ question, units, choices }: Solved) => ({
   question,
@@ -49,9 +48,7 @@ const textOf = ({ question, units, choices }: Solved) => ({
 const inOrder = (saved: Names[], readings: Names[]) => {
   const placeOf = (names: Names) => {
     const place = readings.findIndex((reading) =>
-      Object.entries(names).every(([name, value]) =>
-        reading[name] !== undefined && equal(reading[name], value)
-      )
+      Object.entries(names).every(([name, value]) => reading[name] !== undefined && equal(reading[name], value))
     );
     return place < 0 ? readings.length : place;
   };
@@ -68,8 +65,7 @@ export const solve = (
   const maker = made && parts.find(({ name }) => name === made.by);
   const text = textOf(problem);
   const reading = readQuestion(withUnits(problem));
-  const readingsOf = (part: Trick) =>
-    readNumbers(part, (x) => reading ? matches(x, reading.question, {}) : [], text);
+  const readingsOf = (part: Trick) => readNumbers(part, (x) => reading ? matches(x, reading.question, {}) : [], text);
   if (maker) {
     try {
       const saved = inOrder([...savedNumbers(maker, made, text)], [...readingsOf(maker)]);

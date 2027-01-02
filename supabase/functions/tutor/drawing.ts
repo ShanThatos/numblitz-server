@@ -1,5 +1,14 @@
 import { compileDraw, type Figure as PlainFigure, type Item as PlainItem } from "../problems/figure.ts";
-import { compileExpression, GLOBALS, isList, iterate, newVars, type Scope, Tuple, type Value } from "../problems/language.ts";
+import {
+  compileExpression,
+  GLOBALS,
+  isList,
+  iterate,
+  newVars,
+  type Scope,
+  Tuple,
+  type Value,
+} from "../problems/language.ts";
 import { Num } from "../problems/number.ts";
 
 export const COLORS = ["red", "blue", "green", "gold", "gray"] as const;
@@ -161,8 +170,9 @@ const stretched = (item: Item, by: number): Item => {
   const move = ([x, y]: Point): Point => [x * by, y];
   if ("points" in item) return { ...item, points: item.points.map(move) };
   if ("at" in item) return { ...item, at: move(item.at) };
-  if (item.type === "shaded" && item.loops.every((x) => Array.isArray(x)))
+  if (item.type === "shaded" && item.loops.every((x) => Array.isArray(x))) {
     return { ...item, loops: item.loops.map((x) => (x as Point[]).map(move)) };
+  }
   throw new DrawingError("Circles don't fit on a plane with such different scales");
 };
 
@@ -190,7 +200,11 @@ const plane = (args: Value[]): Item[] => {
     { type: "line", points: [[left, y0], [right + half / by, y0]], arrows: "end" },
     { type: "line", points: [[x0, bottom], [x0, top + half]], arrows: "end" },
     ...xs.filter((x) => x !== x0).map((x): Item => ({ type: "text", at: [x, y0 - half * 1.7], text: text(x) })),
-    ...ys.filter((y) => y !== y0).map((y): Item => ({ type: "text", at: [x0 - half * (0.8 + text(y).length * 0.65) / by, y], text: text(y) })),
+    ...ys.filter((y) => y !== y0).map((y): Item => ({
+      type: "text",
+      at: [x0 - half * (0.8 + text(y).length * 0.65) / by, y],
+      text: text(y),
+    })),
   ];
 };
 
@@ -261,8 +275,9 @@ const cutOutParts = (items: Item[]) => {
     if (!Array.isArray(whole)) return;
     const edges = counterclockwise(whole);
     const isInside = (p: Point) => edges.every((a, j) => turn(a, edges[(j + 1) % edges.length], p) >= -1e-6);
-    for (const { loops: [part], color } of shaded.slice(i + 1))
+    for (const { loops: [part], color } of shaded.slice(i + 1)) {
       if (color !== below.color && Array.isArray(part) && part.every(isInside)) below.loops.push(part);
+    }
   });
 };
 
@@ -339,9 +354,13 @@ const makeRoom = (items: Item[]) => {
     x.type === "outline" && x.points.length === 4 ? [between(x.points[0], x.points[2], 0.5)] : []
   );
   const sayingOf = (item: Item) => textOf(item).split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(" ");
-  const labels = items.flatMap((item) => (item.type === "name" || item.type === "text") && sayingOf(item).includes(" ") ? [item] : []);
+  const labels = items.flatMap((item) =>
+    (item.type === "name" || item.type === "text") && sayingOf(item).includes(" ") ? [item] : []
+  );
   const again = labels.filter((one, i) =>
-    labels.slice(i + 1).some((other) => sayingOf(one) === sayingOf(other) && isNear(scaled(one.at), scaled(other.at), 4))
+    labels.slice(i + 1).some((other) =>
+      sayingOf(one) === sayingOf(other) && isNear(scaled(one.at), scaled(other.at), 4)
+    )
   );
   for (const one of again) items.splice(items.indexOf(one), 1);
 
@@ -384,7 +403,8 @@ const makeRoom = (items: Item[]) => {
         (far ? [90, -90, 0, 180, 45, 135, -45, -135] : [0]).map((degrees) => away([x, y], degrees, far))
       );
       const free = places.find((p) =>
-        !faults({ middle: p, half }) && !lines.some((line) => isCut({ middle: between([x, y], p, 0.5), half: [0.01, 0.01] }, line))
+        !faults({ middle: p, half }) &&
+        !lines.some((line) => isCut({ middle: between([x, y], p, 0.5), half: [0.01, 0.01] }, line))
       );
       if (free) item.at = [free[0] / scale + left, free[1] / scale + bottom];
       placed.push({ middle: free ?? [x, y], half });
@@ -410,7 +430,9 @@ const withCommands = (line: string) =>
     const label = wholePowers(text.replace(/\\+(?=[a-zA-Z])/g, "\\\\"));
     return /^"[\w ^{}+=.,()<>-]*(?:\w\^\{?\w|[<>])[\w ^{}+=.,()<>-]*"$/.test(label)
       ? `"$${label.slice(1, -1)}$"`
-      : label.includes("$") ? label : label.replace(/\s*</g, " is less than").replace(/\s*>/g, " is more than");
+      : label.includes("$")
+      ? label
+      : label.replace(/\s*</g, " is less than").replace(/\s*>/g, " is more than");
   });
 
 const withCells = (lines: string[]) =>
@@ -475,17 +497,16 @@ export const draw = ({ about, lines }: Sketch): Figure => {
       const all = each
         ? [...iterate(given)].flatMap((x) => spread(kind, isPoint(x) ? [x] : [...iterate(x)]))
         : spread(kind, [...iterate(given)]);
-      if (whole === "outline") for (const one of all) one.push(one[0]);
+      if (whole === "outline") { for (const one of all) one.push(one[0]); }
       const before = figure.items.length;
       if (kind === "plane") {
         figure.items.push(...all.flatMap(plane));
         stretch = stretchOf(all[0]);
-      }
-      else if (kind === "numberline") figure.items.push(...all.flatMap(numberline));
+      } else if (kind === "numberline") figure.items.push(...all.flatMap(numberline));
       else if (kind === "crossed") figure.items.push(...all.flatMap(crossed));
       else if (kind === "clock") figure.items.push(...all.flatMap(clock));
       else compileDraw(`each ${kind} all`)({ ...scope, vars: Object.assign(newVars(vars), { all }) }, figure);
-      if (color) for (const item of figure.items.slice(before)) item.color = color as Color;
+      if (color) { for (const item of figure.items.slice(before)) item.color = color as Color; }
     } catch (error) {
       throw new DrawingError(`"${source}" can't be drawn: ${(error as Error).message}`);
     }
@@ -493,8 +514,9 @@ export const draw = ({ about, lines }: Sketch): Figure => {
 
   const long = figure.items.map(textOf).find((x) => x.length > MOST_LETTERS);
   if (long) throw new DrawingError(`The label "${long}" is too long`);
-  if (!figure.items.some((x) => !textOf(x) || x.type === "angle"))
+  if (!figure.items.some((x) => !textOf(x) || x.type === "angle")) {
     throw new DrawingError("The drawing is empty");
+  }
   figure.items = correctCorners(withoutTwins(figure.items));
   cutOutParts(figure.items);
   if (stretch !== 1) figure.items = figure.items.map((x) => stretched(x, stretch));
@@ -543,7 +565,11 @@ export const overlapsIn = ({ items }: Figure): string | null => {
   return [
     ...pairs.map(({ a, b, share }) =>
       `${nameOf(a)} and ${nameOf(b)} ${
-        share === null ? "don't cross" : `share an area ${Math.round(share * 100)}% as wide as a circle${share < 0.15 ? ", too thin to see or write in" : ""}`
+        share === null
+          ? "don't cross"
+          : `share an area ${Math.round(share * 100)}% as wide as a circle${
+            share < 0.15 ? ", too thin to see or write in" : ""
+          }`
       }`
     ),
     ...threes.map((x) => {
@@ -631,7 +657,10 @@ blue thick (1, 0), (4, 0)`;
 export const SKETCH_SCHEMA = {
   type: "object",
   properties: {
-    about: { type: "string", description: "What these lines draw, and nothing that they don't, in one sentence, for a blind student" },
+    about: {
+      type: "string",
+      description: "What these lines draw, and nothing that they don't, in one sentence, for a blind student",
+    },
     lines: { type: "array", items: { type: "string" }, description: "The lines of the drawing, in order" },
   },
   required: ["about", "lines"],

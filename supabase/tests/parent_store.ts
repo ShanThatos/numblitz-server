@@ -61,13 +61,14 @@ export const createParentStore = (now: () => number) => {
       });
       return true;
     },
-    parentsToConfirm: async (count) => [
-      ...older,
-      ...[...yeses].filter(([, { at, mail }]) => !mail && at < now() - DAY)
-        .map(([account_id, { email, is_adult }]) =>
-          ({ account_id, email, is_adult, name: "Maya Patel", agreed_to: "everything" }) as const
-        ),
-    ].slice(0, count),
+    parentsToConfirm: async (count) =>
+      [
+        ...older,
+        ...[...yeses].filter(([, { at, mail }]) => !mail && at < now() - DAY)
+          .map(([account_id, { email, is_adult }]) =>
+            ({ account_id, email, is_adult, name: "Maya Patel", agreed_to: "everything" }) as const
+          ),
+      ].slice(0, count),
     parentConfirmed: async (yes, mail) => {
       if (yes.agreed_to === "everything") yeses.get(yes.account_id)!.mail = mail;
       else older.splice(older.indexOf(yes), 1);

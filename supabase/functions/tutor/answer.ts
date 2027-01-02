@@ -35,7 +35,8 @@ export const names = (text: string, answer: string) => {
   const pattern = /^[-\d./]+$/.test(wanted)
     ? `(?<![\\d./]|\\d-)${escape(wanted)}(?![\\d/]|\\.\\d)`
     : `(?<![a-z\\d])${escape(wanted)}(?![a-z\\d])`;
-  return new RegExp(pattern).test(plain(text)) || new RegExp(pattern).test(plain(text).replace(/\s*([-+=×/])\s*/g, "$1"));
+  return new RegExp(pattern).test(plain(text)) ||
+    new RegExp(pattern).test(plain(text).replace(/\s*([-+=×/])\s*/g, "$1"));
 };
 
 /** A problem without its choices, (A) to (E). One of them is the answer, but naming it there says nothing. */
@@ -46,7 +47,7 @@ export const withoutStepNumbers = (said: string) => said.replace(/^\s*\d\.\s+/gm
 
 export const says = (text: string, answer: string) =>
   names(text, answer) ||
-  (numberIn(answer) !== null && (plain(text).match(/-?\d*\.?\d+(?:\/\d+)?/g) ?? []).some((x) => isSameAnswer(x, answer)));
+  (numberIn(answer) !== null &&
+    (plain(text).match(/-?\d*\.?\d+(?:\/\d+)?/g) ?? []).some((x) => isSameAnswer(x, answer)));
 
-export const givesAway = (said: string, answer: string, known: string) =>
-  names(said, answer) && !says(known, answer);
+export const givesAway = (said: string, answer: string, known: string) => names(said, answer) && !says(known, answer);

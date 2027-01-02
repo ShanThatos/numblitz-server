@@ -27,7 +27,9 @@ Deno.test("shows only the tricks that fit, best first", () => {
   same(names("3/4 + 4/3"), ["flip"]);
   same(names("2 1/2 x 2 1/2"), []);
   same(search("12 * 17", TRICKS).tricks[0], {
-    name: "by_12", why: "One number is 12.", start: "17 ÷ 5 = 3R2",
+    name: "by_12",
+    why: "One number is 12.",
+    start: "17 ÷ 5 = 3R2",
   });
 });
 
@@ -106,8 +108,10 @@ Deno.test("tells what is asked", () => {
     ["100 fahrenheit to celsius", "from_fahrenheit(100)"],
     ["How many miles per hour is 44 feet per second?", "to_mph(44)"],
     ["area of a triangle with a height of 5 ft and a base of 8 ft", "triangle_area_base_height(8, 5)"],
-    ["perimeter of a rectangle with an area of 96 sq ft and a length of 12 ft",
-      "rectangle_perimeter_area_side(96, 12)"],
+    [
+      "perimeter of a rectangle with an area of 96 sq ft and a length of 12 ft",
+      "rectangle_perimeter_area_side(96, 12)",
+    ],
     ["A right triangle has legs of $9$ yd and $12$ yd. How long is its hypotenuse?", "right_triangle_leg_leg(9, 12)"],
     ["leg 9 and the other two sides are 1 apart, right triangle", "right_triangle_apart(9)"],
     ["discriminant of x^2 - 5x + 3", "quadratic(1, -5, 3)"],
@@ -125,13 +129,17 @@ Deno.test("tells what is asked", () => {
     ["If $f(x) = 2x$ and $g(x) = x^2 + 1$, what is $f(g(-3))$?", "function_in_function(-3, 10)"],
     ["The area of a circle with a diameter of 14 ft is kπ sq ft. What is k?", "circle_area_diameter(14)"],
     ["What does an 80 dollar coat cost at 25% off?", "sale(80, 25)"],
-    ["A tent costs $80$ dollars. It is $25\\%$ off, and then $5\\%$ sales tax is added. What is the total?",
-      "sale_and_tax(80, 25, 5)"],
+    [
+      "A tent costs $80$ dollars. It is $25\\%$ off, and then $5\\%$ sales tax is added. What is the total?",
+      "sale_and_tax(80, 25, 5)",
+    ],
     ["$60 plus 5% tax", "taxed(60, 5)"],
     ["At $20\\%$ off, a lamp costs $36$ dollars. What did it cost before?", "before_sale(36, 20)"],
     ["simple interest on $1,200 at 2.5% for 18 months", "interest(1200, 2\\frac{1}{2}, 18)"],
-    ["$600$ dollars earn $72$ dollars of simple interest in $3$ years. What is the yearly rate?",
-      "interest_rate(600, 72, 3)"],
+    [
+      "$600$ dollars earn $72$ dollars of simple interest in $3$ years. What is the yearly rate?",
+      "interest_rate(600, 72, 3)",
+    ],
     ["what percent of 80 is 20", "what_percent(20, 80)"],
     ["$20$ is what percent of $80$?", "what_percent(20, 80)"],
     ["percent change from 40 to 50", "change(40, 50)"],
@@ -153,26 +161,42 @@ Deno.test("tells what is asked", () => {
     ["How many degrees is $\\frac{2\\pi}{5}$ radians?", "radians(\\frac{2}{5})"],
     ["40 degrees to radians", "to_radians(40)"],
     ["Ana and Ben share $72$ pencils in the ratio $1:5$. How many does Ben get?", "share(72, 5, 1)"],
-    ["Ivy and Raj share some cards in the ratio $6:11$. Raj gets $25$ more than Ivy. How many does Ivy get?",
-      "share_gap(25, 6, 11)"],
+    [
+      "Ivy and Raj share some cards in the ratio $6:11$. Raj gets $25$ more than Ivy. How many does Ivy get?",
+      "share_gap(25, 6, 11)",
+    ],
     ["divide 40 in the ratio 3 to 5", "share(40, 3, 5)"],
-    ["The ratio of red to blue tiles is $4:7$. The ratio of blue to green is $5:1$. What is the ratio of red to green, as a fraction?",
-      "ratio_chain(4, 7, 5, 1)"],
-    ["Two cars are $170$ miles apart and drive toward each other at $40$ and $45$ miles per hour. After how many hours do they meet?",
-      "closing(170, 40, 45)"],
-    ["Two buses leave the same place in the same direction at 70 and 50 mph. After how many hours are they 60 miles apart?",
-      "pulling_away(60, 70, 50)"],
+    [
+      "The ratio of red to blue tiles is $4:7$. The ratio of blue to green is $5:1$. What is the ratio of red to green, as a fraction?",
+      "ratio_chain(4, 7, 5, 1)",
+    ],
+    [
+      "Two cars are $170$ miles apart and drive toward each other at $40$ and $45$ miles per hour. After how many hours do they meet?",
+      "closing(170, 40, 45)",
+    ],
+    [
+      "Two buses leave the same place in the same direction at 70 and 50 mph. After how many hours are they 60 miles apart?",
+      "pulling_away(60, 70, 50)",
+    ],
     ["$10$ workers build a wall in $2$ days. At the same speed, how many days do $5$ workers need?", "crew(10, 2, 5)"],
-    ["One hose can fill a tank in $20$ hours, and another in $30$ hours. How many hours do both need together?",
-      "together(20, 30)"],
+    [
+      "One hose can fill a tank in $20$ hours, and another in $30$ hours. How many hours do both need together?",
+      "together(20, 30)",
+    ],
     ["If $3x - 2y = -10$ and $5x + 2y = 58$, what is $x$?", "system(3, -2, -10, 5, 2, 58, 1)"],
     ["x + y = 12, x - y = 4", "system(1, 1, 12, 1, -1, 4, 1)"],
-    ["A jar has $20$ coins, all quarters and dimes. They are worth $275$ cents. How many dimes are there?",
-      "two_kinds(20, 10, 25, 275)"],
-    ["$4$ pens and $3$ erasers cost $23$ dollars. $3$ pens and $4$ erasers cost $19$ dollars. How many dollars do one of each cost together?",
-      "price_of_both(4, 3, 23, 3, 4, 19)"],
-    ["Two numbers add up to $15$. One is $7$ more than the other. What is the smaller number?",
-      "sum_and_difference(15, 7, -1)"],
+    [
+      "A jar has $20$ coins, all quarters and dimes. They are worth $275$ cents. How many dimes are there?",
+      "two_kinds(20, 10, 25, 275)",
+    ],
+    [
+      "$4$ pens and $3$ erasers cost $23$ dollars. $3$ pens and $4$ erasers cost $19$ dollars. How many dollars do one of each cost together?",
+      "price_of_both(4, 3, 23, 3, 4, 19)",
+    ],
+    [
+      "Two numbers add up to $15$. One is $7$ more than the other. What is the smaller number?",
+      "sum_and_difference(15, 7, -1)",
+    ],
     ["If $a + b = 13$ and $ab = 40$, what is $a^2 + b^2$?", "squares_from_sum(13, 40)"],
     ["If $x + y = 7$ and $xy = 5$, what is $x^3 + y^3$?", "cubes_from_sum(7, 5)"],
     ["If $xy = 3$ and $x - y = 4$, what is $x^3 - y^3$?", "cubes_from_difference(4, 3)"],
@@ -208,7 +232,10 @@ Deno.test("tells what is asked", () => {
     ["8c3", "choose(8, 3)"],
     ["$9$ runners race. How many ways can first, second and third place turn out?", "arrange(9, 3)"],
     ["You roll two dice. What is the probability that they add to $7$?", "dice(7)"],
-    ["A bag has $4$ red and $6$ blue marbles. You take one without looking. What is the probability that it is blue?", "bag(6, 4)"],
+    [
+      "A bag has $4$ red and $6$ blue marbles. You take one without looking. What is the probability that it is blue?",
+      "bag(6, 4)",
+    ],
     ["You draw one card from a deck of $52$. What is the probability that it is a red ace?", "card(2)"],
     ["average of 100,120,140", "mean(3, 360)"],
     ["The mean of $84$, $91$ and $x$ is $90$. What is $x$?", "mean_missing(90, 2, 175)"],
@@ -233,27 +260,50 @@ Deno.test("tells what is asked", () => {
     ["|3 - 8| x |9 - 2|", "times(absolute(minus(3, 8)), absolute(minus(9, 2)))"],
     ["What is the remainder of $2^{10} \\div 7$?", "remainder(power(2, 10), 7)"],
     ["(13 x 25 - 4 x 9) mod 6", "remainder(minus(times(13, 25), times(4, 9)), 6)"],
-    ["From the third number on, each number is the sum of the two before it. What is $3 + 4 + 7 + 11 + \\dots + 47 + 76$?",
-      "fibonacci_series(3, 4, 47, 76)"],
+    [
+      "From the third number on, each number is the sum of the two before it. What is $3 + 4 + 7 + 11 + \\dots + 47 + 76$?",
+      "fibonacci_series(3, 4, 47, 76)",
+    ],
     ["1 + 1 + 2 + 3 + 5 + ... + 21", "fibonacci_series(1, 1, 13, 21)"],
     ["1 + 2 + 3 + 4 + ... + 50", "series(1, 2, 50, 1)"],
     ["What is the square root of $196$?", "root(196)"],
     ["cube root of 27", "cube_root(27)"],
-    ["What is the height of a triangle with an area of $36$ sq ft and a base of $12$ ft?", "triangle_height_area_base(36, 12)"],
-    ["The bases of a trapezoid are $12$ m and $17$ m. How long is its median, the line halfway between the bases?",
-      "trapezoid_median(12, 17)"],
-    ["The three different faces of a box have areas of $12$ sq m, $15$ sq m and $20$ sq m. What is the volume of the box?",
-      "box_from_faces(12, 15, 20)"],
-    ["A box is $3$ in by $4$ in by $12$ in. How long is its inner diagonal, from one corner to the farthest corner?",
-      "box_diagonal_side_side_side(3, 4, 12)"],
-    ["An equilateral triangle has a perimeter of $30$ cm. Its area is $k\\sqrt{3}$ sq cm. What is $k$?", "equilateral_perimeter(30)"],
+    [
+      "What is the height of a triangle with an area of $36$ sq ft and a base of $12$ ft?",
+      "triangle_height_area_base(36, 12)",
+    ],
+    [
+      "The bases of a trapezoid are $12$ m and $17$ m. How long is its median, the line halfway between the bases?",
+      "trapezoid_median(12, 17)",
+    ],
+    [
+      "The three different faces of a box have areas of $12$ sq m, $15$ sq m and $20$ sq m. What is the volume of the box?",
+      "box_from_faces(12, 15, 20)",
+    ],
+    [
+      "A box is $3$ in by $4$ in by $12$ in. How long is its inner diagonal, from one corner to the farthest corner?",
+      "box_diagonal_side_side_side(3, 4, 12)",
+    ],
+    [
+      "An equilateral triangle has a perimeter of $30$ cm. Its area is $k\\sqrt{3}$ sq cm. What is $k$?",
+      "equilateral_perimeter(30)",
+    ],
     ["An isosceles triangle has a base angle of $70$°. How big is its vertex angle?", "isosceles_base(70)"],
     ["How many edges does an octagonal prism have?", "solid_prism(8)"],
     ["How many vertices does a regular icosahedron have?", "solid_regular(20)"],
     ["faces of a cube", "solid_cube(4)"],
-    ["A solid with flat faces and no holes has $10$ faces and $24$ edges. How many vertices does it have?", "euler_other(10, 24)"],
-    ["A solid with flat faces and no holes has $10$ faces and $16$ vertices. How many edges does it have?", "euler_edges(10, 16)"],
-    ["The faces of a solid without holes are $6$ squares and $2$ hexagons. How many edges does it have?", "solid_faces(6, 4, 2, 6)"],
+    [
+      "A solid with flat faces and no holes has $10$ faces and $24$ edges. How many vertices does it have?",
+      "euler_other(10, 24)",
+    ],
+    [
+      "A solid with flat faces and no holes has $10$ faces and $16$ vertices. How many edges does it have?",
+      "euler_edges(10, 16)",
+    ],
+    [
+      "The faces of a solid without holes are $6$ squares and $2$ hexagons. How many edges does it have?",
+      "solid_faces(6, 4, 2, 6)",
+    ],
     ["How many years are in $48$ months?", "to_bigger(48, 12)"],
     ["How many decigrams are in $.5$ hectograms?", "to_smaller(\\frac{1}{2}, 1000)"],
     ["How many dozen are in $60$ eggs?", "to_bigger(60, 12)"],
@@ -287,36 +337,111 @@ Deno.test("finds the step to do first when the operations differ", () => {
 });
 
 Deno.test("reads the same question in other words", () => {
-  for (const [one, other] of [
-    ["A cube has an edge of 9 cm. What is its volume?", "What is the volume of a cube with an edge of 9 cm?"],
-    ["The bases of a trapezoid are 8 ft and 14 ft, and its height is 6 ft. What is its area?", "What is the area of a trapezoid with bases of 8 ft and 14 ft and a height of 6 ft?"],
-    ["The diagonals of a rhombus are 6 ft and 18 ft. What is its area?", "What is the area of a rhombus with diagonals of 6 ft and 18 ft?"],
-    ["A triangle has angles of 41° and 63°. How big is its third angle?", "Two angles of a triangle are 41° and 63°. What is the third angle?"],
-    ["The sum of two numbers is 31, and their difference is 7. What is the larger number?", "Two numbers add up to 31. One is 7 more than the other. What is the larger number?"],
-    ["How many different groups of 3 can you pick from 11 people?", "How many ways can you choose 3 of 11 people?"],
-    ["In how many different orders can 6 people stand in a line?", "How many ways can 6 people stand in a line?"],
-  ]) {
+  for (
+    const [one, other] of [
+      ["A cube has an edge of 9 cm. What is its volume?", "What is the volume of a cube with an edge of 9 cm?"],
+      [
+        "The bases of a trapezoid are 8 ft and 14 ft, and its height is 6 ft. What is its area?",
+        "What is the area of a trapezoid with bases of 8 ft and 14 ft and a height of 6 ft?",
+      ],
+      [
+        "The diagonals of a rhombus are 6 ft and 18 ft. What is its area?",
+        "What is the area of a rhombus with diagonals of 6 ft and 18 ft?",
+      ],
+      [
+        "A triangle has angles of 41° and 63°. How big is its third angle?",
+        "Two angles of a triangle are 41° and 63°. What is the third angle?",
+      ],
+      [
+        "The sum of two numbers is 31, and their difference is 7. What is the larger number?",
+        "Two numbers add up to 31. One is 7 more than the other. What is the larger number?",
+      ],
+      ["How many different groups of 3 can you pick from 11 people?", "How many ways can you choose 3 of 11 people?"],
+      ["In how many different orders can 6 people stand in a line?", "How many ways can 6 people stand in a line?"],
+    ]
+  ) {
     ok(readQuestion(one)?.question, one);
     same(readQuestion(one)?.question, readQuestion(other)?.question, one);
   }
 });
 
 Deno.test("knows what is not a problem", () => {
-  for (const typed of [
-    "", "12", "squares", "mix", "multiplying by 11", "prime numbers", "x", "5 +", "((((", "1/0",
-    "12 base 2", "1 + 2 + ... + ", "3 + 4 + 9 + ... + 20", "MMMMM", "1".repeat(200),
-    "area of a circle", "inches", "5 feet to pounds", "5 feet", "divisors", "units digit",
-    "right triangle", "slope", "x = 5", "y = 3x + 4", "f(4)", "2x + 3y", "x + 1 = x", "3/x = 0/5", "5 = 5",
-    "|3 - 8", "how many legs are in 5 dogs", "how many days are in 5 years", "edges of a cone", "5 dozen",
-  ])
+  for (
+    const typed of [
+      "",
+      "12",
+      "squares",
+      "mix",
+      "multiplying by 11",
+      "prime numbers",
+      "x",
+      "5 +",
+      "((((",
+      "1/0",
+      "12 base 2",
+      "1 + 2 + ... + ",
+      "3 + 4 + 9 + ... + 20",
+      "MMMMM",
+      "1".repeat(200),
+      "area of a circle",
+      "inches",
+      "5 feet to pounds",
+      "5 feet",
+      "divisors",
+      "units digit",
+      "right triangle",
+      "slope",
+      "x = 5",
+      "y = 3x + 4",
+      "f(4)",
+      "2x + 3y",
+      "x + 1 = x",
+      "3/x = 0/5",
+      "5 = 5",
+      "|3 - 8",
+      "how many legs are in 5 dogs",
+      "how many days are in 5 years",
+      "edges of a cone",
+      "5 dozen",
+    ]
+  ) {
     same(readQuestion(typed), null, typed);
+  }
 });
 
 Deno.test("stays quick on long and strange text", () => {
   const started = performance.now();
-  for (const piece of ["1 ", "1.1", "(", "1+", "1,", "i", "1/1 ", "9…", "x", "(1,1)", "x^2+", "-", "((x+", "hypotenuse ", "1x=",
-    "5!", "1/2+", "8+4+", "1-2+", "mean of 1, ", "2 coins ", "|", "|1-", "1+1+2+", "box 1 by "])
+  for (
+    const piece of [
+      "1 ",
+      "1.1",
+      "(",
+      "1+",
+      "1,",
+      "i",
+      "1/1 ",
+      "9…",
+      "x",
+      "(1,1)",
+      "x^2+",
+      "-",
+      "((x+",
+      "hypotenuse ",
+      "1x=",
+      "5!",
+      "1/2+",
+      "8+4+",
+      "1-2+",
+      "mean of 1, ",
+      "2 coins ",
+      "|",
+      "|1-",
+      "1+1+2+",
+      "box 1 by ",
+    ]
+  ) {
     readQuestion(piece.repeat(200).slice(0, 120));
+  }
   ok(performance.now() - started < 500);
 });
 

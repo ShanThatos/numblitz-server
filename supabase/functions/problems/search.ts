@@ -1,6 +1,6 @@
 import { compileExpression, compileTemplate, GLOBALS, newVars, truthy, type Value } from "./language.ts";
 import { Num } from "./number.ts";
-import { type Part, type Question, readQuestion, type Reading } from "./question.ts";
+import { type Part, type Question, type Reading, readQuestion } from "./question.ts";
 
 export interface SearchRule {
   match: string;
@@ -40,8 +40,9 @@ export const compilePattern = (source: string): Pattern => {
     const token = tokens[at++];
     if (/^\d/.test(token)) return { value: new Num(BigInt(token)) };
     if (!/^[A-Za-z]/.test(token ?? "")) throw new Error(`cannot read the pattern "${source}"`);
-    if (token === "any" && /^[A-Za-z]/.test(tokens[at] ?? ""))
+    if (token === "any" && /^[A-Za-z]/.test(tokens[at] ?? "")) {
       return { name: tokens[at++], isWhole: false };
+    }
     if (tokens[at] !== "(") return { name: token, isWhole: /^[a-z]/.test(token) };
     const parts: Pattern[] = [];
     do {
@@ -52,8 +53,9 @@ export const compilePattern = (source: string): Pattern => {
     return { kind: token, parts };
   };
   const pattern = read();
-  if (at !== tokens.length || !("kind" in pattern))
+  if (at !== tokens.length || !("kind" in pattern)) {
     throw new Error(`cannot read the pattern "${source}"`);
+  }
   return pattern;
 };
 
@@ -77,8 +79,9 @@ export function* matches(pattern: Pattern, part: Part, names: Names): IterableIt
     if (part instanceof Num || part.kind !== pattern.kind) return;
     if (part.parts.length !== pattern.parts.length) return;
     yield* matchParts(pattern.parts, part.parts, names);
-    if (ANY_ORDER.has(pattern.kind) && part.parts.length === 2)
+    if (ANY_ORDER.has(pattern.kind) && part.parts.length === 2) {
       yield* matchParts(pattern.parts, [part.parts[1], part.parts[0]], names);
+    }
   }
 }
 function* matchParts(patterns: Pattern[], parts: Part[], names: Names): IterableIterator<Names> {
@@ -86,8 +89,9 @@ function* matchParts(patterns: Pattern[], parts: Part[], names: Names): Iterable
     yield names;
     return;
   }
-  for (const next of matches(patterns[0], parts[0], names))
+  for (const next of matches(patterns[0], parts[0], names)) {
     yield* matchParts(patterns.slice(1), parts.slice(1), next);
+  }
 }
 
 const asNum = (v: Value) => {
@@ -160,7 +164,7 @@ const findTricks = (
   onError: OnError,
 ) => {
   const found: (FoundTrick & { rank: number })[] = [];
-  for (const { name, rules } of tricks)
+  for (const { name, rules } of tricks) {
     for (const rule of rules) {
       try {
         const result = applyRule(rule, question) ?? (also && applyRule(rule, also));
@@ -171,6 +175,7 @@ const findTricks = (
         onError(name, error);
       }
     }
+  }
   return found.sort((a, b) => a.rank - b.rank);
 };
 

@@ -5,7 +5,17 @@
 import type Anthropic from "npm:@anthropic-ai/sdk@1.25.0";
 import { givesAway, withoutChoices, withoutStepNumbers } from "./answer.ts";
 import { type Claude, imageOf, jsonIn } from "./anthropic.ts";
-import { draw, type Figure, HOW_TO_DRAW, labelsIn, overlapsIn, readSketch, type Sketch, SKETCH_SCHEMA, wholePowers } from "./drawing.ts";
+import {
+  draw,
+  type Figure,
+  HOW_TO_DRAW,
+  labelsIn,
+  overlapsIn,
+  readSketch,
+  type Sketch,
+  SKETCH_SCHEMA,
+  wholePowers,
+} from "./drawing.ts";
 import { askEngine, type Library, listOf } from "./library.ts";
 import { ModelError, type Photo } from "./model.ts";
 import type { See } from "./see.ts";
@@ -54,14 +64,18 @@ const MOST_EQUATIONS = 6;
 const TOOLS: Anthropic.Tool[] = [
   {
     name: "worked_steps",
-    description: "NumBlitz's own way to do a calculation, with these numbers, from its solution engine, and the page that teaches " +
+    description:
+      "NumBlitz's own way to do a calculation, with these numbers, from its solution engine, and the page that teaches " +
       "it. Checked, so it also confirms your result. Ask it for every calculation or standard question that a student " +
       "wouldn't know by heart, whether it is the whole problem or a step in the middle: multiplying, squares, remainders, " +
       "percents, sums, bases, areas and so on. It answers that it knows none if we have no trick for it.",
     input_schema: {
       type: "object",
       properties: {
-        problem: { type: "string", description: 'The way a child types it, such as "48 x 52", "15% of 80" or "sum of the first 20 odd numbers"' },
+        problem: {
+          type: "string",
+          description: 'The way a child types it, such as "48 x 52", "15% of 80" or "sum of the first 20 odd numbers"',
+        },
         answer: { type: "string", description: "Your own result, only the value" },
       },
       required: ["problem", "answer"],
@@ -70,7 +84,8 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "read_page",
-    description: "What a page of NumBlitz teaches, in its own words. Read one before you teach its topic, so that you teach it the same way.",
+    description:
+      "What a page of NumBlitz teaches, in its own words. Read one before you teach its topic, so that you teach it the same way.",
     input_schema: {
       type: "object",
       properties: { name: { type: "string", description: "Its name from the list" } },
@@ -80,13 +95,18 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "draw",
-    description: "Draws, and shows you the picture exactly as the student would see it. Nothing is sent yet: the last picture goes " +
+    description:
+      "Draws, and shows you the picture exactly as the student would see it. Nothing is sent yet: the last picture goes " +
       "along with your reply if you set show_drawing. Look at it as a student would, and beside their photo if it copies one. " +
       "If something is wrong, misplaced or hard to read, draw it again.",
     input_schema: {
       type: "object",
       properties: {
-        adds_to_last: { type: "boolean", description: "Whether your lines are added to your last drawing, with all its names. Otherwise to an empty page" },
+        adds_to_last: {
+          type: "boolean",
+          description:
+            "Whether your lines are added to your last drawing, with all its names. Otherwise to an empty page",
+        },
         ...SKETCH_SCHEMA.properties,
       },
       required: ["adds_to_last", ...SKETCH_SCHEMA.required],
@@ -100,33 +120,42 @@ const REPLY = {
   properties: {
     answer: {
       type: "string",
-      description: "Private, never shown: the final answer of this chat's problem as you worked it out, only the value. Empty if there is none",
+      description:
+        "Private, never shown: the final answer of this chat's problem as you worked it out, only the value. Empty if there is none",
     },
-    show_drawing: { type: "boolean", description: "Whether your last drawing goes along. Decide it before you write: without it the student sees no new picture" },
+    show_drawing: {
+      type: "boolean",
+      description:
+        "Whether your last drawing goes along. Decide it before you write: without it the student sees no new picture",
+    },
     say: {
       type: "string",
-      description: "What you say to the student, in whole sentences. It stands above the equations and the drawing. Speak of a picture, or of a color in it, only " +
+      description:
+        "What you say to the student, in whole sentences. It stands above the equations and the drawing. Speak of a picture, or of a color in it, only " +
         "if it goes along now or went along before. Math in LaTeX " +
         "between dollar signs, a price as \\$5, **bold** if needed. Empty to say nothing at all",
     },
     equations: {
       type: "array",
       items: { type: "string" },
-      description: "Math to look at, large and under each other, one line each: LaTeX without dollar signs, \\mark{…} around the digits " +
+      description:
+        "Math to look at, large and under each other, one line each: LaTeX without dollar signs, \\mark{…} around the digits " +
         "that matter, \\underline{\\quad} for a blank that `say` asks for. Empty if there is none",
     },
     page: { type: "string", description: "The name of a NumBlitz page to link, or empty" },
     new_chat: {
       type: "string",
-      description: "Only when they ask for something that isn't this chat's request: that, as they would write it in an empty chat, understandable " +
+      description:
+        "Only when they ask for something that isn't this chat's request: that, as they would write it in an empty chat, understandable " +
         "without this one, with no hint and no answer. The student gets a button for it. Otherwise empty",
     },
     new_chat_has_photo: { type: "boolean", description: "Whether that needs their last photo" },
     title: {
       type: "string",
-      description: "The chat's name in a list of many: what the student asked for, with the numbers that tell it from others, such as " +
-        "\"Arrange the letters of OCTOPUS\" or \"15% of 80\". At most 28 characters, plain text with signs such as ², √ and ×, never the " +
-        "answer. The same each time, unless the request got clearer. \"Several questions\" until they chose one. Empty if it isn't about math yet",
+      description:
+        "The chat's name in a list of many: what the student asked for, with the numbers that tell it from others, such as " +
+        '"Arrange the letters of OCTOPUS" or "15% of 80". At most 28 characters, plain text with signs such as ², √ and ×, never the ' +
+        'answer. The same each time, unless the request got clearer. "Several questions" until they chose one. Empty if it isn\'t about math yet',
     },
   },
   required: ["answer", "show_drawing", "say", "equations", "page", "new_chat", "new_chat_has_photo", "title"],
@@ -142,7 +171,8 @@ const REPLY_WITH_NOTE = {
     ...REPLY.properties,
     note: {
       type: "string",
-      description: "Private: your new note about this student for later chats, which replaces the old one. Empty to leave it as it is, as after most " +
+      description:
+        "Private: your new note about this student for later chats, which replaces the old one. Empty to leave it as it is, as after most " +
         "messages. Write it when this chat showed something that would change how you teach another problem: which topics they know well, " +
         "which idea trips them up and how, and what helps them learn, such as drawings or more explanation. Only what they showed " +
         "themselves: one slip is no weakness, and what you showed them isn't known yet. Say how sure you are. Keep what still holds in the old " +
@@ -163,12 +193,17 @@ export const fitNote = (note: string) => {
 
 export const withMarks = (math: string) =>
   math
-    .replace(/\\(?:textcolor\s*\{[^{}]*\}|textbf|mathbf|boldsymbol)\s*\{((?:[^{}]|\{[^{}]*\})*\\mark(?:[^{}]|\{[^{}]*\})*)\}/g, "$1")
+    .replace(
+      /\\(?:textcolor\s*\{[^{}]*\}|textbf|mathbf|boldsymbol)\s*\{((?:[^{}]|\{[^{}]*\})*\\mark(?:[^{}]|\{[^{}]*\})*)\}/g,
+      "$1",
+    )
     .replace(/\\(?:textcolor\s*\{[^{}]*\}|textbf|mathbf|boldsymbol)\s*(?=\{(?:[^{}]|\{[^{}]*\})*\})/g, "\\mark")
     .replace(/\\color\s*\{[^{}]*\}\s*/g, "");
 
 const textOf = ({ content }: Anthropic.MessageParam) =>
-  typeof content === "string" ? content : content.map((x) => x.type === "text" && !x.text.startsWith(NOTE) ? x.text : "").join("\n");
+  typeof content === "string"
+    ? content
+    : content.map((x) => x.type === "text" && !x.text.startsWith(NOTE) ? x.text : "").join("\n");
 
 const MOST_TITLE = 32;
 
@@ -204,7 +239,10 @@ export const converse = async (
         ...(note && !note.isKnown
           ? [{
             type: "text" as const,
-            text: `${NOTE}\n${note.text || "(empty)"}\n\nIt comes from your other chats with them, and takes the place of any earlier one. It is only a hint: ` +
+            text:
+              `${NOTE}\n${
+                note.text || "(empty)"
+              }\n\nIt comes from your other chats with them, and takes the place of any earlier one. It is only a hint: ` +
               "what they show in this chat counts more, and it is no reason to skip a step that they haven't shown you here. Don't mention it.",
           }]
           : []),
@@ -223,9 +261,11 @@ export const converse = async (
       ({ type: "tool_result", tool_use_id: id, content, ...(is_error && { is_error }) }) as const;
     if (name === "worked_steps") {
       const found = await askEngine(library, word("problem"), word("answer"));
-      return result(found
-        ? `${found.title} (page ${found.page})\n${found.steps}`
-        : "It knows no trick for this, or your result is wrong. Check it yourself.");
+      return result(
+        found
+          ? `${found.title} (page ${found.page})\n${found.steps}`
+          : "It knows no trick for this, or your result is wrong. Check it yourself.",
+      );
     }
     if (name === "read_page") {
       const isKnown = library.pages.some((x) => x.name === word("name"));
@@ -287,7 +327,8 @@ export const converse = async (
       console.log("the draft has no drawing");
       talk.push({
         role: "user",
-        content: `${UNSENT} You set show_drawing, but you have drawn nothing since your last message, so the student would see no picture. Draw it ` +
+        content:
+          `${UNSENT} You set show_drawing, but you have drawn nothing since your last message, so the student would see no picture. Draw it ` +
           "with draw and send your reply again. If it needs none, send it without show_drawing and without words about a picture.",
       });
       continue;
@@ -305,14 +346,19 @@ export const converse = async (
       ...(note && word("note") && { note: fitNote(word("note")) }),
     };
     // The student says the answer first. The model looks once more, because the same number can stand for something else.
-    const known = talk.filter((x) => x.role === "user").map(textOf).filter((x) => !x.startsWith(UNSENT)).map(withoutChoices).join("\n");
+    const known = talk.filter((x) => x.role === "user").map(textOf).filter((x) => !x.startsWith(UNSENT)).map(
+      withoutChoices,
+    ).join("\n");
     const shown = [withoutStepNumbers(said.text), shows && labelsIn(shows)].filter(Boolean).join("\n");
     if (!isWarned && word("answer") && givesAway(shown, word("answer"), known)) {
       isWarned = true;
       console.log("the draft has the answer in it");
       talk.push({
         role: "user",
-        content: `${UNSENT} Your reply has the final answer in it, ${word("answer")}, and the student hasn't said it. If it stands there for ` +
+        content:
+          `${UNSENT} Your reply has the final answer in it, ${
+            word("answer")
+          }, and the student hasn't said it. If it stands there for ` +
           "something else, send the same reply again. Otherwise ask for something smaller, without that number.",
       });
       continue;
@@ -324,13 +370,17 @@ export const converse = async (
 
 const lastPicture = (talk: Talk): Picture | null => {
   const calls = talk.flatMap(({ role, content }) =>
-    role === "assistant" && typeof content !== "string" ? content.filter((x) => x.type === "tool_use" && x.name === "draw") : []
+    role === "assistant" && typeof content !== "string"
+      ? content.filter((x) => x.type === "tool_use" && x.name === "draw")
+      : []
   ) as Anthropic.ToolUseBlockParam[];
   let last: Picture | null = null;
   for (const { input } of calls) {
     const sketch = readSketch(input);
     if (!sketch) continue;
-    const lines: string[] = [...new Set([...((input as { adds_to_last?: boolean }).adds_to_last ? last?.lines ?? [] : []), ...sketch.lines])];
+    const lines: string[] = [
+      ...new Set([...((input as { adds_to_last?: boolean }).adds_to_last ? last?.lines ?? [] : []), ...sketch.lines]),
+    ];
     try {
       last = { about: sketch.about, lines, figure: draw({ about: sketch.about, lines }) };
     } catch {
